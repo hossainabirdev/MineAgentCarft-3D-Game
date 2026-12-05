@@ -773,7 +773,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <div className="flex items-center gap-2">
                   <div className="flex-1">
                     <ToggleRow
-                      label="Companion Natural Voice"
+                      label="Companion Voice (Young Boy)"
                       checked={settings.voiceEnabled}
                       onToggle={() => update('voiceEnabled', !settings.voiceEnabled)}
                       icon={<Bot className="h-3.5 w-3.5 text-emerald-400" />}
@@ -854,7 +854,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       onChange={(e) => update('voiceName', e.target.value)}
                       className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-xs text-slate-200 focus:border-emerald-500 focus:outline-none cursor-pointer"
                     >
-                      <option value="">Auto Best Natural Voice</option>
+                      <option value="">Auto Best Young Boy Voice</option>
                       {companionVoice.getAvailableVoices().map((v) => (
                         <option key={`${v.name}-${v.lang}`} value={v.name}>
                           {v.name} ({v.lang})
@@ -1190,8 +1190,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
 
               <div className="rounded-lg border border-slate-800 bg-slate-900/60 px-3 py-2 text-[11px] text-slate-400">
-                Built by <span className="font-semibold text-slate-200">Md Abir Hossain</span> ·
-                Save worlds locally or export JSON anytime, and connect your own API keys in the{' '}
+                Built &amp; Copyright © 2026{' '}
+                <span className="font-semibold text-slate-200">Md Abir Hossain</span> · Open Source
+                under the <span className="font-semibold text-emerald-300">MIT License</span>. Save
+                worlds locally or export JSON anytime, and connect your own API keys in the{' '}
                 <button
                   type="button"
                   onClick={() => setTab('api_keys')}

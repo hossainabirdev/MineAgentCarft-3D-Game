@@ -8,43 +8,83 @@ export interface CompanionVoiceInfo {
   localService: boolean;
 }
 
+type VoiceGenderHint = 'boy' | 'male' | 'female' | 'neutral';
+
 const BENGALI_CHAR_RE = /[\u0980-\u09FF]/;
 const BANGLISH_WORD_RE =
   /\b(?:ami|tumi|apni|amar|tomar|ekhane|okhane|korbo|koro|korchi|korechi|banabo|banacchi|banaichi|hoyeche|sesh|shesh|bhalo|valo|thik|ache|cholo|dekho|ektu|aro|ki|kemon|eta|ota|khub|sundor|shuru|thamo|bondho)\b/i;
 
+const BOY_VOICE_RE =
+  /\b(?:boy|kid|child|junior|youth|teen|justin|kevin|lucas|leo|noah|ethan|sammy)\b/i;
+
+const MALE_VOICE_RE =
+  /\b(?:guy|christopher|andrew|brian|eric|ryan|liam|george|daniel|davis|tony|jason|steffan|rishi|prabhat|tanmoy|arthur|david|mark|alex|aaron|fred|thomas|oliver|william|james|nicholas|peter|sean|lee|gordon|bashkar|male|man)\b/i;
+
+const FEMALE_VOICE_RE =
+  /\b(?:aria|jenny|samantha|zira|hazel|susan|libby|sonia|mia|michelle|emma|ava|ana|monica|natasha|clara|karen|moira|tessa|veena|lekha|victoria|kate|fiona|serena|nabanita|asha|kalpana|heera|priya|female|woman|girl)\b/i;
+
 const EN_TASK_DONE_LINES = [
-  'All done! Come take a look.',
-  'Finished building that for you.',
-  'It is ready! Let me know if you want any changes.',
-  'All set over here.',
+  'All done! Come check it out!',
+  'Finished building it! What do you think?',
+  'All set over here! Tell me if you want any tweaks.',
+  'Built and ready for you!',
 ];
 
 const BN_TASK_DONE_LINES = [
   'কাজ শেষ! এসে দেখে নাও কেমন হয়েছে।',
-  'সব তৈরি হয়ে গেছে। কিছু বদলাতে হলে বলো।',
-  'হয়ে গেছে! একটু দেখে নাও।',
+  'সব তৈরি হয়ে গেছে! কিছু বদলাতে হলে বলো।',
+  'হয়ে গেছে! চলো দেখে আসি।',
 ];
 
 const EN_TASK_STOPPED_LINES = [
-  'Stopped right there.',
-  'Paused the build.',
+  'Okay, stopped right there.',
+  'Paused the build for now.',
 ];
 
 const BN_TASK_STOPPED_LINES = [
   'ঠিক আছে, এখানেই থামালাম।',
 ];
 
+function classifyVoiceGender(v: SpeechSynthesisVoice): VoiceGenderHint {
+  const n = v.name.toLowerCase();
+  if (BOY_VOICE_RE.test(n)) return 'boy';
+  if (MALE_VOICE_RE.test(n) || /\buk english male\b/i.test(n)) return 'male';
+  if (FEMALE_VOICE_RE.test(n) || /^google us english$/i.test(v.name.trim())) return 'female';
+  return 'neutral';
+}
+
 function scoreVoice(v: SpeechSynthesisVoice): number {
   const n = `${v.name} ${v.lang}`.toLowerCase();
+  const gender = classifyVoiceGender(v);
   let score = 0;
-  if (n.includes('natural')) score += 50;
-  if (n.includes('neural') || n.includes('online')) score += 35;
-  if (n.includes('google')) score += 25;
+
+  if (n.includes('natural')) score += 55;
+  if (n.includes('neural') || n.includes('online')) score += 38;
+  if (n.includes('google')) score += 24;
   if (n.includes('microsoft')) score += 20;
-  if (n.includes('samantha') || n.includes('aria') || n.includes('jenny') || n.includes('nabanita') || n.includes('tanmoy')) {
-    score += 15;
+
+  // Strongly favor youthful / male voices so pitch-shaping yields an authentic young boy timbre
+  if (gender === 'boy') score += 42;
+  else if (gender === 'male') score += 32;
+  else if (gender === 'neutral') score += 8;
+  else score -= 18;
+
+  // Extra polish bonus for clean, expressive voices
+  if (
+    n.includes('guy') ||
+    n.includes('andrew') ||
+    n.includes('brian') ||
+    n.includes('christopher') ||
+    n.includes('ryan') ||
+    n.includes('tanmoy') ||
+    n.includes('prabhat') ||
+    n.includes('uk english male')
+  ) {
+    score += 14;
   }
-  if (v.default) score += 5;
+
+  if (/en-us|en-gb|bn-bd|bn-in/.test(n)) score += 6;
+  if (v.default) score += 4;
   return score;
 }
 
@@ -157,8 +197,8 @@ class CompanionVoiceEngine {
     this.enabled = true;
     const useBn = this.language === 'bn' && this.hasBanglaVoice();
     const sample = useBn
-      ? 'হ্যালো! আমি তোমার সাথেই আছি। চলো কিছু বানানো যাক।'
-      : 'Hey! I am right here with you. Tell me what you want to build.';
+      ? 'হ্যালো! আমি তোমার বন্ধু। চলো একসাথে দারুণ কিছু বানাই!'
+      : "Hey! I'm ready to help you build. Just tell me what we should make next!";
     this.speakRaw(sample, { force: true, targetLang: useBn ? 'bn' : 'en' });
     this.enabled = prevEnabled;
   }
@@ -180,7 +220,10 @@ class CompanionVoiceEngine {
     }
 
     // Avoid reading Romanized Banglish with an English voice—it sounds unnatural
-    if (BANGLISH_WORD_RE.test(clean) && !/\b(?:the|and|with|your|this|here|done|ready|built|starting|building)\b/i.test(clean)) {
+    if (
+      BANGLISH_WORD_RE.test(clean) &&
+      !/\b(?:the|and|with|your|this|here|done|ready|built|starting|building)\b/i.test(clean)
+    ) {
       return;
     }
 
@@ -222,9 +265,9 @@ class CompanionVoiceEngine {
         .trim();
       if (cleanLabel.length >= 3 && cleanLabel.length <= 26 && /^[a-zA-Z\s]+$/.test(cleanLabel)) {
         if (/^(?:build|create|make)\s+/i.test(cleanLabel)) {
-          line = `All done! Finished ${cleanLabel.toLowerCase()}.`;
+          line = `All done! Just finished ${cleanLabel.toLowerCase()}.`;
         } else if (/^(?:clear|remove|flatten)\s+/i.test(cleanLabel)) {
-          line = 'Cleared that spot for you.';
+          line = 'Cleared that area for you!';
         }
       }
     }
@@ -242,7 +285,13 @@ class CompanionVoiceEngine {
       .replace(/\(\s*-?\d+\s*,\s*-?\d+(?:\s*,\s*-?\d+)?\s*\)/g, '')
       .replace(/\b[xyz]\s*[:=]\s*-?\d+(?:\.\d+)?/gi, '')
       .replace(/\b[a-z]+(?:_[a-z]+)+\b/g, (m) => m.replace(/_/g, ' '))
-      .replace(/[*_`#>~|]/g, '')
+      .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, ' ')
+      .replace(/\s*&\s*/g, ' and ')
+      .replace(/([a-zA-Z])\s*\/\s*([a-zA-Z])/g, '$1 or $2')
+      .replace(/[*_`#>~|\[\]()]/g, ' ')
+      .replace(/!{2,}/g, '!')
+      .replace(/\?{2,}/g, '?')
+      .replace(/\s+([,.!?])/g, '$1')
       .replace(/\s+/g, ' ')
       .trim();
 
@@ -287,6 +336,33 @@ class CompanionVoiceEngine {
     return candidates[0] ?? null;
   }
 
+  private getYoungBoyTuning(
+    voice: SpeechSynthesisVoice | null,
+    targetLang: 'en' | 'bn'
+  ): { pitch: number; rate: number } {
+    if (!voice) {
+      return targetLang === 'bn'
+        ? { pitch: 1.12, rate: 1.01 }
+        : { pitch: 1.18, rate: 1.04 };
+    }
+
+    const gender = classifyVoiceGender(voice);
+    if (targetLang === 'bn') {
+      if (gender === 'boy') return { pitch: 1.04, rate: 1.02 };
+      if (gender === 'male') return { pitch: 1.18, rate: 1.02 };
+      if (gender === 'female') return { pitch: 0.96, rate: 1.01 };
+      return { pitch: 1.08, rate: 1.01 };
+    }
+
+    // English young-boy calibration:
+    // Lift natural adult male voices cleanly into a bright, friendly 10-13yo boy register;
+    // keep female fallbacks slightly lower/warm so they don't sound shrill or girlish.
+    if (gender === 'boy') return { pitch: 1.04, rate: 1.04 };
+    if (gender === 'male') return { pitch: 1.26, rate: 1.05 };
+    if (gender === 'female') return { pitch: 0.96, rate: 1.03 };
+    return { pitch: 1.14, rate: 1.04 };
+  }
+
   private speakRaw(text: string, opts: { force?: boolean; targetLang: 'en' | 'bn' }) {
     const s = this.synth;
     if (!s || (!this.enabled && !opts.force)) return;
@@ -299,7 +375,11 @@ class CompanionVoiceEngine {
     this.lastUtteranceAt = now;
 
     try {
+      if (s.paused) {
+        s.resume();
+      }
       s.cancel();
+
       const utter = new SpeechSynthesisUtterance(text);
       const chosen = this.pickVoice(opts.targetLang);
       if (chosen) {
@@ -308,9 +388,11 @@ class CompanionVoiceEngine {
       } else {
         utter.lang = opts.targetLang === 'bn' ? 'bn-BD' : 'en-US';
       }
+
+      const tuning = this.getYoungBoyTuning(chosen, opts.targetLang);
       utter.volume = Math.max(0, Math.min(1, this.volume));
-      utter.rate = opts.targetLang === 'bn' ? 0.98 : 1.02;
-      utter.pitch = 1.02;
+      utter.rate = tuning.rate;
+      utter.pitch = tuning.pitch;
 
       utter.onstart = () => {
         soundEngine.setVoiceDucking(true);

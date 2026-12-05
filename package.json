@@ -1,7 +1,10 @@
 {
-  "name": "react-example",
+  "name": "mineai-world",
+  "description": "An interactive 3D voxel sandbox world where an embodied AI companion talks with you and builds anything out of blocks in real time.",
+  "author": "Md Abir Hossain",
+  "license": "MIT",
   "private": true,
-  "version": "0.0.0",
+  "version": "1.0.0",
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",

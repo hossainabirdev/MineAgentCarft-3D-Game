@@ -234,18 +234,33 @@ class SoundEngine {
     osc.frequency.setValueAtTime(freq, startTime);
 
     filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(this.env.underwater ? 320 : 1450, startTime);
+    filter.frequency.setValueAtTime(this.env.underwater ? 300 : 1280, startTime);
 
     gain.gain.setValueAtTime(0.0001, startTime);
-    gain.gain.linearRampToValueAtTime(peakGain, startTime + Math.min(0.45, duration * 0.2));
+    gain.gain.linearRampToValueAtTime(peakGain, startTime + Math.min(0.45, duration * 0.22));
     gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
 
-    osc.connect(filter);
-    filter.connect(gain);
-    gain.connect(dest);
+    osc.connect(gain);
+    gain.connect(filter);
+    filter.connect(dest);
 
     osc.start(startTime);
     osc.stop(startTime + duration + 0.06);
+
+    // Subtle warm felt-piano octave shimmer on primary melodic notes (zero FPS impact)
+    if (peakGain >= 0.036 && !this.env.underwater) {
+      const overtone = ctx.createOscillator();
+      const overGain = ctx.createGain();
+      overtone.type = 'sine';
+      overtone.frequency.setValueAtTime(freq * 2, startTime);
+      overGain.gain.setValueAtTime(0.0001, startTime);
+      overGain.gain.linearRampToValueAtTime(peakGain * 0.16, startTime + 0.14);
+      overGain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration * 0.65);
+      overtone.connect(overGain);
+      overGain.connect(filter);
+      overtone.start(startTime);
+      overtone.stop(startTime + duration * 0.7);
+    }
   }
 
   public syncSettings(opts: {
@@ -451,17 +466,22 @@ class SoundEngine {
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(523.25, now);
-    osc.frequency.setValueAtTime(659.25, now + 0.07);
-    gain.gain.setValueAtTime(0.06 * this.volume, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
-    osc.connect(gain);
-    gain.connect(this.getSfxDest(ctx));
-    osc.start(now);
-    osc.stop(now + 0.23);
+    const dest = this.getSfxDest(ctx);
+    const notes = [523.25, 659.25, 783.99];
+    for (let i = 0; i < notes.length; i++) {
+      const start = now + i * 0.065;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(notes[i], start);
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.linearRampToValueAtTime(0.055 * this.volume, start + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0008, start + 0.24);
+      osc.connect(gain);
+      gain.connect(dest);
+      osc.start(start);
+      osc.stop(start + 0.25);
+    }
   }
 
   public playSplash() {

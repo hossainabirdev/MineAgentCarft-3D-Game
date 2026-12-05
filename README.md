@@ -1,15 +1,17 @@
 # MineAI World — Embodied 3D Voxel Sandbox & Autonomous AI Companion
 
-**MineAI World** is a real-time 3D voxel sandbox and embodied-agent playground built with Three.js, React, Express, and hybrid cloud + browser AI orchestration. Instead of bolting a detached text chatbot onto a static game, MineAI World gives the AI a **physical 3D body inside the world**—complete with terrain physics, Redstone electrical engineering, drivable vehicles, live interactive 3D computers, visual screenshot debugging, and persistent spatial memory.
+**Created & Copyright © 2026 [Md Abir Hossain](https://github.com/hossainabirdev)** · **License:** [MIT License](./LICENSE)
+
+**MineAI World** is a real-time 3D voxel sandbox and embodied-agent playground built with Three.js, React, Express, and hybrid cloud + browser AI orchestration. Instead of bolting a detached text chatbot onto a static game, MineAI World gives the AI a **physical 3D body inside the world**—complete with terrain physics, Redstone electrical engineering, drivable vehicles, live interactive 3D computers, visual screenshot debugging, dynamic procedural audio, a bilingual young-boy companion voice, and persistent spatial memory.
 
 ---
 
 ## Key Features & Player Benefits
 
-### 1. Physically Embodied AI Architect (`CompanionActor`) & Grand Scale
+### 1. Physically Embodied AI Architect (`CompanionActor`) & Deep Terrain
 - **Natural Real-Time Building Flow**: When given an idea or blueprint, your AI companion instantly designs a solution and physically walks, climbs, bridges, and places/mines blocks in real time—complete with adjustable build speed (`0.5x` – `3.0x`) and temporary scaffolding for tall roofs.
 - **Grand 3× Body-Scale Proportions by Default**: Houses, villas, gates, rooms, ceilings (6–7 blocks per floor), and panoramic windows are engineered cleanly at ~3× companion scale so interiors feel spacious and walk-through ready (overridden seamlessly whenever you specify exact custom dimensions).
-- **Expanded World (`257 × 257 × 57`) with Pre-Leveled Central Plain**: Features a generous ~60×60 flat grassy central plaza right around spawn for immediate monumental construction, surrounded by winding rivers, bridges, pine mountains, woodlands, desert dunes, and harbor coves.
+- **Deep Multi-Layer World (`257 × 257 × 84`) with 25+ Underground Strata**: Features a generous ~60×60 flat grassy central plaza around spawn for monumental construction, winding rivers, bridges, pine mountains, woodlands, desert dunes, and deep 25+ block underground dirt, stone, ore, and bedrock strata ready for mining.
 - **Smart Obstacle Steering**: Multi-angle fan steering with wall-following hysteresis lets the companion navigate around trees, cliffs, doors, and buildings cleanly—or step aside when pushed.
 - **Four Body Modes**:
   - `Free Will (roam)`: Autonomous exploration, biome awareness, and natural greetings.
@@ -18,36 +20,34 @@
   - `Manual (pilot)`: Direct `WASD + Space` third-person control of the companion's body.
 - **Physical Hand Interaction**: Both you and the companion can flip switches/buttons (`use_switch` / `[E]`), and pick up, carry, or relocate blocks and inventions (`pick_up` / `drop_item` / `[G]`).
 
-### 2. Seamless Mid-Task Continuity & Verified Spatial Memory
-- **Zero-Interruption Multi-Tasking**: Send a new instruction *while* the companion is halfway through constructing a villa ("add a rooftop lamp circuit", "put a car in the driveway") and it **keeps building smoothly without pausing or canceling** the ongoing task—automatically reading live `ActiveBounds` to plan alongside or extend the active project. (Only explicit stop/cancel/replace requests pause or clear the queue.)
-- **Persistent Structure Memory & Verified Reports**: Every creation is indexed with its exact `(x1,y1,z1)..(x2,y2,z2)` bounding box, materials, and status (`completed` / `partial` / `interrupted`). Once physical placement finishes, a **Verified World Report** logs what was actually committed to the world—preventing hallucinated progress or accidental demolition of existing structures.
+### 2. Zero-FPS-Drop Soundtrack, World Ambience & Young-Boy Companion Voice
+- **Procedural Ambient Soundtrack (`SoundEngine`)**: Lightweight Web Audio API music scheduler generates calm, felt-piano inspired melodic phrases that adapt dynamically to **Day**, **Sunset**, **Night**, and **Underwater** states—with zero audio asset downloads or per-frame FPS cost.
+- **Dynamic Weather & Biome Ambience + Surface Footsteps**: Seamless brown/pink noise filtering for rain, storms, night breezes, underwater muffling, and cave resonance, paired with surface-aware footsteps (`grass`, `stone`, `wood`, `sand`, `water`).
+- **Natural Young-Boy Bilingual Voice (`CompanionVoiceEngine`)**: Uses browser-native `window.speechSynthesis` tuned for a friendly young-boy timbre across **English** and **Bangla (`Auto EN / BN`)**. Automatically ducks background music while speaking, filters out coordinates/markdown/emojis, and announces finished builds naturally without interrupting gameplay.
 
-### 3. Ephemeral Screenshot Paste & Visual Debugging
+### 3. Seamless Mid-Task Continuity & Verified Spatial Memory
+- **Zero-Interruption Multi-Tasking**: Send a new instruction *while* the companion is halfway through constructing a villa ("add a rooftop lamp circuit", "put a car in the driveway") and it **keeps building smoothly without pausing or canceling** the ongoing task—automatically reading live `ActiveBounds` to plan alongside or extend the active project.
+- **Persistent Structure Memory & Verified Reports**: Every creation is indexed with its exact bounding box, materials, and status (`completed` / `partial` / `interrupted`). Once physical placement finishes, a **Verified World Report** logs what was actually committed to the world—preventing hallucinated progress or accidental demolition of existing structures.
+
+### 4. Ephemeral Screenshot Paste & Visual Debugging
 - **Paste (`Ctrl+V`), Drag-Drop, or Attach Screenshots**: Take a screenshot of any building glitch, unlit room, Redstone gap, or layout issue and drop/paste it directly into the Companion Chat input.
 - **Auto-Removing Privacy & Speed**: The AI inspects the screenshot with multimodal vision to diagnose what it sees and immediately run fixes—and the image **automatically deletes itself upon sending**, never bloating chat history or slowing down subsequent turns.
 
-### 4. Real-Time Redstone Electricity & Autonomous Modern Tech
+### 5. Real-Time Redstone Electricity & Autonomous Modern Tech
 - **Full Voxel Circuit Simulation (`RedstoneSystem`)**:
   - **Sources**: `redstone_lever` (toggle), `redstone_button` (timed pulse), `redstone_plate` (step-triggered by Player, Companion, or Bots), and `redstone_torch` (always ON).
   - **Transmission**: `redstone_wire` (15-block reach + `±1 Y` stair-stepping + solid-block conduction) and directional `redstone_repeater` (signal extension & 2-tick clock loops).
   - **Machines**: `redstone_lamp` (warm glowing illumination), `iron_door` (physically swings 90° open flush to the jamb when energized), and `redstone_piston` (pushes up to 4 blocks and retracts).
-- **Proactive Tech Engineering by AI**: When asked to build modern houses, villas, labs, or bases, the AI autonomously designs and wires working Redstone utilities—doorway levers/buttons linked to ceiling/exterior `redstone_lamp`s, pressure-plate smart doors, and indoor `MineOS` workstations—without needing to be micromanaged.
+- **Proactive Tech Engineering by AI**: When asked to build modern houses, villas, labs, or bases, the AI autonomously designs and wires working Redstone utilities—doorway levers/buttons linked to ceiling/exterior `redstone_lamp`s, pressure-plate smart doors, and indoor `MineOS` workstations.
 
-### 5. Drivable Vehicles & Live 3D Computers / Calculators
-- **Engineered Vehicles (`spawn_invention`)**: Build and drive custom cars, boats, planes, and helicopters. Walk close and press `[E]` to enter/exit:
-  - Steerable front wheels (`steerable:true`), rotating tires (`wheel:true`), spinning nose propellers or helicopter overhead rotors (`propeller:true`), glowing headlights/taillights, and aerial `Space` / `Shift` flight controls.
-- **Working 3D Digital Devices**: The AI can construct desks, monitors, calculators, and smart wall displays (`deviceKind`: `computer` | `calculator` | `display`) rendered via live `CanvasTexture`. Press `[E]` up close to open the interactive **MineOS Terminal**, **Scientific Calculator**, or **Display Editor**—every command or calculation updates the 3D in-world screen live.
+### 6. Drivable Vehicles & Live 3D Computers / Calculators
+- **Engineered Vehicles (`spawn_invention`)**: Build and drive custom cars, boats, planes, and helicopters. Walk close and press `[E]` to enter/exit—featuring steerable front wheels, rotating tires, spinning propellers/rotors, headlights, and aerial `Space` / `Shift` flight controls.
+- **Working 3D Digital Devices**: The AI can construct desks, monitors, calculators, and smart wall displays (`deviceKind`: `computer` | `calculator` | `display`) rendered via live `CanvasTexture`. Press `[E]` up close to open the interactive **MineOS Terminal**, **Scientific Calculator**, or **Display Editor**—every command updates the 3D in-world screen live.
 
-### 6. Smooth Engine Performance & Fast Loading
-- **Zero-Allocation Hot Paths**: Contiguous `Uint8Array` solid/opaque lookup grids replace string-key map checks during physics, movement, and lighting.
-- **Dirty-Bucket `InstancedMesh` Syncing**: Block edits rebuild only affected material/shape buckets instead of rescanning the full 160,000+ block volume, while non-opaque Redstone placements skip neighbor stone/grass rebuilds.
-- **3D DDA Voxel Raycasting**: Instant analytical ray-voxel intersection (with accurate sub-voxel bounds for slabs, wires, buttons, levers, repeaters, and swung doors) replaces heavy per-frame CPU triangle raycasting.
-- **Crisp Textures & Tuned Shadows**: Sharp `NearestFilter` pixel textures without mipmap upload stalls, capped pixel ratio, streamlined shadow cascades, and deduplicated HUD updates keep framerate smooth.
-
-### 7. Customizable Floating Workspace, Worlds & Hybrid AI
-- **Resizable Floating Chat & Hotbar Dock**: Drag and resize the Companion Chat drawer, resize the bottom hotbar dock smoothly, and toggle contextual `[E]` / `[G]` interaction prompts near switches, doors, pickups, vehicles, and devices.
-- **World Save / Load / Export & Settings**: Persistent multi-slot local world saves, new world reset, JSON world export/import, and quick access to FOV, render distance, sound volume, camera sensitivity, and AI build speed.
-- **Hybrid Cloud + Zero-Key Local AI**: Live discovery and smart vision-aware routing across **Google Gemini**, **Groq LPU**, and **OpenRouter Free** models, plus built-in **WebGPU/WASM Browser AI** (`Qwen 2.5 1.5B` / `Gemma 3 1B`) that runs offline with zero API keys.
+### 7. World Radar, Mobile Touch Controls, PWA & Hybrid AI
+- **Live World Radar Teleport (`WorldRadar`)**: Toggle the top-down radar map (`M` or HUD button) to track your player, AI companion, bots, and landmarks, and click anywhere on the map to teleport safely.
+- **Desktop + Mobile PWA Ready**: Full responsive touch controls (`MobileTouchControls`), installable Progressive Web App support (`PWAInstallButton`), offline fallback indicator, and resizable floating HUD/Chat/Hotbar panels.
+- **Hybrid Cloud + Zero-Key Local AI**: Live discovery and vision-aware routing across **Google Gemini**, **Groq LPU**, and **OpenRouter Free** models, plus built-in **WebGPU/WASM Browser AI** (`Qwen 2.5 1.5B` / `Gemma 3 1B`) that runs offline with zero API keys.
 
 ---
 
@@ -66,7 +66,7 @@
 | Pick Up / Carry / Drop Block or Invention | `G` or `Pick` tool mode |
 | Rotate Shape Facing | `R` |
 | Select Hotbar Slot | `1` – `9` |
-| Focus / Toggle Companion Chat | `T` / `M` |
+| Focus Companion Chat / World Radar | `T` / `M` |
 | Paste Ephemeral Screenshot in Chat | `Ctrl+V` (inside chat) or Drag & Drop / Image button |
 | Controls Guide / Settings | `H` / `Settings` button |
 
@@ -75,32 +75,38 @@
 ## Architecture Overview
 
 ```text
+├── LICENSE                           # MIT License — Copyright (c) 2026 Md Abir Hossain
 ├── server.ts                         # Optional Express server + Vite dev middleware + server-side API routing
 ├── src/
 │   ├── App.tsx                       # HUD, modals, hybrid browser/server routing, engine & device UI wiring
-│   ├── types/game.ts                 # Block catalog, shapes, tool actions, image payloads, save & memory types
+│   ├── types/game.ts                 # Block catalog, shapes, tool actions, audio/voice settings & save types
 │   ├── components/
-│   │   ├── CompanionChatDrawer.tsx   # Floating/resizable AI chat, ephemeral screenshot paste/drop, body modes & model picker
+│   │   ├── CompanionChatDrawer.tsx   # Floating/resizable AI chat, voice quick-mute, screenshot paste/drop & models
 │   │   ├── HotbarDock.tsx            # Resizable dock: Auto/Mine/Place/Use/Pick tools, 9-slot hotbar, shapes & materials
-│   │   ├── DeviceModal.tsx           # Interactive MineOS Terminal, Calculator & 3D Display Editor UI
-│   │   └── GameModals.tsx            # Settings modal (incl. browser-only API Keys tab) & World Save/Load/Import/New World manager
+│   │   ├── DeviceTerminalModal.tsx   # Interactive MineOS Terminal, Calculator & 3D Display Editor UI
+│   │   ├── WorldRadar.tsx            # Top-down live radar map & instant surface teleport
+│   │   ├── MobileTouchControls.tsx   # Responsive on-screen joystick & action buttons for touch devices
+│   │   ├── PWAInstallButton.tsx      # PWA install prompt & offline status badge
+│   │   └── GameModals.tsx            # Settings (Graphics, Controls, AI & Audio, API Keys, About) & World Manager
 │   ├── ai/
 │   │   ├── companionOrchestrator.ts  # Shared browser- & server-compatible Gemini / Groq / OpenRouter AI orchestrator
+│   │   ├── companionMemory.ts        # Persistent long-term rules & conversation digest memory
+│   │   ├── companionVoice.ts         # Free bilingual (EN/BN) young-boy SpeechSynthesis voice engine
 │   │   ├── userApiKeys.ts            # Per-PC browser localStorage manager for player-supplied BYOK API keys
 │   │   ├── localHfClient.ts          # In-browser Transformers.js prompt builder & Web Worker bridge
 │   │   └── localHfWorker.ts          # WebGPU/WASM inference Web Worker
 │   ├── server/
 │   │   └── modelRegistry.ts          # Live provider discovery, probing, cooldowns & compact OpenAI schema generator
 │   └── world/
-│       ├── VoxelGameEngine.ts        # Three.js renderer, player/vehicle physics, DDA raycasting, pick/carry, save/load
-│       ├── voxelWorld.ts             # Dirty-bucket InstancedMesh world, Uint8Array collision grids, 3D DDA raycaster, biomes
+│       ├── VoxelGameEngine.ts        # Three.js renderer, player/vehicle physics, DDA raycasting, audio/env sync
+│       ├── voxelWorld.ts             # Dirty-bucket InstancedMesh world, Uint8Array collision grids, 3D DDA, 25+ strata
 │       ├── companionActor.ts         # Embodied AI actor, smart steering, scaffolding, carrying, verified reporting
 │       ├── redstoneSystem.ts         # Real-time Redstone propagation, repeaters, lamps, swinging iron doors & pistons
 │       ├── customObjects.ts          # Composite animated vehicles & live CanvasTexture 3D digital devices
 │       ├── botManager.ts             # Autonomous NPC bots (guard, builder, miner, farmer, villager)
 │       ├── actionParser.ts           # Strict tool-call & JSON action sanitizer/validator
 │       ├── textures.ts               # Procedural pixel-art CanvasTexture & door/lamp material generator
-│       └── sound.ts                  # Web Audio procedural sound effects
+│       └── sound.ts                  # Web Audio procedural SFX, felt-piano ambient soundtrack & weather noise
 ```
 
 ---
@@ -135,3 +141,11 @@ OPENROUTER_API_KEY=
 ```
 
 Browser-saved keys in **Settings → API Keys** always stay local to that player's browser. Even without any cloud API keys, the **Local Browser AI** models work directly in your browser.
+
+---
+
+## License & Copyright
+
+Copyright © 2026 **Md Abir Hossain**
+
+This project is licensed under the **MIT License** — see the [LICENSE](./LICENSE) file for full details.
