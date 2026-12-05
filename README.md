@@ -6,8 +6,10 @@
 
 ## Key Features & Player Benefits
 
-### 1. Physically Embodied AI Architect (`CompanionActor`)
+### 1. Physically Embodied AI Architect (`CompanionActor`) & Grand Scale
 - **Natural Real-Time Building Flow**: When given an idea or blueprint, your AI companion instantly designs a solution and physically walks, climbs, bridges, and places/mines blocks in real time—complete with adjustable build speed (`0.5x` – `3.0x`) and temporary scaffolding for tall roofs.
+- **Grand 3× Body-Scale Proportions by Default**: Houses, villas, gates, rooms, ceilings (6–7 blocks per floor), and panoramic windows are engineered cleanly at ~3× companion scale so interiors feel spacious and walk-through ready (overridden seamlessly whenever you specify exact custom dimensions).
+- **Expanded World (`257 × 257 × 57`) with Pre-Leveled Central Plain**: Features a generous ~60×60 flat grassy central plaza right around spawn for immediate monumental construction, surrounded by winding rivers, bridges, pine mountains, woodlands, desert dunes, and harbor coves.
 - **Smart Obstacle Steering**: Multi-angle fan steering with wall-following hysteresis lets the companion navigate around trees, cliffs, doors, and buildings cleanly—or step aside when pushed.
 - **Four Body Modes**:
   - `Free Will (roam)`: Autonomous exploration, biome awareness, and natural greetings.

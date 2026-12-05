@@ -227,9 +227,9 @@ export class VoxelGameEngine {
 
     this.scene = new THREE.Scene();
     this.scene.background = this.skyColor;
-    this.scene.fog = new THREE.Fog(this.skyColor.getHex(), 72, 215);
+    this.scene.fog = new THREE.Fog(this.skyColor.getHex(), 85, 255);
 
-    this.camera = new THREE.PerspectiveCamera(70, width / height, 0.08, 320);
+    this.camera = new THREE.PerspectiveCamera(70, width / height, 0.08, 380);
     this.camera.rotation.order = 'YXZ';
     this.scene.add(this.camera);
 
@@ -265,7 +265,7 @@ export class VoxelGameEngine {
 
     // Warm lantern light near spawn
     this.hearthLight = new THREE.PointLight('#ffb74d', 2.4, 14, 1.8);
-    this.hearthLight.position.set(4, 7.2, -3);
+    this.hearthLight.position.set(8, 7.2, -6);
     this.scene.add(this.hearthLight);
 
     // Starfield for night mode
@@ -274,7 +274,7 @@ export class VoxelGameEngine {
     for (let i = 0; i < starCount; i++) {
       const theta = Math.random() * Math.PI * 2;
       const phi = Math.acos(0.15 + Math.random() * 0.85);
-      const r = 205;
+      const r = 265;
       starPositions[i * 3] = r * Math.sin(phi) * Math.cos(theta);
       starPositions[i * 3 + 1] = r * Math.cos(phi);
       starPositions[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
@@ -297,8 +297,8 @@ export class VoxelGameEngine {
     this.world = new VoxelWorld(this.materialSet);
     this.scene.add(this.world.group);
 
-    // Distant ocean skirt outside the 193x193 world so horizon looks seamless
-    const horizonGeo = new THREE.PlaneGeometry(640, 640);
+    // Distant ocean skirt outside the 257x257 world so horizon looks seamless
+    const horizonGeo = new THREE.PlaneGeometry(860, 860);
     horizonGeo.rotateX(-Math.PI / 2);
     const horizonMat = new THREE.MeshStandardMaterial({
       color: '#2569b8',
@@ -489,17 +489,17 @@ export class VoxelGameEngine {
       metalness: 0,
     });
     const clusters = [
-      { x: -72, y: 31, z: -68, w: 12, d: 7 },
-      { x: -42, y: 29, z: -38, w: 10, d: 6 },
-      { x: 24, y: 31, z: -32, w: 11, d: 6 },
-      { x: 74, y: 33, z: -56, w: 13, d: 7 },
-      { x: -18, y: 30, z: 32, w: 9, d: 5 },
-      { x: 38, y: 32, z: 34, w: 11, d: 6 },
-      { x: -76, y: 32, z: 58, w: 12, d: 7 },
-      { x: 4, y: 29, z: -78, w: 10, d: 6 },
-      { x: -58, y: 30, z: 8, w: 9, d: 5 },
-      { x: 64, y: 31, z: -6, w: 11, d: 6 },
-      { x: 18, y: 33, z: 74, w: 12, d: 6 },
+      { x: -102, y: 36, z: -92, w: 14, d: 8 },
+      { x: -58, y: 34, z: -52, w: 12, d: 7 },
+      { x: 28, y: 36, z: -42, w: 13, d: 7 },
+      { x: 96, y: 38, z: -76, w: 15, d: 8 },
+      { x: -24, y: 35, z: 42, w: 11, d: 6 },
+      { x: 52, y: 37, z: 46, w: 13, d: 7 },
+      { x: -98, y: 37, z: 82, w: 14, d: 8 },
+      { x: 6, y: 34, z: -104, w: 12, d: 7 },
+      { x: -82, y: 35, z: 12, w: 11, d: 6 },
+      { x: 88, y: 36, z: -10, w: 13, d: 7 },
+      { x: 24, y: 38, z: 98, w: 14, d: 7 },
     ];
     for (const c of clusters) {
       const mesh = new THREE.Mesh(cloudGeo, cloudMat);
@@ -2415,7 +2415,7 @@ export class VoxelGameEngine {
     // Gentle cloud drift
     this.cloudsGroup.children.forEach((c, idx) => {
       c.position.x += dt * (0.25 + idx * 0.04);
-      if (c.position.x > 105) c.position.x = -105;
+      if (c.position.x > 145) c.position.x = -145;
     });
 
     // Update target block wireframe highlight & placement ghost

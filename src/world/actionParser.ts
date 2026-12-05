@@ -329,8 +329,8 @@ export function parseFunctionCallToActions(
       const cx = clampInt(args.cx, WORLD_MIN_XZ, WORLD_MAX_XZ, 0);
       const cy = clampInt(args.cy, 1, WORLD_MAX_Y, 3);
       const cz = clampInt(args.cz, WORLD_MIN_XZ, WORLD_MAX_XZ, 0);
-      const radius = clampInt(args.radius, 1, 36, 4);
-      const height = clampInt(args.height, 1, 44, 5);
+      const radius = clampInt(args.radius, 1, 36, 6);
+      const height = clampInt(args.height, 1, 52, 8);
       const type = sanitizeBlockType(args.type);
       const validShapes: GeometricShape[] = [
         'cylinder',

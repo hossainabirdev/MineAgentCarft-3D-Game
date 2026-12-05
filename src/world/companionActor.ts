@@ -1147,7 +1147,7 @@ export class CompanionActor {
           setAdditiveLabel(action.description);
           const { cx, cy, cz, radius, height, type, shape } = action;
           const r = Math.max(1, Math.min(36, radius));
-          const h = Math.max(1, Math.min(44, height));
+          const h = Math.max(1, Math.min(52, height));
           const maxY =
             shape === 'sphere'
               ? Math.min(WORLD_MAX_Y, cy + r)

@@ -131,9 +131,9 @@ export const BLOCK_CATALOG: Record<BlockType, BlockMeta> = {
   iron_door: { id: 'iron_door', label: 'Power Door', color: '#94a3b8', transparent: true, solid: true, redstone: true },
 };
 
-export const WORLD_MIN_XZ = -96;
-export const WORLD_MAX_XZ = 96;
-export const WORLD_MAX_Y = 48;
+export const WORLD_MIN_XZ = -128;
+export const WORLD_MAX_XZ = 128;
+export const WORLD_MAX_Y = 56;
 
 export interface BlockPlacement {
   x: number;
@@ -217,7 +217,7 @@ export interface GameSettings {
 
 export const DEFAULT_GAME_SETTINGS: GameSettings = {
   fov: 72,
-  renderDistance: 135,
+  renderDistance: 155,
   shadows: true,
   headBob: true,
   clouds: true,

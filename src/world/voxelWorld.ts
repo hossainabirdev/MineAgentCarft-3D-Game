@@ -42,13 +42,14 @@ export interface WorldLandmark {
   summary: string;
 }
 
-const MAX_FLORA = 2400;
+const MAX_FLORA = 3200;
 
 function getMaxInstances(type: BlockType, shape: BlockShape): number {
-  if (shape !== 'cube') return 5500;
-  if (type === 'stone') return 60000;
-  if (type === 'grass' || type === 'dirt') return 40000;
-  if (type === 'sand' || type === 'leaves') return 26000;
+  if (shape !== 'cube') return 9000;
+  if (type === 'stone') return 95000;
+  if (type === 'grass') return 72000;
+  if (type === 'dirt') return 60000;
+  if (type === 'sand' || type === 'leaves') return 42000;
   if (
     type === 'cobblestone' ||
     type === 'brick' ||
@@ -64,9 +65,9 @@ function getMaxInstances(type: BlockType, shape: BlockShape): number {
     type === 'water' ||
     type === 'wool_white'
   ) {
-    return 24000;
+    return 36000;
   }
-  return 9000;
+  return 14000;
 }
 
 export function coordKey(x: number, y: number, z: number): string {
@@ -1211,27 +1212,27 @@ export class VoxelWorld {
         const edgeDist = Math.max(Math.abs(x), Math.abs(z));
         const hash = Math.abs(Math.sin(x * 12.9898 + z * 78.233) * 43758.5453) % 1;
 
-        const isAlpine = preset === 'alpine' ? distCenter > 10 : preset === 'classic' && x < -26 && z < -24;
-        const isDesert = preset === 'desert' ? distCenter > 6 : preset === 'classic' && x > 24 && z > 18;
-        const isWoodland = preset === 'classic' && x > 22 && z < -20;
-        const isHarborCove = preset === 'classic' && x < -26 && z > 28;
+        const isAlpine = preset === 'alpine' ? distCenter > 26 : preset === 'classic' && x < -42 && z < -36;
+        const isDesert = preset === 'desert' ? distCenter > 22 : preset === 'classic' && x > 40 && z > 30;
+        const isWoodland = preset === 'classic' && x > 36 && z < -32;
+        const isHarborCove = preset === 'classic' && x < -42 && z > 38;
 
         // Winding river through western side into SW harbor cove
-        const riverCenterX = -24 + Math.sin(z * 0.065) * 6.0;
+        const riverCenterX = -42 + Math.sin(z * 0.055) * 6.5;
         const riverDist = Math.abs(x - riverCenterX);
-        const isRiver = !isAlpine && riverDist < 2.6 && z > -56 && z < 84;
-        const isRiverBank = !isAlpine && !isRiver && riverDist < 4.2 && z > -58 && z < 86;
+        const isRiver = !isAlpine && riverDist < 2.8 && z > -76 && z < 110;
+        const isRiverBank = !isAlpine && !isRiver && riverDist < 4.4 && z > -78 && z < 112;
 
         // Oasis pond in desert + meadow pond + SW harbor bay
-        const oasisDist = Math.hypot(x - 54, z - 48);
-        const meadowPondDist = Math.hypot(x - 22, z - 30);
-        const bayDist = Math.hypot(x - -58, z - 60);
-        const isOasisWater = oasisDist < 5.2;
-        const isOasisShore = !isOasisWater && oasisDist < 7.4;
-        const isMeadowPond = meadowPondDist < 4.2;
-        const isPondShore = !isMeadowPond && meadowPondDist < 5.8;
-        const isBayWater = isHarborCove && bayDist < 18;
-        const isBayShore = isHarborCove && !isBayWater && bayDist < 22;
+        const oasisDist = Math.hypot(x - 78, z - 68);
+        const meadowPondDist = Math.hypot(x - 36, z - 44);
+        const bayDist = Math.hypot(x - -82, z - 82);
+        const isOasisWater = oasisDist < 5.6;
+        const isOasisShore = !isOasisWater && oasisDist < 7.8;
+        const isMeadowPond = meadowPondDist < 4.5;
+        const isPondShore = !isMeadowPond && meadowPondDist < 6.2;
+        const isBayWater = isHarborCove && bayDist < 21;
+        const isBayShore = isHarborCove && !isBayWater && bayDist < 25;
 
         const isWater = isRiver || isOasisWater || isMeadowPond || isBayWater;
         const isShore = isRiverBank || isPondShore || isBayShore;
@@ -1254,33 +1255,33 @@ export class VoxelWorld {
           continue;
         }
 
-        // Base terrain elevation across 193x193 world
+        // Base terrain elevation across 257x257 world with generous pre-leveled central flat plain (~60x60)
         const wave =
-          Math.sin(x * 0.08) * Math.cos(z * 0.08) * 2.1 +
-          Math.sin((x + z) * 0.045) * 1.5;
-        const clearingBlend = THREE.MathUtils.smoothstep(distCenter, 12, 28);
-        const ridge = edgeDist > 85 ? (edgeDist - 85) * 0.85 : 0;
+          Math.sin(x * 0.075) * Math.cos(z * 0.075) * 2.2 +
+          Math.sin((x + z) * 0.04) * 1.6;
+        const clearingBlend = THREE.MathUtils.smoothstep(distCenter, 30, 48);
+        const ridge = edgeDist > 115 ? (edgeDist - 115) * 0.85 : 0;
 
         let height = Math.round(3 + wave * clearingBlend + ridge);
 
         if (isAlpine) {
           const mountainFactor =
-            THREE.MathUtils.smoothstep(-x, 26, 72) *
-            THREE.MathUtils.smoothstep(-z, 24, 70);
+            THREE.MathUtils.smoothstep(-x, 42, 98) *
+            THREE.MathUtils.smoothstep(-z, 36, 94);
           const crag = Math.sin(x * 0.19) * Math.cos(z * 0.19) * 2.8;
-          height = Math.round(height + mountainFactor * 12.0 + crag * mountainFactor);
+          height = Math.round(height + mountainFactor * 13.0 + crag * mountainFactor);
         } else if (isDesert) {
           const dune =
-            Math.sin(x * 0.11 + z * 0.07) * 2.1 + Math.cos(z * 0.15) * 1.0;
-          const mesaDist = Math.hypot(x - 68, z - 26);
-          const mesaLift = mesaDist < 8.5 ? 6 : mesaDist < 12 ? 3 : 0;
+            Math.sin(x * 0.1 + z * 0.065) * 2.1 + Math.cos(z * 0.14) * 1.0;
+          const mesaDist = Math.hypot(x - 92, z - 38);
+          const mesaLift = mesaDist < 9.5 ? 6 : mesaDist < 13.5 ? 3 : 0;
           height = Math.round(3 + dune * 0.9 + mesaLift + ridge * 0.55);
         }
 
         if (isShore || isOasisShore) {
           height = 2;
         }
-        height = Math.max(2, Math.min(20, height));
+        height = Math.max(2, Math.min(22, height));
 
         // Fill exposed vertical column (floor y=0 + rock crust y=height-3..height)
         // Keeping deep bedrock solid from y=0..height makes mining always reveal real stone!
@@ -1288,7 +1289,7 @@ export class VoxelWorld {
           if (y === 0) {
             this.setBlock(x, y, z, 'stone', false, undefined, 'cube', 'n', false);
           } else if (y < height - 1) {
-            if (isDesert && y >= 3 && Math.hypot(x - 68, z - 26) < 12.5) {
+            if (isDesert && y >= 3 && Math.hypot(x - 92, z - 38) < 14) {
               this.setBlock(
                 x,
                 y,
@@ -1315,7 +1316,7 @@ export class VoxelWorld {
                 x,
                 y,
                 z,
-                Math.hypot(x - 68, z - 26) < 12.5 ? 'terracotta' : 'sand',
+                Math.hypot(x - 92, z - 38) < 14 ? 'terracotta' : 'sand',
                 false,
                 undefined,
                 'cube',
@@ -1349,7 +1350,7 @@ export class VoxelWorld {
             } else if (isDesert) {
               if (isOasisShore) {
                 topType = 'grass';
-              } else if (Math.hypot(x - 68, z - 26) < 11.5) {
+              } else if (Math.hypot(x - 92, z - 38) < 13) {
                 topType = 'terracotta';
               } else {
                 topType = 'sand';
@@ -1384,15 +1385,15 @@ export class VoxelWorld {
         if (isAlpine && height >= 10) continue;
 
         const treeThreshold = isWoodland ? 0.95 : 0.976;
-        if (distCenter > 11 && hash > treeThreshold) {
+        if (distCenter > 29 && hash > treeThreshold) {
           treePositions.push([x, height + 1, z, isWoodland && hash > 0.982]);
         } else if (
-          distCenter > 4 &&
-          hash > 0.88 &&
+          distCenter > 10 &&
+          hash > 0.91 &&
           hash <= treeThreshold &&
           this.floraEntries.length < MAX_FLORA
         ) {
-          const isFlower = hash > 0.935;
+          const isFlower = hash > 0.955;
           this.floraEntries.push({
             x,
             y: height + 1,
@@ -1437,9 +1438,9 @@ export class VoxelWorld {
     }
 
     if (preset === 'classic') {
-      // Two arched wooden bridges across the western river (z = -1..1 and z = -39..-37)
-      for (const zCenter of [0, -38]) {
-        const midX = Math.round(-24 + Math.sin(zCenter * 0.065) * 6.0);
+      // Two arched wooden bridges across the western river (z = -1..1 and z = -53..-51)
+      for (const zCenter of [0, -52]) {
+        const midX = Math.round(-42 + Math.sin(zCenter * 0.055) * 6.5);
         for (let bx = midX - 6; bx <= midX + 6; bx++) {
           const distFromMid = Math.abs(bx - midX);
           const bridgeY = distFromMid <= 2 ? 4 : 3;
@@ -1455,23 +1456,23 @@ export class VoxelWorld {
         }
       }
 
-      // Wooden pier at SW Harbor Bay (-42, 60)
-      for (let px = -50; px <= -38; px++) {
-        for (let pz = 59; pz <= 61; pz++) {
+      // Wooden pier at SW Harbor Bay (-72..-60, 82)
+      for (let px = -72; px <= -60; px++) {
+        for (let pz = 81; pz <= 83; pz++) {
           this.setBlock(px, 3, pz, 'birch_planks', false, undefined, 'slab', 'n', false);
-          if (px % 4 === 0 && Math.abs(pz - 60) === 1) {
+          if (px % 4 === 0 && Math.abs(pz - 82) === 1) {
             this.setBlock(px, 2, pz, 'dark_oak', false, undefined, 'pillar', 'n', false);
             this.setBlock(px, 3, pz, 'dark_oak', false, undefined, 'pillar', 'n', false);
-            if (px === -50) {
+            if (px === -72) {
               this.setBlock(px, 4, pz, 'lantern', false, undefined, 'cube', 'n', false);
             }
           }
         }
       }
 
-      // Ancient mossy watchtower ruin in NE woodland (44, -40)
-      const rx = 44;
-      const rz = -40;
+      // Ancient mossy watchtower ruin in NE woodland (64, -56)
+      const rx = 64;
+      const rz = -56;
       const baseRuinY = this.getSurfaceY(rx, rz);
       for (let dx = -3; dx <= 3; dx++) {
         for (let dz = -3; dz <= 3; dz++) {
@@ -1479,16 +1480,16 @@ export class VoxelWorld {
           const isEdge = Math.abs(dx) === 3 || Math.abs(dz) === 3;
           const isCorner = Math.abs(dx) === 3 && Math.abs(dz) === 3;
           if (isEdge && !(dx === 0 && dz === 3)) {
-            const wallH = isCorner ? 5 : (dx + dz) % 2 === 0 ? 4 : 2;
+            const wallH = isCorner ? 6 : (dx + dz) % 2 === 0 ? 5 : 3;
             for (let h = 1; h <= wallH; h++) {
               this.setBlock(
                 rx + dx,
                 baseRuinY + h,
                 rz + dz,
-                isCorner && h === 5 ? 'slate' : 'mossy_stone',
+                isCorner && h === 6 ? 'slate' : 'mossy_stone',
                 false,
                 undefined,
-                isCorner && h === 5 ? 'cone' : 'cube',
+                isCorner && h === 6 ? 'cone' : 'cube',
                 'n',
                 false
               );
@@ -1500,15 +1501,15 @@ export class VoxelWorld {
       this.setBlock(rx, baseRuinY + 2, rz, 'lantern', false, undefined, 'cube', 'n', false);
     }
 
-    // Welcoming town plaza path & lantern hearths near spawn
-    const postY = this.getSurfaceY(4, -3);
-    this.setBlock(4, postY, -3, preset === 'desert' ? 'terracotta' : 'cobblestone', false, undefined, 'cube', 'n', false);
-    this.setBlock(4, postY + 1, -3, 'dark_oak', false, undefined, 'pillar', 'n', false);
-    this.setBlock(4, postY + 2, -3, 'dark_oak', false, undefined, 'pillar', 'n', false);
-    this.setBlock(4, postY + 3, -3, 'lantern', false, undefined, 'cube', 'n', false);
+    // Welcoming town lantern hearth & subtle cobblestone approach path on the flat central plain
+    const postY = this.getSurfaceY(8, -6);
+    this.setBlock(8, postY, -6, preset === 'desert' ? 'terracotta' : 'cobblestone', false, undefined, 'cube', 'n', false);
+    this.setBlock(8, postY + 1, -6, 'dark_oak', false, undefined, 'pillar', 'n', false);
+    this.setBlock(8, postY + 2, -6, 'dark_oak', false, undefined, 'pillar', 'n', false);
+    this.setBlock(8, postY + 3, -6, 'lantern', false, undefined, 'cube', 'n', false);
 
     if (preset === 'classic') {
-      for (let px = -18; px <= 8; px++) {
+      for (let px = -34; px <= 14; px++) {
         if (px >= -2 && px <= 2) continue;
         const py = this.getSurfaceY(px, 0);
         if (py >= 2 && this.getBlock(px, py, 0)?.type === 'grass') {
