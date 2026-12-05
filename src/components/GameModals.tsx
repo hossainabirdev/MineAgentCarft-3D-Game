@@ -110,6 +110,8 @@ interface SettingsModalProps {
   onUndoBuild: () => void;
   onTeleportSpawn: () => void;
   onResetLayout: () => void;
+  learnedMemoryCount?: number;
+  onClearLearnedMemory?: () => void;
   onOpenWorlds: () => void;
   onOpenControls: () => void;
   onResetWorld: () => void;
@@ -138,6 +140,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onUndoBuild,
   onTeleportSpawn,
   onResetLayout,
+  learnedMemoryCount = 0,
+  onClearLearnedMemory,
   onOpenWorlds,
   onOpenControls,
   onResetWorld,
@@ -684,6 +688,27 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   onToggle={() => update('showNametag', !settings.showNametag)}
                 />
               </div>
+
+              {onClearLearnedMemory && (
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-900/75 px-3 py-2 text-xs">
+                  <div className="min-w-0">
+                    <div className="font-medium text-slate-200">
+                      Companion Learned Memory ({learnedMemoryCount} rules)
+                    </div>
+                    <div className="text-[11px] text-slate-400">
+                      Long-term rules, style preferences &amp; place names kept across chats
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onClearLearnedMemory}
+                    disabled={learnedMemoryCount === 0}
+                    className="rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-[11px] font-medium text-slate-200 hover:border-rose-500/50 hover:text-rose-200 disabled:opacity-45 whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    Clear Memory
+                  </button>
+                </div>
+              )}
             </>
           )}
         </div>

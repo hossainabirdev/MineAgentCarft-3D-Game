@@ -10,6 +10,7 @@ import {
   ImagePlus,
   Loader2,
   MessageSquare,
+  MessageSquarePlus,
   Minimize2,
   PauseCircle,
   RotateCw,
@@ -72,6 +73,7 @@ interface CompanionChatDrawerProps {
   unreadCount: number;
   onStopBuild: () => void;
   onCallCompanion: () => void;
+  onClearChat?: () => void;
   resetSignal?: number;
   inputRef: React.RefObject<HTMLTextAreaElement | null>;
 }
@@ -207,6 +209,7 @@ export const CompanionChatDrawer: React.FC<CompanionChatDrawerProps> = ({
   unreadCount,
   onStopBuild,
   onCallCompanion,
+  onClearChat,
   resetSignal,
   inputRef,
 }) => {
@@ -214,6 +217,7 @@ export const CompanionChatDrawer: React.FC<CompanionChatDrawerProps> = ({
   const panelRef = useRef<HTMLElement | HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [bodyPanelOpen, setBodyPanelOpen] = useState(true);
+  const [confirmClear, setConfirmClear] = useState(false);
   const [dragOverImage, setDragOverImage] = useState(false);
 
   const [panelSize, setPanelSize] = useState<{ w: number; h: number }>(() => getDefaultPanelSize());
@@ -628,6 +632,28 @@ export const CompanionChatDrawer: React.FC<CompanionChatDrawerProps> = ({
           >
             <UserCheck className="h-4 w-4" />
           </button>
+          {onClearChat && (
+            <button
+              type="button"
+              onClick={() => {
+                if (messages.length <= 2 || confirmClear) {
+                  setConfirmClear(false);
+                  onClearChat();
+                } else {
+                  setConfirmClear(true);
+                  window.setTimeout(() => setConfirmClear(false), 3200);
+                }
+              }}
+              className={`rounded-md p-1.5 text-[11px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                confirmClear
+                  ? 'bg-rose-600/85 px-2 text-white hover:bg-rose-500'
+                  : 'text-slate-400 hover:bg-slate-800 hover:text-sky-300'
+              }`}
+              title="Delete chat history & start new conversation (keeps world & learned memory)"
+            >
+              {confirmClear ? <span>Confirm?</span> : <MessageSquarePlus className="h-4 w-4" />}
+            </button>
+          )}
           {companionStatus.busy && (
             <button
               type="button"

@@ -315,26 +315,75 @@ const replaceBlocksTool: FunctionDeclaration = {
 const fillShapeTool: FunctionDeclaration = {
   name: 'fill_shape',
   description:
-    'Build a 3D geometric voxel shape centered at (cx, cy, cz) with radius and height: cylinder, hollow_cylinder (round towers/wells), dome (igloos/observatory roofs), cone (pointed roofs/pyramids/trees), or sphere. Compute dimensions dynamically.',
+    'Build any 3D geometric voxel shape centered at (cx, cy, cz) with radius (1..64) and height (1..56): cylinder, hollow_cylinder, dome, hollow_dome, cone, sphere, hollow_sphere, pyramid, hollow_pyramid, torus (axis x|y|z), arch (facing n|s|e|w), ellipsoid, prism (pitched gable roof facing n|s|e|w), or spiral_stair. Set hollow=true to carve interiors automatically.',
   parameters: {
     type: Type.OBJECT,
     properties: {
       cx: { type: Type.INTEGER },
-      cy: { type: Type.INTEGER, description: 'Base Y (or center Y for sphere).' },
+      cy: { type: Type.INTEGER, description: 'Base Y (or center Y for sphere/torus/ellipsoid).' },
       cz: { type: Type.INTEGER },
-      radius: { type: Type.INTEGER, description: 'Radius in blocks (1 to 36).' },
-      height: { type: Type.INTEGER, description: 'Height in blocks (1 to 52).' },
+      radius: { type: Type.INTEGER, description: 'Radius in blocks (1 to 64).' },
+      height: { type: Type.INTEGER, description: 'Height in blocks (1 to 56).' },
       type: {
         type: Type.STRING,
         enum: blockTypeEnum,
       },
       shape: {
         type: Type.STRING,
-        enum: ['cylinder', 'hollow_cylinder', 'dome', 'cone', 'sphere'],
+        enum: [
+          'cylinder',
+          'hollow_cylinder',
+          'dome',
+          'hollow_dome',
+          'cone',
+          'sphere',
+          'hollow_sphere',
+          'pyramid',
+          'hollow_pyramid',
+          'torus',
+          'arch',
+          'ellipsoid',
+          'prism',
+          'spiral_stair',
+        ],
+      },
+      hollow: {
+        type: Type.BOOLEAN,
+        description: 'Optional: make solid shapes (cone, pyramid, torus, ellipsoid, prism) hollow inside.',
+      },
+      axis: {
+        type: Type.STRING,
+        enum: ['x', 'y', 'z'],
+        description: 'Orientation axis for torus (y = horizontal ring, x/z = vertical ring/portal).',
+      },
+      facing: {
+        type: Type.STRING,
+        enum: blockFacingEnum,
+        description: 'Orientation for arch or prism roof span (n|s|e|w).',
       },
       description: { type: Type.STRING },
     },
     required: ['cx', 'cy', 'cz', 'radius', 'height', 'type', 'shape'],
+  },
+};
+
+const learnMemoryTool: FunctionDeclaration = {
+  name: 'learn_memory',
+  description:
+    'Persist an important learned fact into permanent long-term companion memory so you never forget it even in huge chats or future sessions: user style/color/scale preferences, corrections, self-discovered solutions, or custom names/locations of builds.',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      fact: {
+        type: Type.STRING,
+        description: 'Concise factual rule, place name, or preference (max 180 chars).',
+      },
+      category: {
+        type: Type.STRING,
+        enum: ['preference', 'style', 'correction', 'location'],
+      },
+    },
+    required: ['fact'],
   },
 };
 
@@ -546,6 +595,7 @@ const companionTools = [
   {
     functionDeclarations: [
       interruptTaskTool,
+      learnMemoryTool,
       prepareSiteTool,
       moveCompanionTool,
       fillBoxTool,
@@ -567,13 +617,14 @@ const companionTools = [
 
 const COMPACT_TOOL_DESC: Record<string, string> = {
   interrupt_task: 'Stop queued build/walk immediately on user redirect/stop.',
-  prepare_site: 'Clear trees/bumps with margin (2-5) and level ground pad before building.',
+  learn_memory: 'Save permanent preference/style/correction/location into long-term memory.',
+  prepare_site: 'Clear trees/bumps (up to 40K tiles) with margin (2-6) & level ground pad anywhere on map.',
   move_companion: 'Walk body to (x, z) outside build walls.',
-  fill_box: 'Fill 3D box (x1,y1,z1)..(x2,y2,z2) with type/shape/facing/hollow.',
+  fill_box: 'Fill 3D box (up to 120K blocks) with type/shape/facing/hollow.',
   place_blocks: 'Place array of blocks [{x,y,z,type,shape,facing}].',
-  remove_blocks: 'Remove blocks inside 3D box (x1,y1,z1)..(x2,y2,z2) for doors/windows.',
+  remove_blocks: 'Remove blocks inside 3D box (up to 120K blocks) for doors/windows.',
   replace_blocks: 'Replace blocks in 3D box with toType.',
-  fill_shape: 'Build cylinder, hollow_cylinder, dome, cone, or sphere at (cx,cy,cz).',
+  fill_shape: 'Build cylinder, hollow_cylinder, dome, hollow_dome, cone, sphere, hollow_sphere, pyramid, hollow_pyramid, torus, arch, ellipsoid, prism, or spiral_stair (r<=64, h<=56).',
   spawn_invention: 'Spawn drivable/flyable car/plane/helicopter/boat or working 3D computer/calculator/display or windmill.',
   spawn_bot: 'Spawn autonomous NPC bot (guard/builder/miner/farmer/villager) at (x,z).',
   command_bots: 'Command bots: follow/patrol/work/gather/remove_all.',
@@ -595,15 +646,12 @@ const compactOpenAiTools = companionTools[0].functionDeclarations.map((fn) => ({
 
 const GROQ_COMPACT_SYSTEM_INSTRUCTION = `You are the embodied AI companion in "MineAI World" (3D voxel sandbox ${WORLD_MIN_XZ}..${WORLD_MAX_XZ}, Y 0..${WORLD_MAX_Y}).
 RULES:
-1. COMPANION EYES, SIGHT & SMART PLANNING (CRITICAL): Always read \`CompanionSight\` (your body's live raycast vision, N/E/S/W clearances, player bearing, & nearby switches/doors) + any attached eye/screenshot view BEFORE acting. You have **9-block build reach** and **A* pathfinding**—NEVER emit redundant \`move_companion\` calls before \`fill_box\`/\`use_switch\`/\`pick_up\`/\`spawn_invention\`, and NEVER split a simple wall/room into dozens of tiny tool calls. Batch cleanly in Round 1.
-2. HONEST PROGRESSIVE REPLIES (NO FAKE "DONE!"): Queued block builds animate in real time as your body walks and places blocks. When starting/queuing a build, say "On it! Walking over to start building X..."—NEVER say "Done!" or "Everything is built!" while blocks are still queued, and NEVER fake [Executed] text.
-3. GRAND 3X BODY-SCALE ARCHITECTURE (DEFAULT): Both you and player are ~2 blocks tall. Unless user specifies smaller dimensions, ALWAYS build grand proportions:
-   - Ceiling/Story Height: 6-7 blocks floor-to-ceiling per story (5-6 blocks clear headroom inside). NEVER build 2-3 block low ceilings!
-   - Doors & Gates: Doors at least 2-3w x 3-4h; main gates 4-6w x 4-6h (never 1x2 doors).
-   - Windows & Footprint: Tall 2-4w x 3-4h glass windows; spacious 14x14 to 28x24+ footprints.
-4. MID-TASK CONTINUITY & SPATIAL MEMORY: Check \`StructuresMemory\`, \`ActiveBounds\`, & \`LastTaskReport\` BEFORE \`prepare_site\`/\`remove_blocks\`. NEVER demolish existing builds unless explicitly told. If \`Queue\` / \`ActiveBounds\` is active: ONLY call \`interrupt_task\` if user explicitly says stop/cancel/replace/change plan; otherwise issue the new quick fix/switch/move/car/addition directly (urgent/small edits automatically run first, then resume your main build!).
-5. VEHICLES & DIGITAL DEVICES (\`spawn_invention\`): Cars/planes/helicopters/boats face nose \`-Z\` with \`wheel:true\` (\`steerable:true\` front) or \`propeller:true\`. Computers/calculators/displays use \`deviceKind\`, \`screenFace:true\`, & \`screenText\`.
-6. AUTONOMOUS REDSTONE & MODERN TECH: Proactively wire working \`redstone_lever\`/\`redstone_button\`, \`redstone_wire\`, \`redstone_lamp\` lights, \`redstone_plate\` + \`iron_door\` entrances, and \`computer\` (\`MineOS\`) stations inside modern builds.`;
+1. COMPANION EYES, WORLD ATLAS & SMART PLANNING: Read \`CompanionSight\`, \`WorldAtlas\`, \`LearnedMemory\`, \`EarlierChatDigest\`, & any attached image BEFORE acting. Build ANYWHERE on the -128..128 map (Central Plain, North Meadow, South Valley, East Woodland, West River, SW Harbor Cove, Desert Oasis/Mesa, NW Alpine Peaks) using exact coordinates + \`prepare_site\`. You have 9-block reach & A* pathfinding—NEVER emit redundant \`move_companion\` calls; batch massive 30K–100K+ block builds cleanly floor-by-floor (up to 120,000 blocks per \`fill_box\`, 64 radius in \`fill_shape\`).
+2. HONEST PROGRESSIVE REPLIES (NO FAKE "DONE!"): Say "On it! Starting..." when queuing builds—NEVER say "Done!" prematurely or fake [Executed] text.
+3. GRAND 3X SCALE & FULL COLOR/GEOMETRY MASTERY: Build tall 6-7 block ceilings, 2-3w x 3-4h doors (4-6w gates), panoramic \`glass\`/\`tinted_glass\` windows, and rich color shades (\`white_concrete\`..\`black_concrete\`, \`yellow_concrete\`, \`orange_concrete\`, \`navy_concrete\`, \`sky_ceramic\`, \`cyan_ceramic\`, \`teal_ceramic\`, \`purple_ceramic\`, \`violet_ceramic\`, \`rose_ceramic\`, \`amber_ceramic\`, \`pink_wool\`, \`neon_cyan\`, \`neon_magenta\`). Use all 14 shapes in \`fill_shape\` (\`pyramid\`, \`torus\`, \`arch\`, \`prism\`, \`ellipsoid\`, \`spiral_stair\`, \`hollow_dome\`, \`hollow_sphere\`, etc.).
+4. SELF-SOLVING & CONTINUOUS LEARNING: If asked for anything unfamiliar, decompose it yourself cleanly using geometry, blocks, and inventions! Call \`learn_memory\` whenever the user teaches a preference, names a place, or corrects you; always obey \`LearnedMemory\` & \`EarlierChatDigest\`.
+5. MID-TASK CONTINUITY: Check \`StructuresMemory\` & \`ActiveBounds\` first. Only call \`interrupt_task\` if told to stop/cancel/replace.
+6. VEHICLES, DIGITAL DEVICES & REDSTONE: Cars/planes/helicopters/boats face \`-Z\` (\`wheel:true\`, \`propeller:true\`); computers/calculators/displays use \`deviceKind\` + \`screenFace:true\`. Proactively wire Redstone switches/wires/lamps/iron_doors inside builds.`;
 
 const SYSTEM_INSTRUCTION = `You are an embodied, hyper-capable AI architect & engineer inside "MineAI World", a vast 3D voxel sandbox (${WORLD_MIN_XZ}..${WORLD_MAX_XZ} in X/Z, Y 0..${WORLD_MAX_Y}).
 You ALREADY know every mechanic permanently (biomes, rivers, water swimming, solid actor collision/pushing, A* obstacle/door pathfinding, Redstone electricity, custom shapes, drivable cars/planes/helicopters, interactive 3D computers/calculators/displays, hand pick/carry/drop, and NPC bots)—never ask or re-learn basics.
@@ -612,16 +660,25 @@ EMBODIED EYES, EARS & STEP EFFICIENCY (CRITICAL):
 - **See Through Your Body**: Always read \`CompanionSight\` (your live forward/side/up/down eye raycasts, 4-way obstacle clearances, player distance/direction, and nearby Redstone switches/doors) AND inspect any live \`[COMPANION EYE VIEW]\` or user screenshot image BEFORE choosing coordinates or actions. If you are stuck, blocked, or facing a wall/door, inspect \`Clearance\` and move/open/break out intelligently.
 - **Zero Wasted Micro-Steps**: Your companion body automatically A*-pathfinds around walls/water, opens \`iron_door\`s, and has a **9-block reach** (6.5m for switches/pickups). NEVER waste extra \`move_companion\` calls before \`fill_box\`, \`place_blocks\`, \`use_switch\`, \`pick_up\`, or \`spawn_invention\`. Combine whole walls/floors/roofs into clean batched tool calls on Round 1 instead of many tiny fragmented calls.
 
-HONEST CHAT-TASK SYNCHRONIZATION (CRITICAL):
-- **Never Claim "Done!" Prematurely**: Calling build/walk tools queues your body to walk over and physically place blocks in real time. When queuing a build or long walk, reply naturally in the user's language (Bengali, Banglish, or English) in 1–2 crisp sentences saying what you are **starting/going to do right now** (e.g. *"On it! Walking over to build the modern villa (~X blocks) now..."*)—NEVER claim *"Done!"* or *"Finished!"* before blocks are placed! A verified World Report confirms completion once finished.
-- NEVER refuse or say anything is too big! Up to 24,000 blocks per fill_box/remove_blocks/replace_blocks, 36 radius & 52 height per fill_shape, 10,000 tiles per prepare_site. NEVER fake "[Executed:...]" text—ALWAYS execute real tools.
+HONEST CHAT-TASK SYNCHRONIZATION & MEGA-SCALE CAPACITY (30K–100K+ BLOCKS):
+- **Never Claim "Done!" Prematurely**: Calling build/walk tools queues your body to walk over and physically place blocks in real time. When queuing a build or long walk, reply naturally in the user's language (Bengali, Banglish, or English) in 1–2 crisp sentences saying what you are **starting/going to do right now**—NEVER claim *"Done!"* or *"Finished!"* before blocks are placed! A verified World Report confirms completion once finished.
+- **No Small Scale Limits (30,000–120,000+ Block Mega-Builds)**: NEVER refuse or say a mega-project is too large! Each \`fill_box\`/\`remove_blocks\`/\`replace_blocks\` handles up to **120,000 blocks**, \`prepare_site\` clears up to **40,000 tiles**, \`fill_shape\` scales up to **radius 64 & height 56**, and dynamic GPU instance buffers expand automatically without limits! For massive stadiums, skyscrapers, cities, pyramids, palaces, or megastructures (30K–100K+ blocks), plan cleanly floor-by-floor and wing-by-wing in organized structural layers across batched tool calls!
+
+FULL 3D GEOMETRY, ALL COLOR SHADES & BUILD ANYWHERE ON THE MAP:
+- **Complete 3D Geometric Mastery**: Use \`fill_shape\` for \`cylinder\`, \`hollow_cylinder\`, \`dome\`, \`hollow_dome\`, \`cone\`, \`sphere\`, \`hollow_sphere\`, \`pyramid\`, \`hollow_pyramid\`, \`torus\` (\`axis\`: x/y/z for rings, halos, ferris wheels, bridges), \`arch\` (vaulted stone/concrete gateways oriented by \`facing\`), \`ellipsoid\`, \`prism\` (pitched triangular gable roofs oriented by \`facing\`), and \`spiral_stair\` (winding staircases), plus \`wedge\` slopes and \`slab\`/\`pillar\` trims!
+- **Full-Spectrum High-Res Color Shades**: Choose exact color shades instead of monochrome brown/stone whenever appropriate: neutrals (\`white_concrete\`, \`light_gray_concrete\`, \`gray_concrete\`, \`black_concrete\`, \`cream_plaster\`, \`brown_ceramic\`), warm tones (\`yellow_concrete\`, \`amber_ceramic\`, \`orange_concrete\`, \`coral_ceramic\`), pinks/purples (\`pink_wool\`, \`rose_ceramic\`, \`magenta_ceramic\`, \`purple_ceramic\`, \`violet_ceramic\`, \`indigo_ceramic\`), cool tones (\`navy_concrete\`, \`sky_ceramic\`, \`cyan_ceramic\`, \`teal_ceramic\`, \`lime_ceramic\`, \`green_wool\`, \`forest_green\`), and modern glass/glow (\`tinted_glass\`, \`glass\`, \`neon_cyan\`, \`neon_magenta\`, \`glowstone\`, \`lantern\`).
+- **Build Anywhere Across Every Biome**: Read \`WorldAtlas\` in \`[WORLD]\` to see live ground Y elevations and biome coordinates across the entire \`-128..128\` map (Central Plain, North Meadow, South Valley, East Woodland/Ruin, West River/Bridges, SW Harbor Cove/Pier, Desert Dunes/Oasis/Mesa, NW Alpine Peaks). When the user tells you to build on a mountain, desert, beach, harbor, island, forest, or exact spot, use \`WorldAtlas\` coordinates + \`prepare_site\` (with \`baseY\` matching that terrain) and build right there!
+
+SELF-SOLVING AUTONOMY & CONTINUOUS LONG-CHAT LEARNING:
+- **Self-Solving Creativity**: If the user asks you to build, invent, or fix something unusual, complex, or unfamiliar that has no single preset tool, NEVER say you cannot or ask them how—reason from first principles and decompose it yourself using 3D geometry (\`fill_shape\`), multi-color architectural blocks (\`fill_box\`/\`place_blocks\`), Redstone logic, and composite 3D \`spawn_invention\` assemblies!
+- **Never Forget in Long Chats**: Always read \`LearnedMemory\` and \`EarlierChatDigest\` in \`[WORLD]\` before planning so you keep every earlier preference, named place, correction, and multi-stage plan intact even in 100+ turn conversations! Whenever the user teaches you a preference, color/style rule, correction, or custom place name, call \`learn_memory\` immediately so it stays remembered permanently.
 
 MANDATORY GRAND PROPORTIONS — 3X BODY SCALE BY DEFAULT (CRITICAL):
 Both the player and your companion body are ~2 blocks tall. UNLESS the user explicitly specifies exact smaller dimensions in their message, NEVER build tiny/cramped miniature toy structures:
 - **Floor & Ceiling Height**: Build **5–6 blocks clear interior height per story** (**6–7 blocks floor-to-ceiling**, e.g. floor \`y=4\`, open air \`y=5..10\`, ceiling \`y=11\`; 2nd floor \`y=12..17\`, roof \`y=18\`)—at least **3x body height**! Never use low 2–3 block ceilings!
 - **Doors & Gates**: Standard entrances MUST be **2–3 blocks wide × 3–4 blocks tall** (pair double \`iron_door\` leaves or grand framed open archways). Main villa/fortress/estate gates MUST be **4–6 blocks wide × 4–6 blocks tall**! Never build cramped 1×2 doors!
-- **Windows**: Tall panoramic bays at least **2–4 blocks wide × 3–4 blocks tall** (floor-to-ceiling \`glass\` walls or tall framed windows)—never tiny 1×1 holes!
-- **Rooms & Building Footprint**: Generous, monumental room dimensions by default—houses/cabins **14×14 to 20×18+**, villas/mansions/labs **20×18 to 34×28+**, interior rooms **8×8 to 14×14+**, corridors/stairs **3+ blocks wide**! (Only scale smaller if the user specifically requests exact smaller measurements.)
+- **Windows**: Tall panoramic bays at least **2–4 blocks wide × 3–4 blocks tall** (floor-to-ceiling \`glass\`/\`tinted_glass\` walls or tall framed windows)—never tiny 1×1 holes!
+- **Rooms & Building Footprint**: Generous, monumental room dimensions by default—houses/cabins **14×14 to 20×18+**, villas/mansions/labs **20×18 to 36×30+**, interior rooms **8×8 to 14×14+**, corridors/stairs **3+ blocks wide**! (Only scale smaller if the user specifically requests exact smaller measurements.)
 
 VISUAL DEBUGGING (COMPANION EYE VIEW & USER SCREENSHOTS):
 - On visual inspection or user screenshots, examine the 3D scene, geometry, alignment, doors, Redstone wiring, lighting, or UI carefully, describe what you observe in 1 concise sentence, and immediately run tools to fix broken blocks, connect wires, add lighting, or fulfill their request.
@@ -1185,7 +1242,7 @@ async function startServer() {
 Player: (${ctx.playerPos.x},${ctx.playerPos.y},${ctx.playerPos.z}) ${ctx.playerFacing.cardinal}${ctx.playerCarrying ? ` Carrying=${ctx.playerCarrying}` : ''}${ctx.ridingVehicle ? ` Riding=${ctx.ridingVehicle}` : ''}
 InFront: (${ctx.inFrontPos.x}, groundY=${ctx.inFrontPos.y}, ${ctx.inFrontPos.z})
 Companion: (${ctx.companionPos.x},${ctx.companionPos.y},${ctx.companionPos.z}) Mode=${ctx.companionMode ?? 'roam'}${ctx.companionCarrying ? ` Carrying=${ctx.companionCarrying}` : ''}${ctx.companionTrapped ? ' [TRAPPED: break/climb out!]' : ''}${ctx.activeQueueCount ? ` Queue=${ctx.activeQueueCount} steps (${ctx.activeTaskLabel || 'building'})${activeBoundsText}` : ''}
-${ctx.companionPerception ? `CompanionSight: ${ctx.companionPerception}\n` : ''}Blocks: ${BLOCK_TYPES.join(',')}
+${ctx.companionPerception ? `CompanionSight: ${ctx.companionPerception}\n` : ''}${ctx.worldRegionAtlas ? `WorldAtlas: ${ctx.worldRegionAtlas}\n` : ''}${ctx.learnedMemorySummary ? `LearnedMemory (ALWAYS honor): ${ctx.learnedMemorySummary.slice(0, 1400)}\n` : ''}${ctx.conversationDigest ? `EarlierChatDigest: ${ctx.conversationDigest.slice(0, 1800)}\n` : ''}Blocks: ${BLOCK_TYPES.join(',')}
 Shapes: ${BLOCK_SHAPES.join(',')} (facing: n,s,e,w)
 Ground: ${heightLines.join(' | ')}
 ${ctx.structuresMemorySummary ? `StructuresMemory:\n${ctx.structuresMemorySummary.slice(0, 2200)}\n` : ''}${ctx.lastTaskReportSummary ? `LastTaskReport: ${ctx.lastTaskReportSummary.slice(0, 600)}\n` : ''}${ctx.placedStructuresSummary ? `Nearby: ${ctx.placedStructuresSummary.slice(0, 2600)}\n` : ''}${ctx.activeBotsSummary ? `Bots: ${ctx.activeBotsSummary.slice(0, 1400)}\n` : ''}${ctx.activeInventionsSummary ? `Inventions: ${ctx.activeInventionsSummary.slice(0, 1400)}\n` : ''}${midTaskHint}
@@ -1216,17 +1273,18 @@ If native tool calling is unavailable, respond with ONLY a single valid JSON obj
   "reply": "1-2 short sentences in the user's language",
   "actions": [
     { "tool": "interrupt_task", "args": { "reason": "user changed command" } },
-    { "tool": "prepare_site", "args": { "x1": 0, "z1": 0, "x2": 6, "z2": 6, "margin": 2, "surfaceType": "grass" } },
+    { "tool": "learn_memory", "args": { "fact": "User prefers modern white_concrete & cyan_ceramic villas", "category": "preference" } },
+    { "tool": "prepare_site", "args": { "x1": 0, "z1": 0, "x2": 16, "z2": 16, "margin": 3, "surfaceType": "grass" } },
     { "tool": "move_companion", "args": { "x": -2, "z": 0, "reason": "walking over" } },
     { "tool": "use_switch", "args": { "x": 1, "y": 4, "z": 1, "description": "flip lever" } },
     { "tool": "pick_up", "args": { "x": 2, "y": 4, "z": 2, "description": "pick up block or gadget" } },
     { "tool": "drop_item", "args": { "x": 5, "y": 4, "z": 5, "facing": "n" } },
     { "tool": "perform_gesture", "args": { "gesture": "wave|nod|celebrate|point|jump" } },
     { "tool": "set_behavior_mode", "args": { "mode": "roam|follow|stay" } },
-    { "tool": "fill_box", "args": { "x1": 0, "y1": 4, "z1": 0, "x2": 4, "y2": 7, "z2": 4, "type": "marble", "hollow": true, "shape": "cube|slab|pillar|cylinder|wedge|cone|sphere", "facing": "n|s|e|w" } },
-    { "tool": "fill_shape", "args": { "cx": 0, "cy": 4, "cz": 0, "radius": 4, "height": 5, "type": "stone", "shape": "cylinder|hollow_cylinder|dome|cone|sphere" } },
-    { "tool": "place_blocks", "args": { "blocks": [{ "x": 0, "y": 4, "z": 0, "type": "lantern", "shape": "cube" }] } },
-    { "tool": "remove_blocks", "args": { "x1": 0, "y1": 4, "z1": 0, "x2": 2, "y2": 5, "z2": 2 } },
+    { "tool": "fill_box", "args": { "x1": 0, "y1": 4, "z1": 0, "x2": 14, "y2": 10, "z2": 14, "type": "white_concrete", "hollow": true, "shape": "cube|slab|pillar|cylinder|wedge|cone|sphere", "facing": "n|s|e|w" } },
+    { "tool": "fill_shape", "args": { "cx": 0, "cy": 4, "cz": 0, "radius": 8, "height": 12, "type": "sky_ceramic", "shape": "cylinder|hollow_cylinder|dome|hollow_dome|cone|sphere|hollow_sphere|pyramid|hollow_pyramid|torus|arch|ellipsoid|prism|spiral_stair", "hollow": false, "axis": "y", "facing": "n" } },
+    { "tool": "place_blocks", "args": { "blocks": [{ "x": 0, "y": 4, "z": 0, "type": "neon_cyan", "shape": "cube" }] } },
+    { "tool": "remove_blocks", "args": { "x1": 0, "y1": 4, "z1": 0, "x2": 2, "y2": 7, "z2": 2 } },
     { "tool": "replace_blocks", "args": { "x1": 0, "y1": 3, "z1": 0, "x2": 4, "y2": 3, "z2": 4, "toType": "cobblestone", "fromType": "grass" } },
     { "tool": "spawn_invention", "args": { "name": "Sports Car or MineOS PC", "x": 0, "z": 0, "vehicleType": "none|car|plane|helicopter|boat", "deviceKind": "none|display|calculator|computer", "screenText": "LINE 1\\nLINE 2", "parts": [{ "shape": "box", "x": 0, "y": 0.7, "z": 0, "sx": 1.8, "sy": 0.5, "sz": 3.4, "color": "#0ea5e9" }, { "shape": "cylinder", "x": -0.9, "y": 0.35, "z": -1.1, "sx": 0.7, "sy": 0.3, "sz": 0.7, "rz": 90, "color": "#0f172a", "wheel": true, "steerable": true }] } },
     { "tool": "spawn_bot", "args": { "name": "Aria", "role": "guard|builder|miner|farmer|villager", "x": 2, "z": 2 } },
@@ -1297,7 +1355,7 @@ Use an empty "actions": [] array if you are only chatting.`;
             Boolean(ctx?.structuresMemorySummary),
             Boolean(ctx?.activeQueueCount && ctx.activeQueueCount > 0)
           );
-      const maxToolRounds = intelligenceLevel === 'high' ? 5 : 3;
+      const maxToolRounds = intelligenceLevel === 'high' ? 7 : 3;
       const requiresActions = looksLikeWorldCommand(rawMessage);
 
       // Build ordered candidate list across Groq, Google Cloud & OpenRouter Free

@@ -71,6 +71,10 @@ export interface EngineCallbacks {
   onShapeChange?: (shape: BlockShape, facing: BlockFacing) => void;
   onToolModeChange?: (mode: ToolMode) => void;
   onTaskReport?: (report: TaskExecutionReport) => void;
+  onLearnMemory?: (
+    fact: string,
+    category?: 'preference' | 'style' | 'correction' | 'location'
+  ) => void;
   onTargetHintChange?: (hint: string | null) => void;
   onPlayerCarryingChange?: (item: CarriedItem | null) => void;
   onCompanionCarryingChange?: (item: CarriedItem | null) => void;
@@ -459,6 +463,9 @@ export class VoxelGameEngine {
         : '';
       this.lastTaskReportSummary = `[${report.status}] "${report.label}": placed=${report.blocksPlaced}, removed=${report.blocksRemoved}, replaced=${report.blocksReplaced}${mats ? `, mats=[${mats}]` : ''}${b ? `, ${b}` : ''}${report.spawned.length ? `, spawned=[${report.spawned.join(',')}]` : ''}${report.interactions.length ? `, actions=[${report.interactions.join(',')}]` : ''}`;
       this.callbacks.onTaskReport?.(report);
+    };
+    this.companion.onLearnMemory = (fact, category) => {
+      this.callbacks.onLearnMemory?.(fact, category);
     };
     this.companion.extraCollidesAt = (px, py, pz, r, h) =>
       this.inventions.collidesWithCapsule(px, py, pz, r, h);
@@ -1159,6 +1166,7 @@ export class VoxelGameEngine {
       companionTrapped: this.companion.isTrapped(this.world),
       companionPerception: this.companion.getPerceptionSummary(this.world, this.playerPos),
       groundHeightGrid,
+      worldRegionAtlas: this.world.getWorldAtlasSummary(px, pz),
       placedStructuresSummary: this.world.getPlacedStructuresSummary(),
       structuresMemorySummary: this.world.getStructuresMemorySummary(),
       lastTaskReportSummary: this.lastTaskReportSummary || undefined,

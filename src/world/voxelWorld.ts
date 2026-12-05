@@ -45,29 +45,14 @@ export interface WorldLandmark {
 const MAX_FLORA = 3200;
 
 function getMaxInstances(type: BlockType, shape: BlockShape): number {
-  if (shape !== 'cube') return 9000;
-  if (type === 'stone') return 95000;
-  if (type === 'grass') return 72000;
-  if (type === 'dirt') return 60000;
-  if (type === 'sand' || type === 'leaves') return 42000;
-  if (
-    type === 'cobblestone' ||
-    type === 'brick' ||
-    type === 'oak_planks' ||
-    type === 'marble' ||
-    type === 'slate' ||
-    type === 'quartz_tile' ||
-    type === 'birch_planks' ||
-    type === 'dark_oak' ||
-    type === 'glass' ||
-    type === 'terracotta' ||
-    type === 'mossy_stone' ||
-    type === 'water' ||
-    type === 'wool_white'
-  ) {
-    return 36000;
-  }
-  return 14000;
+  if (shape !== 'cube') return 24000;
+  if (type === 'stone') return 115000;
+  if (type === 'grass') return 85000;
+  if (type === 'dirt') return 70000;
+  if (type === 'sand' || type === 'leaves') return 48000;
+  if (type === 'water') return 42000;
+  if (BLOCK_CATALOG[type]?.redstone) return 18000;
+  return 50000;
 }
 
 export function coordKey(x: number, y: number, z: number): string {
@@ -421,6 +406,48 @@ export class VoxelWorld {
     this.meshArray.push(mesh);
     this.instanceToKey.set(key, []);
     this.group.add(mesh);
+    return mesh;
+  }
+
+  private ensureMeshCapacity(
+    type: BlockType,
+    shape: BlockShape,
+    powered: boolean,
+    requiredCount: number
+  ): THREE.InstancedMesh {
+    let mesh = this.ensureMesh(type, shape, powered);
+    const currentCapacity = mesh.instanceMatrix.count;
+    if (requiredCount <= currentCapacity) {
+      return mesh;
+    }
+    const usePowered =
+      powered && Boolean(this.materialSet.poweredMaterials[type]);
+    const key = this.bucketKey(type, shape, usePowered);
+    const nextCapacity = Math.max(currentCapacity * 2, Math.ceil(requiredCount * 1.25));
+    const mat = usePowered
+      ? this.materialSet.poweredMaterials[type]!
+      : this.materialSet.materials[type];
+    const grown = new THREE.InstancedMesh(this.shapeGeos[shape], mat, nextCapacity);
+    grown.count = 0;
+    const meta = BLOCK_CATALOG[type];
+    grown.castShadow = !meta.transparent;
+    grown.receiveShadow = true;
+    grown.userData.blockType = type;
+    grown.userData.blockShape = shape;
+    grown.userData.blockPowered = usePowered;
+    grown.frustumCulled = false;
+
+    this.group.remove(mesh);
+    const oldIdx = this.meshArray.indexOf(mesh);
+    if (oldIdx !== -1) {
+      this.meshArray[oldIdx] = grown;
+    } else {
+      this.meshArray.push(grown);
+    }
+    this.meshes.set(key, grown);
+    this.group.add(grown);
+    mesh.dispose();
+    mesh = grown;
     return mesh;
   }
 
@@ -844,15 +871,17 @@ export class VoxelWorld {
     for (const bKey of this.dirtyBuckets) {
       const [type, shape, pFlag] = bKey.split(':') as [BlockType, BlockShape, string];
       const powered = pFlag === '1';
-      const mesh = this.ensureMesh(type, shape, powered);
       const bucketMap = this.bucketEntries.get(bKey);
+      const needed = bucketMap ? bucketMap.size : 0;
+      const mesh =
+        needed > 0
+          ? this.ensureMeshCapacity(type, shape, powered, needed)
+          : this.ensureMesh(type, shape, powered);
       const keys: string[] = [];
-      const maxCap = getMaxInstances(type, shape);
       let count = 0;
 
       if (bucketMap && bucketMap.size > 0) {
         for (const e of bucketMap.values()) {
-          if (count >= maxCap) break;
           if (this.isCompletelyHidden(e)) continue;
 
           let offX = 0;
@@ -1058,6 +1087,26 @@ export class VoxelWorld {
         return `- "${s.name}" [${s.status}, ${s.blocksPlaced}/${s.totalPlanned} blocks] bounds=(${s.x1},${s.y1},${s.z1})..(${s.x2},${s.y2},${s.z2}) mats=[${mats}]`;
       })
       .join('\n');
+  }
+
+  public getWorldAtlasSummary(playerX: number, playerZ: number): string {
+    const sectors: Array<{ name: string; x: number; z: number; note: string }> = [
+      { name: 'Central Plain', x: 0, z: 0, note: '~60x60 flat grass clearing' },
+      { name: 'North Meadow', x: 0, z: -72, note: 'rolling hills & flower meadow' },
+      { name: 'South Valley', x: 0, z: 72, note: 'open grass valley' },
+      { name: 'East Woodland', x: 64, z: -56, note: 'forest + ancient ruin tower' },
+      { name: 'West River', x: -34, z: 0, note: 'bridge crossing river@x=-42' },
+      { name: 'SW Harbor Cove', x: -64, z: 76, note: 'wooden pier & harbor bay' },
+      { name: 'Desert Oasis', x: 68, z: 68, note: 'sand dunes, oasis@(78,68), mesa@(92,38)' },
+      { name: 'NW Alpine Foothills', x: -58, z: -52, note: 'highland slopes toward snow peaks@(-85,-85)' },
+    ];
+    const parts = sectors.map((s) => {
+      const sy = this.getSurfaceY(s.x, s.z);
+      const topType = this.getBlock(s.x, sy, s.z)?.type ?? 'grass';
+      const dist = Math.round(Math.hypot(s.x - playerX, s.z - playerZ));
+      return `${s.name}@(${s.x},${sy},${s.z})[${topType},${dist}m]: ${s.note}`;
+    });
+    return `Bounds XZ [${WORLD_MIN_XZ}..${WORLD_MAX_XZ}], Y [1..${WORLD_MAX_Y}]. Sectors: ${parts.join(' | ')}`;
   }
 
   public getPlacedStructuresSummary(): string {

@@ -291,6 +291,10 @@ export class CompanionActor {
   public onCommandBots?: (action: Extract<CompanionAction, { kind: 'command_bots' }>) => void;
   public onBuildComplete?: (label: string, x: number, y: number, z: number) => void;
   public onTaskReport?: (report: TaskExecutionReport) => void;
+  public onLearnMemory?: (
+    fact: string,
+    category?: 'preference' | 'style' | 'correction' | 'location'
+  ) => void;
   public extraCollidesAt?: (
     px: number,
     py: number,
@@ -1202,7 +1206,7 @@ export class CompanionActor {
           bMaxZ = Math.max(bMaxZ, a.z + 3);
         }
       }
-      if (Number.isFinite(bMinX) && (bMaxX - bMinX + 4) * (bMaxZ - bMinZ + 4) <= 6400) {
+      if (Number.isFinite(bMinX) && (bMaxX - bMinX + 4) * (bMaxZ - bMinZ + 4) <= 32000) {
         const cx1 = Math.max(WORLD_MIN_XZ, bMinX - 2);
         const cx2 = Math.min(WORLD_MAX_XZ, bMaxX + 2);
         const cz1 = Math.max(WORLD_MIN_XZ, bMinZ - 2);
@@ -1358,20 +1362,101 @@ export class CompanionActor {
         }
         case 'fill_shape': {
           setAdditiveLabel(action.description);
-          const { cx, cy, cz, radius, height, type, shape } = action;
-          const r = Math.max(1, Math.min(36, radius));
-          const h = Math.max(1, Math.min(52, height));
+          const { cx, cy, cz, radius, height, type, shape, hollow, axis, facing } = action;
+          const r = Math.max(1, Math.min(64, radius));
+          const h = Math.max(1, Math.min(56, height));
+          const isHollow =
+            hollow === true ||
+            shape === 'hollow_cylinder' ||
+            shape === 'hollow_dome' ||
+            shape === 'hollow_sphere' ||
+            shape === 'hollow_pyramid' ||
+            shape === 'dome';
+
+          if (shape === 'spiral_stair') {
+            const innerR = Math.max(1, Math.floor(r * 0.25));
+            for (let yOff = 0; yOff < h; yOff++) {
+              const y = cy + yOff;
+              if (y < 1 || y > WORLD_MAX_Y) break;
+              // Central pillar
+              for (let dx = -innerR + 1; dx <= innerR - 1; dx++) {
+                for (let dz = -innerR + 1; dz <= innerR - 1; dz++) {
+                  const x = cx + dx;
+                  const z = cz + dz;
+                  if (x >= WORLD_MIN_XZ && x <= WORLD_MAX_XZ && z >= WORLD_MIN_XZ && z <= WORLD_MAX_XZ) {
+                    pushPlace(x, y, z, type);
+                  }
+                }
+              }
+              const theta = yOff * 0.42;
+              const cosT = Math.cos(theta);
+              const sinT = Math.sin(theta);
+              for (let rad = innerR; rad <= r; rad++) {
+                for (let w = -1; w <= 1; w++) {
+                  const x = Math.round(cx + cosT * rad - sinT * w * 0.65);
+                  const z = Math.round(cz + sinT * rad + cosT * w * 0.65);
+                  if (x >= WORLD_MIN_XZ && x <= WORLD_MAX_XZ && z >= WORLD_MIN_XZ && z <= WORLD_MAX_XZ) {
+                    pushPlace(x, y, z, type, w === 1 ? 'slab' : 'cube');
+                  }
+                }
+              }
+            }
+            break;
+          }
+
+          if (shape === 'torus') {
+            const majorR = Math.max(2, r * 0.72);
+            const minorR = Math.max(1.2, Math.min(r * 0.28, h * 0.5));
+            const tAxis = axis ?? 'y';
+            const minY = tAxis === 'y' ? Math.max(1, Math.floor(cy - minorR - 1)) : Math.max(1, Math.floor(cy - majorR - minorR - 1));
+            const maxY = tAxis === 'y' ? Math.min(WORLD_MAX_Y, Math.ceil(cy + minorR + 1)) : Math.min(WORLD_MAX_Y, Math.ceil(cy + majorR + minorR + 1));
+            const boundXZ = Math.ceil(majorR + minorR + 1);
+            for (let y = minY; y <= maxY; y++) {
+              const dy = y - cy;
+              for (let dx = -boundXZ; dx <= boundXZ; dx++) {
+                for (let dz = -boundXZ; dz <= boundXZ; dz++) {
+                  const x = cx + dx;
+                  const z = cz + dz;
+                  if (x < WORLD_MIN_XZ || x > WORLD_MAX_XZ || z < WORLD_MIN_XZ || z > WORLD_MAX_XZ) continue;
+                  let q = 0;
+                  let perp = 0;
+                  if (tAxis === 'x') {
+                    q = Math.hypot(dy, dz) - majorR;
+                    perp = dx;
+                  } else if (tAxis === 'z') {
+                    q = Math.hypot(dx, dy) - majorR;
+                    perp = dz;
+                  } else {
+                    q = Math.hypot(dx, dz) - majorR;
+                    perp = dy;
+                  }
+                  const distTube = Math.hypot(q, perp);
+                  const hit = hollow
+                    ? distTube <= minorR + 0.35 && distTube >= minorR - 1.05
+                    : distTube <= minorR + 0.35;
+                  if (hit) pushPlace(x, y, z, type);
+                }
+              }
+            }
+            break;
+          }
+
+          const minY =
+            shape === 'sphere' || shape === 'hollow_sphere'
+              ? Math.max(1, cy - r)
+              : shape === 'ellipsoid'
+              ? Math.max(1, cy - Math.ceil(h * 0.5))
+              : Math.max(1, cy);
           const maxY =
-            shape === 'sphere'
-              ? Math.min(WORLD_MAX_Y, cy + r)
-              : shape === 'dome'
+            shape === 'sphere' || shape === 'hollow_sphere' || shape === 'dome' || shape === 'hollow_dome'
               ? Math.min(WORLD_MAX_Y, cy + r)
               : Math.min(WORLD_MAX_Y, cy + h - 1);
-          const minY = shape === 'sphere' ? Math.max(1, cy - r) : Math.max(1, cy);
 
           for (let y = minY; y <= maxY; y++) {
             for (let dx = -r; dx <= r; dx++) {
-              for (let dz = -r; dz <= r; dz++) {
+              const reverseZ = (dx + r) % 2 === 1;
+              for (let zi = 0; zi <= 2 * r; zi++) {
+                const dz = reverseZ ? r - zi : -r + zi;
                 const x = cx + dx;
                 const z = cz + dz;
                 if (
@@ -1385,22 +1470,64 @@ export class CompanionActor {
                 const distXZ = Math.hypot(dx, dz);
                 let include = false;
 
-                if (shape === 'cylinder') {
-                  include = distXZ <= r + 0.35;
-                } else if (shape === 'hollow_cylinder') {
-                  include = distXZ <= r + 0.35 && distXZ >= r - 0.85;
+                if (shape === 'cylinder' || shape === 'hollow_cylinder') {
+                  include = isHollow
+                    ? distXZ <= r + 0.35 && distXZ >= r - 1.0
+                    : distXZ <= r + 0.35;
                 } else if (shape === 'cone') {
                   const progress = h > 1 ? (y - cy) / (h - 1) : 0;
                   const layerR = Math.max(0.4, r * (1 - progress));
-                  include = distXZ <= layerR + 0.35;
-                } else if (shape === 'dome') {
+                  include = isHollow
+                    ? distXZ <= layerR + 0.35 && (distXZ >= layerR - 1.0 || y === cy || y === maxY)
+                    : distXZ <= layerR + 0.35;
+                } else if (shape === 'dome' || shape === 'hollow_dome') {
                   const dy = y - cy;
                   const d3 = Math.hypot(dx, dy, dz);
-                  include = dy >= 0 && d3 <= r + 0.35 && d3 >= r - 1.0;
-                } else if (shape === 'sphere') {
+                  include = dy >= 0 && (isHollow ? d3 <= r + 0.35 && d3 >= r - 1.15 : d3 <= r + 0.35);
+                } else if (shape === 'sphere' || shape === 'hollow_sphere') {
                   const dy = y - cy;
                   const d3 = Math.hypot(dx, dy, dz);
-                  include = d3 <= r + 0.35;
+                  include = isHollow
+                    ? d3 <= r + 0.35 && d3 >= r - 1.15
+                    : d3 <= r + 0.35;
+                } else if (shape === 'ellipsoid') {
+                  const ry = Math.max(1, h * 0.5);
+                  const dy = y - cy;
+                  const norm = Math.sqrt((dx * dx) / (r * r) + (dz * dz) / (r * r) + (dy * dy) / (ry * ry));
+                  include = isHollow ? norm <= 1.04 && norm >= 0.82 : norm <= 1.04;
+                } else if (shape === 'pyramid' || shape === 'hollow_pyramid') {
+                  const progress = h > 1 ? (y - cy) / (h - 1) : 0;
+                  const halfSpan = Math.max(0, r * (1 - progress));
+                  const boxDist = Math.max(Math.abs(dx), Math.abs(dz));
+                  include = isHollow
+                    ? boxDist <= halfSpan + 0.35 && (boxDist >= halfSpan - 1.0 || y === cy || y === maxY)
+                    : boxDist <= halfSpan + 0.35;
+                } else if (shape === 'arch') {
+                  const alongX = facing === 'e' || facing === 'w';
+                  const spanCoord = alongX ? dz : dx;
+                  const depthCoord = alongX ? dx : dz;
+                  const dy = y - cy;
+                  const straightH = Math.max(1, Math.floor(h * 0.45));
+                  const archR = Math.max(1, r);
+                  const thickness = Math.max(1.5, Math.min(3, Math.ceil(r * 0.25)));
+                  const inDepth = Math.abs(depthCoord) <= Math.max(1, Math.floor(thickness));
+                  if (inDepth) {
+                    if (dy <= straightH) {
+                      include = Math.abs(spanCoord) <= archR + 0.35 && Math.abs(spanCoord) >= archR - 1.35;
+                    } else {
+                      const dArch = Math.hypot(spanCoord, dy - straightH);
+                      include = dArch <= archR + 0.35 && dArch >= archR - 1.35;
+                    }
+                  }
+                } else if (shape === 'prism') {
+                  const alongX = facing === 'e' || facing === 'w';
+                  const slopeCoord = alongX ? Math.abs(dz) : Math.abs(dx);
+                  const progress = h > 1 ? (y - cy) / (h - 1) : 0;
+                  const halfWidth = Math.max(0.4, r * (1 - progress));
+                  include = isHollow
+                    ? slopeCoord <= halfWidth + 0.35 &&
+                      (slopeCoord >= halfWidth - 1.0 || Math.abs(alongX ? dx : dz) >= r - 0.5 || y === cy)
+                    : slopeCoord <= halfWidth + 0.35;
                 }
 
                 if (include) {
@@ -1409,6 +1536,10 @@ export class CompanionActor {
               }
             }
           }
+          break;
+        }
+        case 'learn_memory': {
+          this.onLearnMemory?.(action.fact, action.category);
           break;
         }
         case 'spawn_invention': {
@@ -2713,10 +2844,14 @@ export class CompanionActor {
         }
 
         const remaining = this.queue.length;
-        const speedMul = Math.max(0.4, Math.min(3.5, this.buildSpeedMultiplier));
-        // Crisp 1.35x faster natural animated build cadence
+        const speedMul = Math.max(0.4, Math.min(4.0, this.buildSpeedMultiplier));
+        // Adaptive cadence: smooth hand-placed pace for small builds, high throughput for 30K-100K+ mega-builds
         const baseInterval =
-          remaining > 2500
+          remaining > 15000
+            ? 0.003
+            : remaining > 5000
+            ? 0.0045
+            : remaining > 2000
             ? 0.006
             : remaining > 750
             ? 0.009
@@ -2725,7 +2860,11 @@ export class CompanionActor {
             : 0.018;
         const interval = baseInterval / speedMul;
         const baseMaxOps =
-          remaining > 2500
+          remaining > 15000
+            ? 180
+            : remaining > 5000
+            ? 110
+            : remaining > 2000
             ? 64
             : remaining > 750
             ? 32

@@ -122,10 +122,10 @@ export function parseFunctionCallToActions(
       const z2 = Math.max(rz1, rz2);
 
       const volume = (x2 - x1 + 1) * (y2 - y1 + 1) * (z2 - z1 + 1);
-      if (volume > 24000) {
+      if (volume > 120000) {
         return {
           actions: [],
-          summary: `Box (${x1},${y1},${z1})-(${x2},${y2},${z2}) too large (${volume} blocks, max 24000).`,
+          summary: `Box (${x1},${y1},${z1})-(${x2},${y2},${z2}) too large (${volume} blocks, max 120000).`,
         };
       }
 
@@ -162,7 +162,7 @@ export function parseFunctionCallToActions(
     case 'place_blocks': {
       const rawBlocks = Array.isArray(args.blocks) ? args.blocks : [];
       const blocks: BlockPlacement[] = [];
-      for (const item of rawBlocks.slice(0, 3000)) {
+      for (const item of rawBlocks.slice(0, 15000)) {
         if (!item || typeof item !== 'object') continue;
         const b = item as Record<string, unknown>;
         blocks.push({
@@ -196,13 +196,13 @@ export function parseFunctionCallToActions(
       const z1 = Math.min(rz1, rz2);
       const z2 = Math.max(rz1, rz2);
       const span = (x2 - x1 + 1) * (z2 - z1 + 1);
-      if (span > 10000) {
+      if (span > 40000) {
         return {
           actions: [],
-          summary: `Site area too large (${span} tiles, max 10000).`,
+          summary: `Site area too large (${span} tiles, max 40000).`,
         };
       }
-      const margin = clampInt(args.margin, 1, 8, 2);
+      const margin = clampInt(args.margin, 1, 10, 2);
       const baseY =
         args.baseY !== undefined ? clampInt(args.baseY, 1, WORLD_MAX_Y - 12, 3) : undefined;
       const surfaceType =
@@ -255,10 +255,10 @@ export function parseFunctionCallToActions(
       const z2 = Math.max(rz1, rz2);
 
       const volume = (x2 - x1 + 1) * (y2 - y1 + 1) * (z2 - z1 + 1);
-      if (volume > 24000) {
+      if (volume > 120000) {
         return {
           actions: [],
-          summary: `Removal box too large (${volume} blocks, max 24000).`,
+          summary: `Removal box too large (${volume} blocks, max 120000).`,
         };
       }
 
@@ -287,10 +287,10 @@ export function parseFunctionCallToActions(
       const z2 = Math.max(rz1, rz2);
 
       const volume = (x2 - x1 + 1) * (y2 - y1 + 1) * (z2 - z1 + 1);
-      if (volume > 24000) {
+      if (volume > 120000) {
         return {
           actions: [],
-          summary: `Replace box too large (${volume} blocks, max 24000).`,
+          summary: `Replace box too large (${volume} blocks, max 120000).`,
         };
       }
 
@@ -329,20 +329,35 @@ export function parseFunctionCallToActions(
       const cx = clampInt(args.cx, WORLD_MIN_XZ, WORLD_MAX_XZ, 0);
       const cy = clampInt(args.cy, 1, WORLD_MAX_Y, 3);
       const cz = clampInt(args.cz, WORLD_MIN_XZ, WORLD_MAX_XZ, 0);
-      const radius = clampInt(args.radius, 1, 36, 6);
-      const height = clampInt(args.height, 1, 52, 8);
+      const radius = clampInt(args.radius, 1, 64, 6);
+      const height = clampInt(args.height, 1, 56, 8);
       const type = sanitizeBlockType(args.type);
       const validShapes: GeometricShape[] = [
         'cylinder',
         'hollow_cylinder',
         'dome',
+        'hollow_dome',
         'cone',
         'sphere',
+        'hollow_sphere',
+        'pyramid',
+        'hollow_pyramid',
+        'torus',
+        'arch',
+        'ellipsoid',
+        'prism',
+        'spiral_stair',
       ];
       const rawShape = typeof args.shape === 'string' ? args.shape : 'cylinder';
       const shape: GeometricShape = validShapes.includes(rawShape as GeometricShape)
         ? (rawShape as GeometricShape)
         : 'cylinder';
+      const hollow = args.hollow !== undefined ? Boolean(args.hollow) : undefined;
+      const axis =
+        args.axis === 'x' || args.axis === 'y' || args.axis === 'z'
+          ? (args.axis as 'x' | 'y' | 'z')
+          : undefined;
+      const facing = args.facing !== undefined ? sanitizeBlockFacing(args.facing) : undefined;
       const instant = Boolean(args.instant);
       const description =
         typeof args.description === 'string' ? args.description : undefined;
@@ -357,11 +372,14 @@ export function parseFunctionCallToActions(
             height,
             type,
             shape,
+            ...(hollow !== undefined ? { hollow } : {}),
+            ...(axis !== undefined ? { axis } : {}),
+            ...(facing !== undefined ? { facing } : {}),
             ...(instant ? { instant: true } : {}),
             description,
           },
         ],
-        summary: `Built ${shape} (${type}, r=${radius}, h=${height}) at (${cx},${cy},${cz})`,
+        summary: `Built ${hollow ? 'hollow ' : ''}${shape} (${type}, r=${radius}, h=${height}) at (${cx},${cy},${cz})`,
       };
     }
 
@@ -570,6 +588,22 @@ export function parseFunctionCallToActions(
       return {
         actions: [{ kind: 'look_at_player' }, { kind: 'gesture', gesture: 'wave' }],
         summary: 'Waved at player',
+      };
+    }
+
+    case 'learn_memory': {
+      const fact = typeof args.fact === 'string' ? args.fact.trim().slice(0, 180) : '';
+      if (!fact) {
+        return { actions: [], summary: 'Empty memory fact ignored.' };
+      }
+      const validCats = ['preference', 'style', 'correction', 'location'] as const;
+      const category =
+        typeof args.category === 'string' && (validCats as readonly string[]).includes(args.category)
+          ? (args.category as (typeof validCats)[number])
+          : 'preference';
+      return {
+        actions: [{ kind: 'learn_memory', fact, category }],
+        summary: `Learned (${category}): ${fact}`,
       };
     }
 

@@ -38,6 +38,33 @@ export const BLOCK_TYPES = [
   'redstone_repeater',
   'redstone_piston',
   'iron_door',
+  // Full-spectrum architectural color, concrete, ceramic, glass & neon shades
+  'white_concrete',
+  'light_gray_concrete',
+  'gray_concrete',
+  'black_concrete',
+  'cream_plaster',
+  'brown_ceramic',
+  'yellow_concrete',
+  'amber_ceramic',
+  'orange_concrete',
+  'coral_ceramic',
+  'pink_wool',
+  'rose_ceramic',
+  'magenta_ceramic',
+  'purple_ceramic',
+  'violet_ceramic',
+  'indigo_ceramic',
+  'navy_concrete',
+  'sky_ceramic',
+  'cyan_ceramic',
+  'teal_ceramic',
+  'lime_ceramic',
+  'green_wool',
+  'forest_green',
+  'tinted_glass',
+  'neon_cyan',
+  'neon_magenta',
 ] as const;
 
 export type BlockType = (typeof BLOCK_TYPES)[number];
@@ -79,6 +106,8 @@ export const REDSTONE_BLOCKS: BlockType[] = [
   'iron_door',
 ];
 
+export type BlockCategory = 'terrain' | 'architecture' | 'color' | 'glow' | 'redstone';
+
 export interface BlockMeta {
   id: BlockType;
   label: string;
@@ -87,48 +116,76 @@ export interface BlockMeta {
   emissive?: boolean;
   solid: boolean;
   redstone?: boolean;
+  category?: BlockCategory;
 }
 
 export const BLOCK_CATALOG: Record<BlockType, BlockMeta> = {
-  grass: { id: 'grass', label: 'Grass', color: '#58a142', solid: true },
-  dirt: { id: 'dirt', label: 'Dirt', color: '#865b3a', solid: true },
-  stone: { id: 'stone', label: 'Stone', color: '#7f848a', solid: true },
-  cobblestone: { id: 'cobblestone', label: 'Cobble', color: '#6b7075', solid: true },
-  oak_log: { id: 'oak_log', label: 'Oak Log', color: '#6b4a2b', solid: true },
-  oak_planks: { id: 'oak_planks', label: 'Oak Planks', color: '#b78952', solid: true },
-  leaves: { id: 'leaves', label: 'Leaves', color: '#3f7e2d', solid: true },
-  brick: { id: 'brick', label: 'Brick', color: '#9c4536', solid: true },
-  glass: { id: 'glass', label: 'Glass', color: '#9fd8ec', transparent: true, solid: true },
-  sand: { id: 'sand', label: 'Sand', color: '#dfd099', solid: true },
-  water: { id: 'water', label: 'Water', color: '#2b7bd6', transparent: true, solid: false },
-  gold: { id: 'gold', label: 'Gold', color: '#e6b832', solid: true },
-  diamond: { id: 'diamond', label: 'Diamond', color: '#45d4d0', solid: true },
-  glowstone: { id: 'glowstone', label: 'Glowstone', color: '#f7c85c', emissive: true, solid: true },
-  obsidian: { id: 'obsidian', label: 'Obsidian', color: '#251c33', solid: true },
-  wool_red: { id: 'wool_red', label: 'Red Wool', color: '#c43737', solid: true },
-  wool_blue: { id: 'wool_blue', label: 'Blue Wool', color: '#3461b8', solid: true },
-  wool_white: { id: 'wool_white', label: 'White Wool', color: '#ebeef2', solid: true },
-  terracotta: { id: 'terracotta', label: 'Terracotta', color: '#b56343', solid: true },
-  marble: { id: 'marble', label: 'Marble', color: '#ede9e2', solid: true },
-  slate: { id: 'slate', label: 'Slate', color: '#363d4a', solid: true },
-  birch_planks: { id: 'birch_planks', label: 'Birch', color: '#dfc99d', solid: true },
-  dark_oak: { id: 'dark_oak', label: 'Dark Oak', color: '#4b321d', solid: true },
-  copper: { id: 'copper', label: 'Copper', color: '#c7724a', solid: true },
-  iron: { id: 'iron', label: 'Iron', color: '#a5adb8', solid: true },
-  quartz_tile: { id: 'quartz_tile', label: 'Quartz Tile', color: '#e5dfd5', solid: true },
-  carpet_crimson: { id: 'carpet_crimson', label: 'Crimson Carpet', color: '#9f2332', solid: true },
-  emerald: { id: 'emerald', label: 'Emerald', color: '#2ecc71', solid: true },
-  lantern: { id: 'lantern', label: 'Lantern', color: '#ffd275', emissive: true, solid: true },
-  mossy_stone: { id: 'mossy_stone', label: 'Mossy Stone', color: '#5c7356', solid: true },
-  redstone_wire: { id: 'redstone_wire', label: 'Redstone Wire', color: '#dc2626', transparent: true, solid: false, redstone: true },
-  redstone_torch: { id: 'redstone_torch', label: 'Redstone Torch', color: '#ef4444', emissive: true, transparent: true, solid: false, redstone: true },
-  redstone_lever: { id: 'redstone_lever', label: 'Lever Switch', color: '#b45309', solid: false, redstone: true },
-  redstone_button: { id: 'redstone_button', label: 'Push Button', color: '#94a3b8', solid: false, redstone: true },
-  redstone_plate: { id: 'redstone_plate', label: 'Pressure Plate', color: '#cbd5e1', transparent: true, solid: false, redstone: true },
-  redstone_lamp: { id: 'redstone_lamp', label: 'Redstone Lamp', color: '#785a32', solid: true, redstone: true },
-  redstone_repeater: { id: 'redstone_repeater', label: 'Repeater', color: '#9ca3af', transparent: true, solid: false, redstone: true },
-  redstone_piston: { id: 'redstone_piston', label: 'Piston', color: '#9a7b4f', solid: true, redstone: true },
-  iron_door: { id: 'iron_door', label: 'Power Door', color: '#94a3b8', transparent: true, solid: true, redstone: true },
+  grass: { id: 'grass', label: 'Grass', color: '#58a142', solid: true, category: 'terrain' },
+  dirt: { id: 'dirt', label: 'Dirt', color: '#865b3a', solid: true, category: 'terrain' },
+  stone: { id: 'stone', label: 'Stone', color: '#7f848a', solid: true, category: 'terrain' },
+  cobblestone: { id: 'cobblestone', label: 'Cobble', color: '#6b7075', solid: true, category: 'architecture' },
+  oak_log: { id: 'oak_log', label: 'Oak Log', color: '#6b4a2b', solid: true, category: 'terrain' },
+  oak_planks: { id: 'oak_planks', label: 'Oak Planks', color: '#b78952', solid: true, category: 'architecture' },
+  leaves: { id: 'leaves', label: 'Leaves', color: '#3f7e2d', solid: true, category: 'terrain' },
+  brick: { id: 'brick', label: 'Brick', color: '#9c4536', solid: true, category: 'architecture' },
+  glass: { id: 'glass', label: 'Glass', color: '#9fd8ec', transparent: true, solid: true, category: 'glow' },
+  sand: { id: 'sand', label: 'Sand', color: '#dfd099', solid: true, category: 'terrain' },
+  water: { id: 'water', label: 'Water', color: '#2b7bd6', transparent: true, solid: false, category: 'terrain' },
+  gold: { id: 'gold', label: 'Gold', color: '#e6b832', solid: true, category: 'architecture' },
+  diamond: { id: 'diamond', label: 'Diamond', color: '#45d4d0', solid: true, category: 'architecture' },
+  glowstone: { id: 'glowstone', label: 'Glowstone', color: '#f7c85c', emissive: true, solid: true, category: 'glow' },
+  obsidian: { id: 'obsidian', label: 'Obsidian', color: '#251c33', solid: true, category: 'architecture' },
+  wool_red: { id: 'wool_red', label: 'Red', color: '#c43737', solid: true, category: 'color' },
+  wool_blue: { id: 'wool_blue', label: 'Blue', color: '#3461b8', solid: true, category: 'color' },
+  wool_white: { id: 'wool_white', label: 'White Wool', color: '#ebeef2', solid: true, category: 'color' },
+  terracotta: { id: 'terracotta', label: 'Terracotta', color: '#b56343', solid: true, category: 'architecture' },
+  marble: { id: 'marble', label: 'Marble', color: '#ede9e2', solid: true, category: 'architecture' },
+  slate: { id: 'slate', label: 'Slate', color: '#363d4a', solid: true, category: 'architecture' },
+  birch_planks: { id: 'birch_planks', label: 'Birch', color: '#dfc99d', solid: true, category: 'architecture' },
+  dark_oak: { id: 'dark_oak', label: 'Dark Oak', color: '#4b321d', solid: true, category: 'architecture' },
+  copper: { id: 'copper', label: 'Copper', color: '#c7724a', solid: true, category: 'architecture' },
+  iron: { id: 'iron', label: 'Iron', color: '#a5adb8', solid: true, category: 'architecture' },
+  quartz_tile: { id: 'quartz_tile', label: 'Quartz Tile', color: '#e5dfd5', solid: true, category: 'architecture' },
+  carpet_crimson: { id: 'carpet_crimson', label: 'Crimson', color: '#9f2332', solid: true, category: 'color' },
+  emerald: { id: 'emerald', label: 'Emerald', color: '#2ecc71', solid: true, category: 'architecture' },
+  lantern: { id: 'lantern', label: 'Lantern', color: '#ffd275', emissive: true, solid: true, category: 'glow' },
+  mossy_stone: { id: 'mossy_stone', label: 'Mossy Stone', color: '#5c7356', solid: true, category: 'terrain' },
+  redstone_wire: { id: 'redstone_wire', label: 'Redstone Wire', color: '#dc2626', transparent: true, solid: false, redstone: true, category: 'redstone' },
+  redstone_torch: { id: 'redstone_torch', label: 'Redstone Torch', color: '#ef4444', emissive: true, transparent: true, solid: false, redstone: true, category: 'redstone' },
+  redstone_lever: { id: 'redstone_lever', label: 'Lever Switch', color: '#b45309', solid: false, redstone: true, category: 'redstone' },
+  redstone_button: { id: 'redstone_button', label: 'Push Button', color: '#94a3b8', solid: false, redstone: true, category: 'redstone' },
+  redstone_plate: { id: 'redstone_plate', label: 'Pressure Plate', color: '#cbd5e1', transparent: true, solid: false, redstone: true, category: 'redstone' },
+  redstone_lamp: { id: 'redstone_lamp', label: 'Redstone Lamp', color: '#785a32', solid: true, redstone: true, category: 'redstone' },
+  redstone_repeater: { id: 'redstone_repeater', label: 'Repeater', color: '#9ca3af', transparent: true, solid: false, redstone: true, category: 'redstone' },
+  redstone_piston: { id: 'redstone_piston', label: 'Piston', color: '#9a7b4f', solid: true, redstone: true, category: 'redstone' },
+  iron_door: { id: 'iron_door', label: 'Power Door', color: '#94a3b8', transparent: true, solid: true, redstone: true, category: 'redstone' },
+  // Full-spectrum colors, neutrals, tinted glass & neon emitters
+  white_concrete: { id: 'white_concrete', label: 'White Concrete', color: '#f3f5f8', solid: true, category: 'color' },
+  light_gray_concrete: { id: 'light_gray_concrete', label: 'Light Gray', color: '#b8c0cc', solid: true, category: 'color' },
+  gray_concrete: { id: 'gray_concrete', label: 'Gray Concrete', color: '#5c6470', solid: true, category: 'color' },
+  black_concrete: { id: 'black_concrete', label: 'Black Concrete', color: '#1b1f27', solid: true, category: 'color' },
+  cream_plaster: { id: 'cream_plaster', label: 'Cream Plaster', color: '#f2e6cf', solid: true, category: 'color' },
+  brown_ceramic: { id: 'brown_ceramic', label: 'Brown', color: '#6e472d', solid: true, category: 'color' },
+  yellow_concrete: { id: 'yellow_concrete', label: 'Yellow', color: '#eab308', solid: true, category: 'color' },
+  amber_ceramic: { id: 'amber_ceramic', label: 'Amber', color: '#d97706', solid: true, category: 'color' },
+  orange_concrete: { id: 'orange_concrete', label: 'Orange', color: '#ea580c', solid: true, category: 'color' },
+  coral_ceramic: { id: 'coral_ceramic', label: 'Coral', color: '#f97362', solid: true, category: 'color' },
+  pink_wool: { id: 'pink_wool', label: 'Pink', color: '#f472b6', solid: true, category: 'color' },
+  rose_ceramic: { id: 'rose_ceramic', label: 'Rose', color: '#e11d48', solid: true, category: 'color' },
+  magenta_ceramic: { id: 'magenta_ceramic', label: 'Magenta', color: '#c026d3', solid: true, category: 'color' },
+  purple_ceramic: { id: 'purple_ceramic', label: 'Purple', color: '#7e22ce', solid: true, category: 'color' },
+  violet_ceramic: { id: 'violet_ceramic', label: 'Violet', color: '#8b5cf6', solid: true, category: 'color' },
+  indigo_ceramic: { id: 'indigo_ceramic', label: 'Indigo', color: '#4338ca', solid: true, category: 'color' },
+  navy_concrete: { id: 'navy_concrete', label: 'Navy Blue', color: '#1e3a8a', solid: true, category: 'color' },
+  sky_ceramic: { id: 'sky_ceramic', label: 'Sky Blue', color: '#38bdf8', solid: true, category: 'color' },
+  cyan_ceramic: { id: 'cyan_ceramic', label: 'Cyan', color: '#06b6d4', solid: true, category: 'color' },
+  teal_ceramic: { id: 'teal_ceramic', label: 'Teal', color: '#0d9488', solid: true, category: 'color' },
+  lime_ceramic: { id: 'lime_ceramic', label: 'Lime', color: '#84cc16', solid: true, category: 'color' },
+  green_wool: { id: 'green_wool', label: 'Green', color: '#16a34a', solid: true, category: 'color' },
+  forest_green: { id: 'forest_green', label: 'Forest Green', color: '#166534', solid: true, category: 'color' },
+  tinted_glass: { id: 'tinted_glass', label: 'Tinted Glass', color: '#334155', transparent: true, solid: true, category: 'glow' },
+  neon_cyan: { id: 'neon_cyan', label: 'Neon Cyan', color: '#22d3ee', emissive: true, solid: true, category: 'glow' },
+  neon_magenta: { id: 'neon_magenta', label: 'Neon Magenta', color: '#e879f9', emissive: true, solid: true, category: 'glow' },
 };
 
 export const WORLD_MIN_XZ = -128;
@@ -283,7 +340,21 @@ export interface WorldSaveSlotMeta {
 
 export type GestureType = 'wave' | 'nod' | 'celebrate' | 'point' | 'jump';
 export type CompanionBehaviorMode = 'roam' | 'follow' | 'stay' | 'pilot';
-export type GeometricShape = 'cylinder' | 'hollow_cylinder' | 'dome' | 'cone' | 'sphere';
+export type GeometricShape =
+  | 'cylinder'
+  | 'hollow_cylinder'
+  | 'dome'
+  | 'hollow_dome'
+  | 'cone'
+  | 'sphere'
+  | 'hollow_sphere'
+  | 'pyramid'
+  | 'hollow_pyramid'
+  | 'torus'
+  | 'arch'
+  | 'ellipsoid'
+  | 'prism'
+  | 'spiral_stair';
 
 export type BotRole = 'guard' | 'builder' | 'miner' | 'farmer' | 'villager';
 
@@ -379,8 +450,16 @@ export type CompanionAction =
       height: number;
       type: BlockType;
       shape: GeometricShape;
+      hollow?: boolean;
+      axis?: 'x' | 'y' | 'z';
+      facing?: BlockFacing;
       instant?: boolean;
       description?: string;
+    }
+  | {
+      kind: 'learn_memory';
+      fact: string;
+      category?: 'preference' | 'style' | 'correction' | 'location';
     }
   | {
       kind: 'spawn_invention';
@@ -444,6 +523,9 @@ export interface WorldContextSnapshot {
   companionPos: { x: number; y: number; z: number };
   companionTrapped?: boolean;
   companionPerception?: string;
+  worldRegionAtlas?: string;
+  learnedMemorySummary?: string;
+  conversationDigest?: string;
   groundHeightGrid: Array<{ x: number; z: number; y: number }>;
   placedStructuresSummary: string;
   structuresMemorySummary?: string;

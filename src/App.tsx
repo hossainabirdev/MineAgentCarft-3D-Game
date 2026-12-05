@@ -70,6 +70,15 @@ import {
 } from './world/VoxelGameEngine';
 import { soundEngine } from './world/sound';
 import { runLocalHfCompanionTurn } from './ai/localHfClient';
+import {
+  addLearnedFact,
+  clearLearnedMemory,
+  extractAutoLearnedFacts,
+  getMemoryPromptSnapshot,
+  loadCompanionMemory,
+  resetConversationDigestOnly,
+  updateDigestFromMessages,
+} from './ai/companionMemory';
 
 const SETTINGS_STORAGE_KEY = 'mineai_settings_v1';
 const HUD_LAYOUT_KEY = 'mineai_hud_layout_v1';
@@ -228,6 +237,9 @@ export default function App() {
   const [pendingScreenshot, setPendingScreenshot] = useState<PendingScreenshot | null>(null);
   const [isSending, setIsSending] = useState(false);
   const [sendingLabel, setSendingLabel] = useState('Planning blocks in world...');
+  const [learnedMemoryCount, setLearnedMemoryCount] = useState<number>(
+    () => loadCompanionMemory().learnedFacts.length
+  );
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
       id: 'welcome-1',
@@ -261,6 +273,31 @@ export default function App() {
       if (prev) URL.revokeObjectURL(prev.previewUrl);
       return null;
     });
+  }, []);
+
+  const handleClearChat = useCallback(() => {
+    if (activeAbortRef.current) {
+      activeAbortRef.current.abort();
+      activeAbortRef.current = null;
+    }
+    requestSeqRef.current++;
+    setIsSending(false);
+    setSendingLabel('Thinking & planning...');
+    engineRef.current?.companion.setThinking(false);
+    resetConversationDigestOnly();
+    setPendingScreenshot((prev) => {
+      if (prev) URL.revokeObjectURL(prev.previewUrl);
+      return null;
+    });
+    setUnreadCount(0);
+    setMessages([
+      {
+        id: `welcome-${Date.now()}`,
+        role: 'assistant',
+        text: 'Started a fresh conversation! Your 3D world and everything I learned are still right here—tell me what to build or discuss next.',
+        timestamp: formatNow(),
+      },
+    ]);
   }, []);
 
   const handleStopCompanionTask = useCallback(() => {
@@ -331,6 +368,11 @@ export default function App() {
         if (chatMinimizedRef.current) {
           setUnreadCount((c) => c + 1);
         }
+      },
+      onLearnMemory: (fact, category) => {
+        const nextMem = addLearnedFact(fact, category ?? 'preference');
+        setLearnedMemoryCount(nextMem.learnedFacts.length);
+        pushToast(`Learned: ${fact.slice(0, 64)}`);
       },
       onWebglError: (msg) => setWebglError(msg),
     });
@@ -748,9 +790,16 @@ export default function App() {
         engineRef.current.companion.cancelQueue(engineRef.current.world);
       }
 
-      const historySnapshot = messagesRef.current
-        .filter((m) => m.role === 'user' || m.role === 'assistant')
-        .slice(-40)
+      const allValidTurns = messagesRef.current.filter(
+        (m) => m.role === 'user' || m.role === 'assistant'
+      );
+      extractAutoLearnedFacts(effectivePrompt);
+      updateDigestFromMessages(allValidTurns, 14);
+      const memSnapshot = getMemoryPromptSnapshot();
+      setLearnedMemoryCount(memSnapshot.factCount);
+
+      const historySnapshot = allValidTurns
+        .slice(-16)
         .map((m) => ({
           role: m.role as 'user' | 'assistant',
           text:
@@ -797,13 +846,22 @@ export default function App() {
       engineRef.current?.companion.setThinking(true);
 
       try {
-        const worldContext = engineRef.current?.getWorldContextSnapshot() ?? {
+        const baseContext = engineRef.current?.getWorldContextSnapshot() ?? {
           playerPos: { x: 0, y: 4, z: 6 },
           playerFacing: { dx: 0, dz: -1, cardinal: 'North (-Z)' },
           inFrontPos: { x: 0, y: 3, z: 0 },
           companionPos: { x: 0, y: 4, z: 0 },
           groundHeightGrid: [],
           placedStructuresSummary: '',
+        };
+        const worldContext = {
+          ...baseContext,
+          ...(memSnapshot.learnedMemorySummary
+            ? { learnedMemorySummary: memSnapshot.learnedMemorySummary }
+            : {}),
+          ...(memSnapshot.conversationDigest
+            ? { conversationDigest: memSnapshot.conversationDigest }
+            : {}),
         };
 
         let data: CompanionChatResponse | null = null;
@@ -1521,6 +1579,7 @@ export default function App() {
         onCallCompanion={() => {
           engineRef.current?.callCompanionToPlayer();
         }}
+        onClearChat={handleClearChat}
         resetSignal={layoutResetSeq}
         inputRef={chatInputRef}
       />
@@ -1627,6 +1686,12 @@ export default function App() {
           onUndoBuild={handleUndoAI}
           onTeleportSpawn={() => engineRef.current?.teleportToSpawn()}
           onResetLayout={handleResetAllLayouts}
+          learnedMemoryCount={learnedMemoryCount}
+          onClearLearnedMemory={() => {
+            clearLearnedMemory();
+            setLearnedMemoryCount(0);
+            pushToast('Cleared companion learned memory');
+          }}
           onOpenWorlds={() => {
             setShowSettings(false);
             setShowWorlds(true);

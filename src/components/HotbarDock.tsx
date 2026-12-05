@@ -15,6 +15,7 @@ import {
   BLOCK_SHAPES,
   BLOCK_TYPES,
   HOTBAR_BLOCKS,
+  type BlockCategory,
   type BlockFacing,
   type BlockShape,
   type BlockType,
@@ -502,9 +503,8 @@ export const HotbarDock: React.FC<HotbarDockProps> = ({
                     style={{
                       width: `${iconPx}px`,
                       height: `${iconPx}px`,
-                      imageRendering: 'pixelated',
                     }}
-                    className="rounded-xs"
+                    className="rounded-xs object-cover"
                   />
                 ) : (
                   <span
@@ -547,7 +547,7 @@ export const HotbarDock: React.FC<HotbarDockProps> = ({
             setPaletteOpen((p) => !p);
             setShapeOpen(false);
           }}
-          title="All 39 block materials"
+          title={`All ${BLOCK_TYPES.length} block materials`}
           style={{ width: `${Math.max(36, slotPx - 4)}px`, height: `${slotPx}px` }}
           className={`flex shrink-0 items-center justify-center rounded-lg border transition-colors cursor-pointer ${
             paletteOpen
@@ -635,31 +635,61 @@ const ShapePopover: React.FC<{
   </div>
 );
 
+const PALETTE_TABS: Array<{ id: 'all' | BlockCategory; label: string }> = [
+  { id: 'all', label: 'All' },
+  { id: 'color', label: 'Colors' },
+  { id: 'architecture', label: 'Build' },
+  { id: 'terrain', label: 'Terrain' },
+  { id: 'glow', label: 'Glow & Glass' },
+  { id: 'redstone', label: 'Redstone' },
+];
+
 const PalettePopover: React.FC<{
   selectedBlock: BlockType;
   onSelectBlock: (block: BlockType) => void;
   previews: Partial<Record<BlockType, string>>;
   onClose: () => void;
-}> = ({ selectedBlock, onSelectBlock, previews, onClose }) => (
-  <div className="rounded-xl border border-slate-700 bg-slate-950/95 p-3 shadow-2xl w-[min(600px,92vw)] max-h-[48vh] overflow-y-auto space-y-3">
-    <div className="flex items-center justify-between text-xs text-slate-300">
-      <span className="font-display font-semibold">All Materials ({BLOCK_TYPES.length})</span>
-      <button
-        type="button"
-        onClick={onClose}
-        className="text-slate-400 hover:text-slate-100 cursor-pointer"
-      >
-        Close
-      </button>
-    </div>
-    <div>
-      <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-rose-400">
-        Redstone &amp; Electricity (E / Use to toggle · G / Pick to carry)
+}> = ({ selectedBlock, onSelectBlock, previews, onClose }) => {
+  const [activeTab, setActiveTab] = useState<'all' | BlockCategory>('all');
+  const visibleBlocks = BLOCK_TYPES.filter((t) =>
+    activeTab === 'all' ? true : BLOCK_CATALOG[t].category === activeTab
+  );
+
+  return (
+    <div className="rounded-xl border border-slate-700 bg-slate-950/95 p-3 shadow-2xl w-[min(640px,92vw)] max-h-[52vh] flex flex-col gap-2.5">
+      <div className="flex items-center justify-between text-xs text-slate-300 shrink-0">
+        <span className="font-display font-semibold">
+          All Materials ({visibleBlocks.length}/{BLOCK_TYPES.length})
+        </span>
+        <button
+          type="button"
+          onClick={onClose}
+          className="text-slate-400 hover:text-slate-100 cursor-pointer"
+        >
+          Close
+        </button>
       </div>
-      <div className="grid grid-cols-5 sm:grid-cols-6 gap-1.5">
-        {BLOCK_TYPES.filter((t) => BLOCK_CATALOG[t].redstone).map((type) => {
+      <div className="flex flex-wrap items-center gap-1 rounded-lg border border-slate-800 bg-slate-900/90 p-1 shrink-0">
+        {PALETTE_TABS.map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            onClick={() => setActiveTab(tab.id)}
+            className={`rounded-md px-2.5 py-1 text-[11px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
+              activeTab === tab.id
+                ? 'bg-emerald-600 text-white'
+                : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+      <div className="overflow-y-auto pr-0.5 grid grid-cols-5 sm:grid-cols-7 gap-1.5">
+        {visibleBlocks.map((type) => {
           const meta = BLOCK_CATALOG[type];
           const active = selectedBlock === type;
+          const isRed = Boolean(meta.redstone);
           return (
             <button
               key={type}
@@ -668,50 +698,14 @@ const PalettePopover: React.FC<{
                 onSelectBlock(type);
                 onClose();
               }}
+              title={meta.label}
               className={`flex flex-col items-center gap-1 rounded-lg border p-1.5 text-[11px] transition-colors cursor-pointer ${
                 active
-                  ? 'border-rose-400 bg-rose-950/60 text-white'
-                  : 'border-slate-800 bg-slate-900 text-slate-300 hover:border-rose-500/50'
-              }`}
-            >
-              {previews[type] ? (
-                <img
-                  src={previews[type]}
-                  alt={meta.label}
-                  className="h-7 w-7 rounded-sm border border-black/40"
-                  style={{ imageRendering: 'pixelated' }}
-                />
-              ) : (
-                <span
-                  className="h-7 w-7 rounded-sm border border-black/40"
-                  style={{ backgroundColor: meta.color }}
-                />
-              )}
-              <span className="w-full truncate text-center">{meta.label}</span>
-            </button>
-          );
-        })}
-      </div>
-    </div>
-    <div>
-      <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-emerald-400">
-        Building &amp; Terrain Blocks
-      </div>
-      <div className="grid grid-cols-5 sm:grid-cols-6 gap-1.5">
-        {BLOCK_TYPES.filter((t) => !BLOCK_CATALOG[t].redstone).map((type) => {
-          const meta = BLOCK_CATALOG[type];
-          const active = selectedBlock === type;
-          return (
-            <button
-              key={type}
-              type="button"
-              onClick={() => {
-                onSelectBlock(type);
-                onClose();
-              }}
-              className={`flex flex-col items-center gap-1 rounded-lg border p-1.5 text-[11px] transition-colors cursor-pointer ${
-                active
-                  ? 'border-emerald-400 bg-emerald-950/60 text-white'
+                  ? isRed
+                    ? 'border-rose-400 bg-rose-950/60 text-white'
+                    : 'border-emerald-400 bg-emerald-950/60 text-white'
+                  : isRed
+                  ? 'border-slate-800 bg-slate-900 text-slate-300 hover:border-rose-500/50'
                   : 'border-slate-800 bg-slate-900 text-slate-300 hover:border-slate-600'
               }`}
             >
@@ -719,8 +713,7 @@ const PalettePopover: React.FC<{
                 <img
                   src={previews[type]}
                   alt={meta.label}
-                  className="h-7 w-7 rounded-sm border border-black/40"
-                  style={{ imageRendering: 'pixelated' }}
+                  className="h-7 w-7 rounded-sm border border-black/40 object-cover"
                 />
               ) : (
                 <span
@@ -734,5 +727,5 @@ const PalettePopover: React.FC<{
         })}
       </div>
     </div>
-  </div>
-);
+  );
+};
