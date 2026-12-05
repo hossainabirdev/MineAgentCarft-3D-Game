@@ -1,0 +1,20 @@
+Required Notice: Copyright (c) 2026 Md Abir Hossain (https://github.com/hossainabirdev)
+
+MineAI World — Non-Commercial Dual Licensing Notice
+====================================================
+
+1. Software & Source Code (`src/`, `server.ts`, build & configuration files)
+   Licensed under the PolyForm Noncommercial License 1.0.0.
+   Full license text: see `LICENSE`
+   Official URL: https://polyformproject.org/licenses/noncommercial/1.0.0
+
+2. Creative, Visual & Media Assets (`public/`, icons, textures, 3D designs, documentation)
+   Licensed under the Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International (CC BY-NC-SA 4.0).
+   Full license text: see `LICENSE-ASSETS`
+   Official URL: https://creativecommons.org/licenses/by-nc-sa/4.0/
+
+Key Conditions:
+- You MUST retain this Required Notice and attribute Md Abir Hossain.
+- Commercial use, sale, or paid monetization of any part of the software or assets
+  is strictly prohibited without prior written permission from Md Abir Hossain.
+- Modified versions of creative assets must be shared under the same CC BY-NC-SA 4.0 terms.

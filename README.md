@@ -1,6 +1,6 @@
 # MineAI World — Embodied 3D Voxel Sandbox & Autonomous AI Companion
 
-**Created & Copyright © 2026 [Md Abir Hossain](https://github.com/hossainabirdev)** · **License:** [MIT License](./LICENSE)
+**Created & Copyright © 2026 [Md Abir Hossain](https://github.com/hossainabirdev)** · **License:** [PolyForm Noncommercial 1.0.0](./LICENSE) (Code) & [CC BY-NC-SA 4.0](./LICENSE-ASSETS) (Assets)
 
 **MineAI World** is a real-time 3D voxel sandbox and embodied-agent playground built with Three.js, React, Express, and hybrid cloud + browser AI orchestration. Instead of bolting a detached text chatbot onto a static game, MineAI World gives the AI a **physical 3D body inside the world**—complete with terrain physics, Redstone electrical engineering, drivable vehicles, live interactive 3D computers, visual screenshot debugging, dynamic procedural audio, a bilingual young-boy companion voice, and persistent spatial memory.
 
@@ -75,7 +75,9 @@
 ## Architecture Overview
 
 ```text
-├── LICENSE                           # MIT License — Copyright (c) 2026 Md Abir Hossain
+├── LICENSE                           # PolyForm Noncommercial License 1.0.0 (source code)
+├── LICENSE-ASSETS                    # CC BY-NC-SA 4.0 International (icons, textures & creative assets)
+├── NOTICE                            # Required attribution & non-commercial copyright notice (Md Abir Hossain)
 ├── server.ts                         # Optional Express server + Vite dev middleware + server-side API routing
 ├── src/
 │   ├── App.tsx                       # HUD, modals, hybrid browser/server routing, engine & device UI wiring
@@ -146,6 +148,12 @@ Browser-saved keys in **Settings → API Keys** always stay local to that player
 
 ## License & Copyright
 
-Copyright © 2026 **Md Abir Hossain**
+```text
+Required Notice: Copyright (c) 2026 Md Abir Hossain (https://github.com/hossainabirdev)
+```
 
-This project is licensed under the **MIT License** — see the [LICENSE](./LICENSE) file for full details.
+This project uses a **strictly Non-Commercial dual license** so the repository stays public while preventing commercial exploitation or false ownership claims:
+
+- **Source Code (`src/`, `server.ts`, scripts):** Licensed under the [**PolyForm Noncommercial License 1.0.0**](./LICENSE) — free for personal, hobby, educational, and research use, with **commercial use prohibited** without written permission from **Md Abir Hossain**.
+- **Creative & Visual Assets (`public/`, icons, textures, 3D designs, docs):** Licensed under [**Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International (CC BY-NC-SA 4.0)**](./LICENSE-ASSETS) — requires attribution to **Md Abir Hossain**, forbids commercial use, and requires derivative assets to be shared under the same terms.
+- See [NOTICE](./NOTICE) for full attribution details.

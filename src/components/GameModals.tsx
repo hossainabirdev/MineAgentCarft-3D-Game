@@ -1191,8 +1191,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
               <div className="rounded-lg border border-slate-800 bg-slate-900/60 px-3 py-2 text-[11px] text-slate-400">
                 Built &amp; Copyright © 2026{' '}
-                <span className="font-semibold text-slate-200">Md Abir Hossain</span> · Open Source
-                under the <span className="font-semibold text-emerald-300">MIT License</span>. Save
+                <span className="font-semibold text-slate-200">Md Abir Hossain</span> · Non-Commercial
+                (<span className="font-semibold text-emerald-300">PolyForm Noncommercial 1.0.0</span>{' '}
+                &amp; <span className="font-semibold text-emerald-300">CC BY-NC-SA 4.0</span>). Save
                 worlds locally or export JSON anytime, and connect your own API keys in the{' '}
                 <button
                   type="button"
