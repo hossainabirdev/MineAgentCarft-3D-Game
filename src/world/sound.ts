@@ -173,42 +173,73 @@ class SoundEngine {
     noise.stop(now + 0.28);
   }
 
-  public playExplosion() {
+  public playExplosion(intensity = 1) {
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
-    const bufferSize = Math.floor(ctx.sampleRate * 0.65);
+    const scale = Math.max(0.6, Math.min(1.6, intensity));
+    const dur = 0.72 * Math.min(1.3, scale);
+    const bufferSize = Math.floor(ctx.sampleRate * dur);
     const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
     const data = buffer.getChannelData(0);
     for (let i = 0; i < bufferSize; i++) {
-      data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / bufferSize, 1.45);
+      data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / bufferSize, 1.35);
     }
     const noise = ctx.createBufferSource();
     noise.buffer = buffer;
     const filter = ctx.createBiquadFilter();
     filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(620, now);
-    filter.frequency.exponentialRampToValueAtTime(85, now + 0.6);
+    filter.frequency.setValueAtTime(760, now);
+    filter.frequency.exponentialRampToValueAtTime(70, now + dur * 0.9);
     const nGain = ctx.createGain();
-    nGain.gain.setValueAtTime(0.28 * this.volume, now);
-    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.65);
+    nGain.gain.setValueAtTime(0.32 * scale * this.volume, now);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + dur);
     noise.connect(filter);
     filter.connect(nGain);
     nGain.connect(ctx.destination);
     noise.start(now);
-    noise.stop(now + 0.65);
+    noise.stop(now + dur);
 
     const osc = ctx.createOscillator();
     const oGain = ctx.createGain();
     osc.type = 'sine';
-    osc.frequency.setValueAtTime(110, now);
-    osc.frequency.exponentialRampToValueAtTime(28, now + 0.42);
-    oGain.gain.setValueAtTime(0.24 * this.volume, now);
-    oGain.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
+    osc.frequency.setValueAtTime(125, now);
+    osc.frequency.exponentialRampToValueAtTime(24, now + 0.48);
+    oGain.gain.setValueAtTime(0.28 * scale * this.volume, now);
+    oGain.gain.exponentialRampToValueAtTime(0.001, now + 0.52);
     osc.connect(oGain);
     oGain.connect(ctx.destination);
     osc.start(now);
-    osc.stop(now + 0.46);
+    osc.stop(now + 0.53);
+  }
+
+  public playCollapse() {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const dur = 0.95;
+    const bufferSize = Math.floor(ctx.sampleRate * dur);
+    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) {
+      const env = Math.sin((i / bufferSize) * Math.PI);
+      const crackle = Math.random() > 0.96 ? 1.0 : 0.45;
+      data[i] = (Math.random() * 2 - 1) * env * crackle;
+    }
+    const noise = ctx.createBufferSource();
+    noise.buffer = buffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(340, now);
+    filter.frequency.exponentialRampToValueAtTime(95, now + dur);
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.22 * this.volume, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    noise.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    noise.start(now);
+    noise.stop(now + dur);
   }
 
   public playRocketLaunch() {

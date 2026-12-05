@@ -60,6 +60,8 @@ interface Particle {
   life: number;
   maxLife: number;
   color: string;
+  gravity: number;
+  scale: number;
 }
 
 interface ActiveTntFuse {
@@ -86,8 +88,64 @@ interface ActiveCraft {
   boundingRadius: number;
 }
 
-const MAX_PARTICLES = 300;
+interface ActiveBlastEffect {
+  fireball: THREE.Mesh;
+  fireballMat: THREE.MeshBasicMaterial;
+  shockRing: THREE.Mesh;
+  shockRingMat: THREE.MeshBasicMaterial;
+  age: number;
+  duration: number;
+  maxRadius: number;
+}
+
+interface ActiveFallingBlock {
+  mesh: THREE.Mesh;
+  vx: number;
+  vy: number;
+  vz: number;
+  rx: number;
+  ry: number;
+  rz: number;
+  age: number;
+  maxAge: number;
+  bouncesLeft: number;
+  color: string;
+  baseScale: number;
+  vanishing: boolean;
+}
+
+interface ActiveSmokePlume {
+  x: number;
+  y: number;
+  z: number;
+  timer: number;
+  emitAccum: number;
+  radius: number;
+}
+
+const MAX_PARTICLES = 750;
+const MAX_FALLING_BLOCKS = 180;
 const RAIN_COUNT = 420;
+
+const NATURAL_GROUND_TYPES = new Set<BlockType>([
+  'grass',
+  'dirt',
+  'sand',
+  'stone',
+]);
+
+const FRAGILE_BLAST_TYPES = new Set<BlockType>([
+  'glass',
+  'tinted_glass',
+  'leaves',
+  'fire',
+  'wool_red',
+  'wool_blue',
+  'wool_white',
+  'pink_wool',
+  'green_wool',
+  'carpet_crimson',
+]);
 
 const CRAFT_EXCLUDED_TYPES = new Set<BlockType>([
   'grass',
@@ -243,11 +301,18 @@ export class VoxelGameEngine {
   private readonly rainLines: THREE.LineSegments;
   private readonly rainPositions: Float32Array;
   private readonly rainOffsets: Array<{ ox: number; oy: number; oz: number; speed: number }> = [];
+  private readonly blastLight: THREE.PointLight;
+  private blastLightIntensity = 0;
+  private cameraShakeIntensity = 0;
+  private blastExposureBoost = 0;
   private lightningTimer = 6;
   private lightningFlash = 0;
   private techScanAccum = 0;
   private readonly activeTntFuses: ActiveTntFuse[] = [];
   private readonly activeCrafts: ActiveCraft[] = [];
+  private readonly activeBlasts: ActiveBlastEffect[] = [];
+  private readonly activeFallingBlocks: ActiveFallingBlock[] = [];
+  private readonly activeSmokePlumes: ActiveSmokePlume[] = [];
 
   // Input state
   private readonly keys = new Set<string>();
@@ -357,6 +422,10 @@ export class VoxelGameEngine {
     this.hearthLight.position.set(8, 7.2, -6);
     this.scene.add(this.hearthLight);
 
+    // Dynamic explosion flash point light (zero shader recompilation at runtime)
+    this.blastLight = new THREE.PointLight('#ff9800', 0, 44, 1.35);
+    this.scene.add(this.blastLight);
+
     // Starfield for night mode
     const starCount = 360;
     const starPositions = new Float32Array(starCount * 3);
@@ -455,6 +524,8 @@ export class VoxelGameEngine {
         life: 0,
         maxLife: 0.5,
         color: '#ffffff',
+        gravity: 12,
+        scale: 1,
       });
     }
 
@@ -1096,7 +1167,13 @@ export class VoxelGameEngine {
     y: number,
     z: number,
     color: string,
-    count = 9
+    count = 9,
+    spread = 3.4,
+    vyMin = 1.6,
+    vyRange = 2.6,
+    gravity = 12,
+    scale = 1,
+    maxLifeBase = 0.36
   ) {
     if (!this.settings.particles) return;
     let spawned = 0;
@@ -1104,17 +1181,91 @@ export class VoxelGameEngine {
       const p = this.particles[i];
       if (p.active) continue;
       p.active = true;
-      p.x = x + (Math.random() - 0.5) * 0.55;
-      p.y = y + (Math.random() - 0.5) * 0.55;
-      p.z = z + (Math.random() - 0.5) * 0.55;
-      p.vx = (Math.random() - 0.5) * 3.4;
-      p.vy = 1.6 + Math.random() * 2.6;
-      p.vz = (Math.random() - 0.5) * 3.4;
-      p.maxLife = 0.36 + Math.random() * 0.25;
+      p.x = x + (Math.random() - 0.5) * 0.65;
+      p.y = y + (Math.random() - 0.5) * 0.65;
+      p.z = z + (Math.random() - 0.5) * 0.65;
+      p.vx = (Math.random() - 0.5) * spread;
+      p.vy = vyMin + Math.random() * vyRange;
+      p.vz = (Math.random() - 0.5) * spread;
+      p.maxLife = maxLifeBase + Math.random() * 0.28;
       p.life = p.maxLife;
       p.color = color;
+      p.gravity = gravity;
+      p.scale = scale;
       spawned++;
     }
+  }
+
+  private spawnExplosionParticles(cx: number, cy: number, cz: number, radius: number) {
+    if (!this.settings.particles) return;
+    const scaleFactor = Math.max(0.8, radius / 4.2);
+    // Hot radial sparks & fireball chunks
+    this.spawnBlockParticles(
+      cx,
+      cy + 0.5,
+      cz,
+      '#fff7ed',
+      Math.round(18 * scaleFactor),
+      13.5,
+      3.5,
+      8.5,
+      10,
+      1.5,
+      0.32
+    );
+    this.spawnBlockParticles(
+      cx,
+      cy + 0.6,
+      cz,
+      '#fde047',
+      Math.round(24 * scaleFactor),
+      15.5,
+      2.8,
+      9.2,
+      9.5,
+      1.75,
+      0.42
+    );
+    this.spawnBlockParticles(
+      cx,
+      cy + 0.7,
+      cz,
+      '#f97316',
+      Math.round(28 * scaleFactor),
+      14.0,
+      2.2,
+      8.0,
+      8.5,
+      2.0,
+      0.52
+    );
+    // Buoyant billowing charcoal smoke clouds (negative gravity makes them rise)
+    this.spawnBlockParticles(
+      cx,
+      cy + 1.0,
+      cz,
+      '#334155',
+      Math.round(24 * scaleFactor),
+      7.5,
+      2.0,
+      4.5,
+      -1.8,
+      2.85,
+      1.35
+    );
+    this.spawnBlockParticles(
+      cx,
+      cy + 1.2,
+      cz,
+      '#1e293b',
+      Math.round(18 * scaleFactor),
+      6.5,
+      1.6,
+      3.8,
+      -1.4,
+      3.15,
+      1.65
+    );
   }
 
   private updateParticles(dt: number) {
@@ -1127,12 +1278,16 @@ export class VoxelGameEngine {
         p.active = false;
         continue;
       }
-      p.vy -= 12 * dt;
+      p.vy -= p.gravity * dt;
       p.x += p.vx * dt;
       p.y += p.vy * dt;
       p.z += p.vz * dt;
 
-      const s = Math.max(0.05, p.life / p.maxLife);
+      const lifeFrac = Math.max(0.05, p.life / p.maxLife);
+      const s =
+        p.gravity < 0
+          ? p.scale * (0.7 + (1 - lifeFrac) * 0.85) * Math.min(1, lifeFrac * 2.2)
+          : p.scale * lifeFrac;
       _pPos.set(p.x, p.y, p.z);
       _pQuat.identity();
       _pScale.set(s, s, s);
@@ -1532,6 +1687,29 @@ export class VoxelGameEngine {
       });
     }
     this.activeCrafts.length = 0;
+
+    for (const b of this.activeBlasts) {
+      this.scene.remove(b.fireball);
+      this.scene.remove(b.shockRing);
+      b.fireball.geometry.dispose();
+      b.fireballMat.dispose();
+      b.shockRing.geometry.dispose();
+      b.shockRingMat.dispose();
+    }
+    this.activeBlasts.length = 0;
+
+    for (const fb of this.activeFallingBlocks) {
+      this.scene.remove(fb.mesh);
+      fb.mesh.geometry.dispose();
+    }
+    this.activeFallingBlocks.length = 0;
+    this.activeSmokePlumes.length = 0;
+
+    this.blastLightIntensity = 0;
+    this.blastLight.intensity = 0;
+    this.cameraShakeIntensity = 0;
+    this.blastExposureBoost = 0;
+    this.renderer.toneMappingExposure = 1.05;
   }
 
   private igniteTntAt(x: number, y: number, z: number, duration = 1.9): boolean {
@@ -1558,22 +1736,303 @@ export class VoxelGameEngine {
     return true;
   }
 
+  private spawnFallingDebris(
+    entry: VoxelEntry,
+    vx: number,
+    vy: number,
+    vz: number,
+    baseScale = 0.78,
+    bouncesLeft = 1,
+    maxAge = 3.2
+  ) {
+    if (this.activeFallingBlocks.length >= MAX_FALLING_BLOCKS) return;
+    const geo = this.createCraftVoxelGeometry(entry.shape);
+    const mat = this.materialSet.materials[entry.type];
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(entry.x, entry.y, entry.z);
+    mesh.scale.setScalar(baseScale);
+    const yawMap: Record<BlockFacing, number> = {
+      n: 0,
+      e: -Math.PI / 2,
+      s: Math.PI,
+      w: Math.PI / 2,
+    };
+    mesh.rotation.y = yawMap[entry.facing ?? 'n'];
+    this.scene.add(mesh);
+
+    this.activeFallingBlocks.push({
+      mesh,
+      vx,
+      vy,
+      vz,
+      rx: (Math.random() - 0.5) * 6.5,
+      ry: (Math.random() - 0.5) * 6.5,
+      rz: (Math.random() - 0.5) * 6.5,
+      age: 0,
+      maxAge,
+      bouncesLeft,
+      color: BLOCK_CATALOG[entry.type].color,
+      baseScale,
+      vanishing: false,
+    });
+  }
+
+  private collapseUnsupportedStructures(
+    cx: number,
+    cy: number,
+    cz: number,
+    radius: number,
+    removedCoords: Array<[number, number, number]>
+  ) {
+    if (removedCoords.length === 0) return;
+
+    const dirs6: Array<[number, number, number]> = [
+      [1, 0, 0],
+      [-1, 0, 0],
+      [0, 1, 0],
+      [0, -1, 0],
+      [0, 0, 1],
+      [0, 0, -1],
+    ];
+
+    const seedMap = new Map<string, [number, number, number]>();
+    for (const [rx, ry, rz] of removedCoords) {
+      for (const [dx, dy, dz] of dirs6) {
+        const nx = rx + dx;
+        const ny = ry + dy;
+        const nz = rz + dz;
+        if (ny <= 1 || ny > WORLD_MAX_Y) continue;
+        const nb = this.world.getBlock(nx, ny, nz);
+        if (!nb || nb.type === 'water' || nb.type === 'fire' || nb.type === 'obsidian') continue;
+        seedMap.set(`${nx},${ny},${nz}`, [nx, ny, nz]);
+      }
+    }
+
+    if (seedMap.size === 0) return;
+
+    const visitedGlobal = new Set<string>();
+    const toCollapse: VoxelEntry[] = [];
+    const MAX_SCAN = 1400;
+    const anchorDistLimit = radius + 11.5;
+
+    for (const [startKey, [sx, sy, sz]] of seedMap) {
+      if (visitedGlobal.has(startKey)) continue;
+      const startEntry = this.world.getBlock(sx, sy, sz);
+      if (!startEntry) continue;
+
+      const component: VoxelEntry[] = [];
+      const queue: Array<[number, number, number]> = [[sx, sy, sz]];
+      visitedGlobal.add(startKey);
+      let isGrounded = false;
+
+      while (queue.length > 0) {
+        const [bx, by, bz] = queue.shift()!;
+        const entry = this.world.getBlock(bx, by, bz);
+        if (!entry || entry.type === 'water' || entry.type === 'fire') continue;
+
+        component.push(entry);
+
+        if (
+          by <= 1 ||
+          (by <= 3 && NATURAL_GROUND_TYPES.has(entry.type)) ||
+          (NATURAL_GROUND_TYPES.has(entry.type) &&
+            Math.hypot(bx - cx, bz - cz) > anchorDistLimit) ||
+          component.length >= MAX_SCAN
+        ) {
+          isGrounded = true;
+          break;
+        }
+
+        for (const [dx, dy, dz] of dirs6) {
+          const nx = bx + dx;
+          const ny = by + dy;
+          const nz = bz + dz;
+          const k = `${nx},${ny},${nz}`;
+          if (visitedGlobal.has(k) || ny < 0 || ny > WORLD_MAX_Y) continue;
+          const nb = this.world.getBlock(nx, ny, nz);
+          if (!nb || nb.type === 'water' || nb.type === 'fire') continue;
+          visitedGlobal.add(k);
+          queue.push([nx, ny, nz]);
+        }
+      }
+
+      if (!isGrounded && component.length > 0 && component.length < MAX_SCAN) {
+        for (const item of component) {
+          toCollapse.push(item);
+        }
+      }
+    }
+
+    // Also crumble small dangling overhang shards directly over the crater rim
+    const overhangSet = new Set<string>(toCollapse.map((b) => `${b.x},${b.y},${b.z}`));
+    for (const [key, [sx, sy, sz]] of seedMap) {
+      if (overhangSet.has(key)) continue;
+      if (sy <= Math.max(3, cy - 0.5)) continue;
+      if (Math.hypot(sx - cx, sy - cy, sz - cz) > radius + 1.85) continue;
+      const below = this.world.getBlock(sx, sy - 1, sz);
+      if (below && BLOCK_CATALOG[below.type].solid) continue;
+      let horizNeighbors = 0;
+      if (this.world.getBlock(sx + 1, sy, sz)) horizNeighbors++;
+      if (this.world.getBlock(sx - 1, sy, sz)) horizNeighbors++;
+      if (this.world.getBlock(sx, sy, sz + 1)) horizNeighbors++;
+      if (this.world.getBlock(sx, sy, sz - 1)) horizNeighbors++;
+      if (horizNeighbors <= 1) {
+        const e = this.world.getBlock(sx, sy, sz);
+        if (e && !NATURAL_GROUND_TYPES.has(e.type) && e.type !== 'obsidian') {
+          toCollapse.push(e);
+          overhangSet.add(key);
+        }
+      }
+    }
+
+    if (toCollapse.length === 0) return;
+
+    for (const blk of toCollapse) {
+      this.world.removeBlock(blk.x, blk.y, blk.z);
+    }
+    this.world.syncMeshes();
+    this.redstone.markDirty();
+
+    soundEngine.playCollapse();
+    this.cameraShakeIntensity = Math.min(1.45, this.cameraShakeIntensity + 0.36);
+
+    // Spawn falling physics meshes (capped smoothly so large collapses stay 60fps)
+    const maxCollapseMeshes = 85;
+    const stride = Math.max(1, Math.ceil(toCollapse.length / maxCollapseMeshes));
+    for (let i = 0; i < toCollapse.length; i++) {
+      const blk = toCollapse[i];
+      if (i % stride === 0) {
+        const dx = blk.x - cx;
+        const dz = blk.z - cz;
+        const dist = Math.hypot(dx, dz) || 1;
+        this.spawnFallingDebris(
+          blk,
+          (dx / dist) * (0.8 + Math.random() * 1.6) + (Math.random() - 0.5) * 1.4,
+          -0.6 - Math.random() * 1.8,
+          (dz / dist) * (0.8 + Math.random() * 1.6) + (Math.random() - 0.5) * 1.4,
+          0.95,
+          1,
+          3.8
+        );
+      } else if (i % 2 === 0) {
+        this.spawnBlockParticles(
+          blk.x,
+          blk.y,
+          blk.z,
+          BLOCK_CATALOG[blk.type].color,
+          4,
+          3.0,
+          -0.5,
+          1.5,
+          11,
+          1.5,
+          0.65
+        );
+      }
+    }
+
+    if (toCollapse.length >= 6) {
+      this.callbacks.onFeedbackToast?.(`Structure collapsed! (${toCollapse.length} blocks)`);
+    }
+  }
+
   private detonateAt(cx: number, cy: number, cz: number, radius = 4.2) {
-    soundEngine.playExplosion();
-    this.spawnBlockParticles(cx, cy + 0.5, cz, '#f97316', 24);
-    this.spawnBlockParticles(cx, cy + 0.9, cz, '#fde047', 16);
-    this.spawnBlockParticles(cx, cy + 1.1, cz, '#64748b', 14);
+    const powerScale = radius / 4.2;
+    soundEngine.playExplosion(powerScale);
 
-    const rCeil = Math.ceil(radius);
+    // Distance-attenuated camera shake, exposure flash & blast light
+    const camDist = this.camera.position.distanceTo(_rayOrigin.set(cx, cy, cz));
+    const camAtten = Math.max(0, 1 - camDist / 56);
+    if (camAtten > 0.01) {
+      this.cameraShakeIntensity = Math.min(
+        1.5,
+        this.cameraShakeIntensity + camAtten * camAtten * powerScale * 1.05
+      );
+      this.blastExposureBoost = Math.min(
+        1.25,
+        this.blastExposureBoost + camAtten * powerScale * 0.9
+      );
+    }
+    this.blastLight.position.set(cx, cy + 1.2, cz);
+    this.blastLightIntensity = Math.max(this.blastLightIntensity, 24 * powerScale);
+
+    // Physical blast knockback on player if close
+    if (!this.ridingInventionId) {
+      const pdx = this.playerPos.x - cx;
+      const pdy = this.playerPos.y + 0.8 - cy;
+      const pdz = this.playerPos.z - cz;
+      const pDist = Math.hypot(pdx, pdy, pdz);
+      const knockRange = radius * 2.9;
+      if (pDist < knockRange && pDist > 0.05) {
+        const push = (1 - pDist / knockRange) * 15 * powerScale;
+        this.playerVel.x += (pdx / pDist) * push;
+        this.playerVel.z += (pdz / pDist) * push;
+        this.playerVel.y = Math.max(this.playerVel.y, 4.2 + push * 0.45);
+        this.onGround = false;
+      }
+    }
+
+    // Expanding glowing fireball + horizontal shockwave ring
+    const fireballGeo = new THREE.SphereGeometry(1, 16, 12);
+    const fireballMat = new THREE.MeshBasicMaterial({
+      color: '#fffbeb',
+      transparent: true,
+      opacity: 0.92,
+      depthWrite: false,
+    });
+    const fireball = new THREE.Mesh(fireballGeo, fireballMat);
+    fireball.position.set(cx, cy + 0.4, cz);
+    fireball.scale.setScalar(0.6);
+    this.scene.add(fireball);
+
+    const shockGeo = new THREE.RingGeometry(0.7, 1.0, 32);
+    const shockMat = new THREE.MeshBasicMaterial({
+      color: '#fde047',
+      transparent: true,
+      opacity: 0.85,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const shockRing = new THREE.Mesh(shockGeo, shockMat);
+    shockRing.position.set(cx, cy + 0.25, cz);
+    shockRing.rotation.x = -Math.PI / 2;
+    shockRing.scale.setScalar(0.5);
+    this.scene.add(shockRing);
+
+    this.activeBlasts.push({
+      fireball,
+      fireballMat,
+      shockRing,
+      shockRingMat: shockMat,
+      age: 0,
+      duration: 0.56,
+      maxRadius: radius * 1.48,
+    });
+
+    this.spawnExplosionParticles(cx, cy, cz, radius);
+    this.activeSmokePlumes.push({
+      x: cx,
+      y: cy + 0.4,
+      z: cz,
+      timer: 5.2,
+      emitAccum: 0,
+      radius,
+    });
+
+    const outerRadius = radius * 1.32;
+    const outerCeil = Math.ceil(outerRadius);
     const rSq = radius * radius;
+    const outerSq = outerRadius * outerRadius;
     const chainTnts: Array<[number, number, number]> = [];
-    const floorSpots: Array<[number, number, number]> = [];
+    const removedCoords: Array<[number, number, number]> = [];
+    const destroyedEntries: VoxelEntry[] = [];
+    const scorchCandidates: Array<[number, number, number]> = [];
 
-    for (let dx = -rCeil; dx <= rCeil; dx++) {
-      for (let dy = -rCeil; dy <= rCeil; dy++) {
-        for (let dz = -rCeil; dz <= rCeil; dz++) {
+    for (let dx = -outerCeil; dx <= outerCeil; dx++) {
+      for (let dy = -outerCeil; dy <= outerCeil; dy++) {
+        for (let dz = -outerCeil; dz <= outerCeil; dz++) {
           const distSq = dx * dx + dy * dy + dz * dz;
-          if (distSq > rSq) continue;
+          if (distSq > outerSq) continue;
           const bx = Math.round(cx + dx);
           const by = Math.round(cy + dy);
           const bz = Math.round(cz + dz);
@@ -1585,19 +2044,68 @@ export class VoxelGameEngine {
             chainTnts.push([bx, by, bz]);
             continue;
           }
-          // Soft ragged edge outside 75% radius
-          if (distSq > rSq * 0.72 && Math.random() < 0.32) continue;
+
+          if (distSq > rSq) {
+            // Outer blast wave shatters glass & foliage and scorches crater rim
+            if (FRAGILE_BLAST_TYPES.has(blk.type)) {
+              destroyedEntries.push({ ...blk });
+              this.world.removeBlock(bx, by, bz);
+              removedCoords.push([bx, by, bz]);
+            } else if (blk.type === 'grass') {
+              scorchCandidates.push([bx, by, bz]);
+            }
+            continue;
+          }
+
+          // Soft ragged edge outside 74% radius
+          if (distSq > rSq * 0.74 && !FRAGILE_BLAST_TYPES.has(blk.type) && Math.random() < 0.28) {
+            if (blk.type === 'grass') scorchCandidates.push([bx, by, bz]);
+            continue;
+          }
+          destroyedEntries.push({ ...blk });
           this.world.removeBlock(bx, by, bz);
-          floorSpots.push([bx, by, bz]);
+          removedCoords.push([bx, by, bz]);
         }
       }
+    }
+
+    // Scorch crater rim & exposed soil into charred dirt/cobblestone/slate
+    for (const [sx, sy, sz] of scorchCandidates) {
+      const above = this.world.getBlock(sx, sy + 1, sz);
+      if (!above) {
+        const scorched: BlockType =
+          Math.random() < 0.36 ? (Math.random() < 0.5 ? 'slate' : 'cobblestone') : 'dirt';
+        this.world.setBlock(sx, sy, sz, scorched, false);
+      }
+    }
+
+    // Launch flying physical 3D block debris outward from explosion
+    const maxDebris = 42;
+    const debrisStride = Math.max(1, Math.ceil(destroyedEntries.length / maxDebris));
+    for (let i = 0; i < destroyedEntries.length; i += debrisStride) {
+      const blk = destroyedEntries[i];
+      if (blk.type === 'water' || blk.type === 'fire') continue;
+      const dx = blk.x - cx;
+      const dy = blk.y - cy + 0.65;
+      const dz = blk.z - cz;
+      const len = Math.hypot(dx, dy, dz) || 1;
+      const speed = (6.5 + Math.random() * 8.5) * Math.min(1.4, powerScale);
+      this.spawnFallingDebris(
+        blk,
+        (dx / len) * speed + (Math.random() - 0.5) * 3.0,
+        Math.max(4.0, (dy / len) * speed + 3.2 + Math.random() * 4.5),
+        (dz / len) * speed + (Math.random() - 0.5) * 3.0,
+        0.58 + Math.random() * 0.26,
+        1,
+        2.9
+      );
     }
 
     // Leave small scattered fire patches on dry craters in clear weather
     if (this.weatherMode === 'clear') {
       let firesPlaced = 0;
-      for (const [fx, fy, fz] of floorSpots) {
-        if (firesPlaced >= 5) break;
+      for (const [fx, fy, fz] of removedCoords) {
+        if (firesPlaced >= 6) break;
         if (Math.random() > 0.14) continue;
         const below = this.world.getBlock(fx, fy - 1, fz);
         if (below && BLOCK_CATALOG[below.type].solid && !this.world.getBlock(fx, fy, fz)) {
@@ -1610,8 +2118,11 @@ export class VoxelGameEngine {
     this.world.syncMeshes();
     this.redstone.markDirty();
 
+    // Check & collapse any unsupported floating building sections created by the blast!
+    this.collapseUnsupportedStructures(cx, cy, cz, radius, removedCoords);
+
     for (const [tx, ty, tz] of chainTnts) {
-      this.igniteTntAt(tx, ty, tz, 0.28 + Math.random() * 0.25);
+      this.igniteTntAt(tx, ty, tz, 0.22 + Math.random() * 0.24);
     }
   }
 
@@ -2025,6 +2536,154 @@ export class VoxelGameEngine {
           this.spawnBlockParticles(px, py, pz, '#facc15', 16);
           this.spawnBlockParticles(px, py, pz, '#e879f9', 14);
         }
+      }
+    }
+
+    // 5. Explosion flash light & exposure recovery
+    if (this.blastLightIntensity > 0.01) {
+      this.blastLightIntensity = Math.max(0, this.blastLightIntensity - dt * 52);
+      this.blastLight.intensity = this.blastLightIntensity;
+    } else if (this.blastLight.intensity !== 0) {
+      this.blastLight.intensity = 0;
+    }
+    if (this.blastExposureBoost > 0.005) {
+      this.blastExposureBoost = Math.max(0, this.blastExposureBoost - dt * 3.1);
+      this.renderer.toneMappingExposure = 1.05 + this.blastExposureBoost;
+    } else if (this.renderer.toneMappingExposure !== 1.05) {
+      this.blastExposureBoost = 0;
+      this.renderer.toneMappingExposure = 1.05;
+    }
+
+    // 6. Expanding fireball & shockwave rings
+    for (let i = this.activeBlasts.length - 1; i >= 0; i--) {
+      const b = this.activeBlasts[i];
+      b.age += dt;
+      const t = Math.min(1, b.age / b.duration);
+      const easeOut = 1 - Math.pow(1 - t, 3);
+
+      b.fireball.scale.setScalar(0.65 + easeOut * b.maxRadius);
+      if (t < 0.25) {
+        b.fireballMat.color.set('#fffbeb').lerp(_pColor.set('#f97316'), t / 0.25);
+      } else {
+        b.fireballMat.color.set('#f97316').lerp(_pColor.set('#334155'), (t - 0.25) / 0.75);
+      }
+      b.fireballMat.opacity = Math.max(0, (1 - t) * 0.88);
+
+      b.shockRing.scale.setScalar(0.6 + easeOut * (b.maxRadius * 1.9));
+      b.shockRingMat.opacity = Math.max(0, (1 - t * 1.25) * 0.85);
+
+      if (b.age >= b.duration) {
+        this.scene.remove(b.fireball);
+        this.scene.remove(b.shockRing);
+        b.fireball.geometry.dispose();
+        b.fireballMat.dispose();
+        b.shockRing.geometry.dispose();
+        b.shockRingMat.dispose();
+        this.activeBlasts.splice(i, 1);
+      }
+    }
+
+    // 7. Lingering crater smoke plumes after detonation
+    for (let i = this.activeSmokePlumes.length - 1; i >= 0; i--) {
+      const sp = this.activeSmokePlumes[i];
+      sp.timer -= dt;
+      sp.emitAccum += dt;
+      if (sp.emitAccum >= 0.14) {
+        sp.emitAccum = 0;
+        const ox = sp.x + (Math.random() - 0.5) * sp.radius * 0.85;
+        const oz = sp.z + (Math.random() - 0.5) * sp.radius * 0.85;
+        this.spawnBlockParticles(
+          ox,
+          sp.y,
+          oz,
+          Math.random() > 0.25 ? '#475569' : '#334155',
+          2,
+          2.2,
+          1.6,
+          2.1,
+          -1.45,
+          2.5,
+          1.35
+        );
+        if (sp.timer > 2.2 && Math.random() < 0.45) {
+          this.spawnBlockParticles(ox, sp.y, oz, '#f97316', 1, 2.4, 2.5, 2.5, 7, 1.1, 0.45);
+        }
+      }
+      if (sp.timer <= 0) {
+        this.activeSmokePlumes.splice(i, 1);
+      }
+    }
+
+    // 8. Flying blast debris & collapsing building blocks (crash, bounce, dust & vanish)
+    for (let i = this.activeFallingBlocks.length - 1; i >= 0; i--) {
+      const fb = this.activeFallingBlocks[i];
+      fb.age += dt;
+      fb.vy -= 24 * dt;
+      fb.mesh.position.x += fb.vx * dt;
+      fb.mesh.position.y += fb.vy * dt;
+      fb.mesh.position.z += fb.vz * dt;
+      fb.mesh.rotation.x += fb.rx * dt;
+      fb.mesh.rotation.y += fb.ry * dt;
+      fb.mesh.rotation.z += fb.rz * dt;
+
+      const gx = Math.round(fb.mesh.position.x);
+      const gy = Math.floor(fb.mesh.position.y - 0.35 * fb.baseScale);
+      const gz = Math.round(fb.mesh.position.z);
+      const hitSolid = fb.mesh.position.y <= 1.2 || this.world.isSolidAt(gx, gy, gz);
+
+      if (hitSolid && fb.vy < 0) {
+        if (fb.bouncesLeft > 0) {
+          fb.bouncesLeft--;
+          fb.mesh.position.y = Math.max(1.2, gy + 1.0 - 0.1);
+          fb.vy = Math.abs(fb.vy) * 0.28 + 1.2;
+          fb.vx *= 0.48;
+          fb.vz *= 0.48;
+          fb.rx *= 0.5;
+          fb.ry *= 0.5;
+          fb.rz *= 0.5;
+          this.spawnBlockParticles(
+            fb.mesh.position.x,
+            fb.mesh.position.y,
+            fb.mesh.position.z,
+            fb.color,
+            5,
+            4.2,
+            1.4,
+            2.4,
+            11,
+            1.2,
+            0.38
+          );
+          fb.vanishing = true;
+          fb.maxAge = Math.min(fb.maxAge, fb.age + 0.55);
+        } else {
+          fb.vanishing = true;
+          fb.maxAge = Math.min(fb.maxAge, fb.age + 0.16);
+        }
+      }
+
+      if (fb.vanishing) {
+        const remain = Math.max(0, (fb.maxAge - fb.age) / 0.55);
+        fb.mesh.scale.setScalar(Math.max(0.04, fb.baseScale * Math.min(1, remain)));
+      }
+
+      if (fb.age >= fb.maxAge || fb.mesh.position.y < -4) {
+        this.spawnBlockParticles(
+          fb.mesh.position.x,
+          Math.max(1, fb.mesh.position.y),
+          fb.mesh.position.z,
+          fb.color,
+          4,
+          3.4,
+          1.2,
+          1.8,
+          9,
+          1.0,
+          0.3
+        );
+        this.scene.remove(fb.mesh);
+        fb.mesh.geometry.dispose();
+        this.activeFallingBlocks.splice(i, 1);
       }
     }
   }
@@ -3278,10 +3937,26 @@ export class VoxelGameEngine {
       dt
     );
 
+    if (this.cameraShakeIntensity > 0.002) {
+      this.cameraShakeIntensity = Math.max(0, this.cameraShakeIntensity - dt * 2.5);
+    } else {
+      this.cameraShakeIntensity = 0;
+    }
+    const shakePow = this.cameraShakeIntensity * this.cameraShakeIntensity;
+    const shakeX = (Math.random() - 0.5) * shakePow * 0.42;
+    const shakeY = (Math.random() - 0.5) * shakePow * 0.42;
+    const shakeZ = (Math.random() - 0.5) * shakePow * 0.42;
+    const shakeYaw = (Math.random() - 0.5) * shakePow * 0.045;
+    const shakePitch = (Math.random() - 0.5) * shakePow * 0.045;
+
     if (this.cameraMode === 'first') {
-      this.camera.position.set(this.playerPos.x, this.visualEyeY, this.playerPos.z);
-      this.camera.rotation.y = this.yaw;
-      this.camera.rotation.x = this.pitch;
+      this.camera.position.set(
+        this.playerPos.x + shakeX,
+        this.visualEyeY + shakeY,
+        this.playerPos.z + shakeZ
+      );
+      this.camera.rotation.y = this.yaw + shakeYaw;
+      this.camera.rotation.x = this.pitch + shakePitch;
 
       const vmSwayX = Math.cos(this.walkBobPhase) * bobAmp * 0.35;
       const vmSwayY = Math.abs(Math.sin(this.walkBobPhase)) * bobAmp * 0.45;
@@ -3343,12 +4018,12 @@ export class VoxelGameEngine {
         }
       }
 
-      const camX = focusX + backX * actualDist;
-      const camY = Math.max(1.2, focusY + backY * actualDist);
-      const camZ = focusZ + backZ * actualDist;
+      const camX = focusX + backX * actualDist + shakeX;
+      const camY = Math.max(1.2, focusY + backY * actualDist + shakeY);
+      const camZ = focusZ + backZ * actualDist + shakeZ;
 
       this.camera.position.set(camX, camY, camZ);
-      this.camera.lookAt(focusX, focusY - 0.15, focusZ);
+      this.camera.lookAt(focusX + shakeYaw * 3, focusY - 0.15 + shakePitch * 3, focusZ);
     }
   }
 
