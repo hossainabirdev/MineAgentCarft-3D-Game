@@ -1,6 +1,7 @@
 import {
   BLOCK_SHAPES,
   BLOCK_TYPES,
+  WORLD_BASE_SURFACE_Y,
   WORLD_MAX_XZ,
   WORLD_MAX_Y,
   WORLD_MIN_XZ,
@@ -108,7 +109,7 @@ export function parseFunctionCallToActions(
 
     case 'fill_box': {
       const rx1 = clampInt(args.x1, WORLD_MIN_XZ, WORLD_MAX_XZ, 0);
-      const ry1 = clampInt(args.y1, 1, WORLD_MAX_Y, 2);
+      const ry1 = clampInt(args.y1, 1, WORLD_MAX_Y, WORLD_BASE_SURFACE_Y + 1);
       const rz1 = clampInt(args.z1, WORLD_MIN_XZ, WORLD_MAX_XZ, 0);
       const rx2 = clampInt(args.x2, WORLD_MIN_XZ, WORLD_MAX_XZ, rx1);
       const ry2 = clampInt(args.y2, 1, WORLD_MAX_Y, ry1);
@@ -167,7 +168,7 @@ export function parseFunctionCallToActions(
         const b = item as Record<string, unknown>;
         blocks.push({
           x: clampInt(b.x, WORLD_MIN_XZ, WORLD_MAX_XZ, 0),
-          y: clampInt(b.y, 1, WORLD_MAX_Y, 2),
+          y: clampInt(b.y, 1, WORLD_MAX_Y, WORLD_BASE_SURFACE_Y + 1),
           z: clampInt(b.z, WORLD_MIN_XZ, WORLD_MAX_XZ, 0),
           type: sanitizeBlockType(b.type),
           ...(b.shape !== undefined ? { shape: sanitizeBlockShape(b.shape) } : {}),
@@ -204,7 +205,9 @@ export function parseFunctionCallToActions(
       }
       const margin = clampInt(args.margin, 1, 10, 2);
       const baseY =
-        args.baseY !== undefined ? clampInt(args.baseY, 1, WORLD_MAX_Y - 12, 3) : undefined;
+        args.baseY !== undefined
+          ? clampInt(args.baseY, 1, WORLD_MAX_Y - 12, WORLD_BASE_SURFACE_Y)
+          : undefined;
       const surfaceType =
         args.surfaceType !== undefined ? sanitizeBlockType(args.surfaceType) : undefined;
       const instant = Boolean(args.instant);
@@ -241,7 +244,7 @@ export function parseFunctionCallToActions(
 
     case 'remove_blocks': {
       const rx1 = clampInt(args.x1, WORLD_MIN_XZ, WORLD_MAX_XZ, 0);
-      const ry1 = clampInt(args.y1, 1, WORLD_MAX_Y, 2);
+      const ry1 = clampInt(args.y1, 1, WORLD_MAX_Y, WORLD_BASE_SURFACE_Y + 1);
       const rz1 = clampInt(args.z1, WORLD_MIN_XZ, WORLD_MAX_XZ, 0);
       const rx2 = clampInt(args.x2, WORLD_MIN_XZ, WORLD_MAX_XZ, rx1);
       const ry2 = clampInt(args.y2, 1, WORLD_MAX_Y, ry1);
@@ -273,7 +276,7 @@ export function parseFunctionCallToActions(
 
     case 'replace_blocks': {
       const rx1 = clampInt(args.x1, WORLD_MIN_XZ, WORLD_MAX_XZ, 0);
-      const ry1 = clampInt(args.y1, 1, WORLD_MAX_Y, 2);
+      const ry1 = clampInt(args.y1, 1, WORLD_MAX_Y, WORLD_BASE_SURFACE_Y + 1);
       const rz1 = clampInt(args.z1, WORLD_MIN_XZ, WORLD_MAX_XZ, 0);
       const rx2 = clampInt(args.x2, WORLD_MIN_XZ, WORLD_MAX_XZ, rx1);
       const ry2 = clampInt(args.y2, 1, WORLD_MAX_Y, ry1);
@@ -327,7 +330,7 @@ export function parseFunctionCallToActions(
 
     case 'fill_shape': {
       const cx = clampInt(args.cx, WORLD_MIN_XZ, WORLD_MAX_XZ, 0);
-      const cy = clampInt(args.cy, 1, WORLD_MAX_Y, 3);
+      const cy = clampInt(args.cy, 1, WORLD_MAX_Y, WORLD_BASE_SURFACE_Y + 1);
       const cz = clampInt(args.cz, WORLD_MIN_XZ, WORLD_MAX_XZ, 0);
       const radius = clampInt(args.radius, 1, 64, 6);
       const height = clampInt(args.height, 1, 56, 8);
@@ -515,7 +518,7 @@ export function parseFunctionCallToActions(
     case 'flip_lever':
     case 'toggle_switch': {
       const x = clampInt(args.x, WORLD_MIN_XZ, WORLD_MAX_XZ, 0);
-      const y = clampInt(args.y, 1, WORLD_MAX_Y, 4);
+      const y = clampInt(args.y, 1, WORLD_MAX_Y, WORLD_BASE_SURFACE_Y + 1);
       const z = clampInt(args.z, WORLD_MIN_XZ, WORLD_MAX_XZ, 0);
       const description = typeof args.description === 'string' ? args.description : undefined;
       return {
@@ -528,7 +531,7 @@ export function parseFunctionCallToActions(
     case 'pick':
     case 'grab': {
       const x = clampInt(args.x, WORLD_MIN_XZ, WORLD_MAX_XZ, 0);
-      const y = clampInt(args.y, 1, WORLD_MAX_Y, 4);
+      const y = clampInt(args.y, 1, WORLD_MAX_Y, WORLD_BASE_SURFACE_Y + 1);
       const z = clampInt(args.z, WORLD_MIN_XZ, WORLD_MAX_XZ, 0);
       const description = typeof args.description === 'string' ? args.description : undefined;
       return {
@@ -541,7 +544,7 @@ export function parseFunctionCallToActions(
     case 'drop':
     case 'place_carried': {
       const x = clampInt(args.x, WORLD_MIN_XZ, WORLD_MAX_XZ, 0);
-      const y = clampInt(args.y, 1, WORLD_MAX_Y, 4);
+      const y = clampInt(args.y, 1, WORLD_MAX_Y, WORLD_BASE_SURFACE_Y + 1);
       const z = clampInt(args.z, WORLD_MIN_XZ, WORLD_MAX_XZ, 0);
       const facing = args.facing !== undefined ? sanitizeBlockFacing(args.facing) : undefined;
       const description = typeof args.description === 'string' ? args.description : undefined;

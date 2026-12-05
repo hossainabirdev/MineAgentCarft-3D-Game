@@ -13,9 +13,9 @@ const WORLD_SPAN = WORLD_MAX_XZ - WORLD_MIN_XZ;
 const KNOWN_SECTORS: Array<{ name: string; x: number; z: number; color: string }> = [
   { name: 'Spawn Plain', x: 0, z: 6, color: '#34d399' },
   { name: 'West River', x: -36, z: 0, color: '#38bdf8' },
-  { name: 'Desert Oasis', x: 52, z: -32, color: '#fbbf24' },
-  { name: 'SW Harbor', x: -55, z: 55, color: '#60a5fa' },
-  { name: 'Alpine Peaks', x: 48, z: 52, color: '#cbd5e1' },
+  { name: 'Desert Oasis', x: 68, z: 68, color: '#fbbf24' },
+  { name: 'SW Harbor', x: -64, z: 76, color: '#60a5fa' },
+  { name: 'Alpine Peaks', x: -58, z: -52, color: '#cbd5e1' },
 ];
 
 function toPercent(coord: number): number {

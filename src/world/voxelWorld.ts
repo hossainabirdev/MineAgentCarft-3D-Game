@@ -649,11 +649,6 @@ export class VoxelWorld {
     }
   }
 
-  private isOpaqueCubeAt(x: number, y: number, z: number): boolean {
-    if (!inWorldBounds(x, y, z)) return false;
-    return this.opaqueGrid[gridIndex(x, y, z)] === 1;
-  }
-
   private isCompletelyHidden(entry: VoxelEntry): boolean {
     if (entry.shape !== 'cube' || BLOCK_CATALOG[entry.type].transparent) {
       return false;
@@ -1906,14 +1901,14 @@ export class VoxelWorld {
         if (isDesert) {
           if (isOasisShore && hash > 0.9) {
             treePositions.push([x, height + 1, z, true]);
-          } else if (!isOasisShore && height <= 5 && hash > 0.993) {
+          } else if (!isOasisShore && height <= WORLD_BASE_SURFACE_Y + 2 && hash > 0.993) {
             this.setBlock(x, height + 1, z, 'leaves', false, undefined, 'pillar', 'n', false);
             this.setBlock(x, height + 2, z, 'leaves', false, undefined, 'pillar', 'n', false);
           }
           continue;
         }
 
-        if (isAlpine && height >= 10) continue;
+        if (isAlpine && height >= WORLD_BASE_SURFACE_Y + 7) continue;
 
         const treeThreshold = isWoodland ? 0.95 : 0.976;
         if (distCenter > 29 && hash > treeThreshold) {
