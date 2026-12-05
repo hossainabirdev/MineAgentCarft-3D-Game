@@ -4,57 +4,62 @@ import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
 
+const MAX_WASM_BYTES = 20 * 1024 * 1024;
+
+function pruneLargeWasmPlugin() {
+  return {
+    name: 'prune-large-wasm-assets',
+    apply: 'build' as const,
+    generateBundle(_options: unknown, bundle: Record<string, { type: string; source?: string | Uint8Array }>): void {
+      for (const [fileName, chunk] of Object.entries(bundle)) {
+        if (
+          chunk.type === 'asset' &&
+          fileName.endsWith('.wasm') &&
+          chunk.source !== undefined &&
+          Buffer.byteLength(chunk.source) > MAX_WASM_BYTES
+        ) {
+          delete bundle[fileName];
+        }
+      }
+    },
+    closeBundle(error?: Error): void {
+      if (error) {
+        return;
+      }
+      const distDir = path.resolve(import.meta.dirname, 'dist');
+      const pruneDir = (dir: string): void => {
+        if (!fs.existsSync(dir)) return;
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+          const full = path.join(dir, entry.name);
+          if (entry.isDirectory()) {
+            pruneDir(full);
+          } else if (entry.name.endsWith('.wasm') && fs.statSync(full).size > MAX_WASM_BYTES) {
+            fs.rmSync(full, { force: true });
+          }
+        }
+      };
+      pruneDir(distDir);
+
+      const srcAssets = path.resolve(import.meta.dirname, 'src/assets');
+      const distAssets = path.resolve(distDir, 'src/assets');
+      if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
+        fs.cpSync(srcAssets, distAssets, { recursive: true, force: true });
+      }
+    },
+  };
+}
+
 export default defineConfig(() => {
   return {
     plugins: [
       react(),
       tailwindcss(),
-      // Copies src/assets into dist/ so root-relative URLs like
-      // "/src/assets/images/..." (e.g. generate_image output) still resolve
-      // in production builds. Do not remove.
-      {
-        name: 'copy-unbundled-src-assets',
-        apply: 'build',
-        generateBundle(_options, bundle): void {
-          const MAX_WASM_BYTES = 20 * 1024 * 1024;
-          for (const [fileName, chunk] of Object.entries(bundle)) {
-            if (
-              chunk.type === 'asset' &&
-              fileName.endsWith('.wasm') &&
-              Buffer.byteLength(chunk.source) > MAX_WASM_BYTES
-            ) {
-              delete bundle[fileName];
-            }
-          }
-        },
-        closeBundle(error?: Error): void {
-          if (error) {
-            return;
-          }
-          const distDir = path.resolve(__dirname, 'dist');
-          const distAssetsDir = path.resolve(distDir, 'assets');
-          if (fs.existsSync(distAssetsDir)) {
-            const MAX_WASM_BYTES = 20 * 1024 * 1024;
-            const pruneLargeWasm = (dir: string): void => {
-              for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-                const full = path.join(dir, entry.name);
-                if (entry.isDirectory()) {
-                  pruneLargeWasm(full);
-                } else if (entry.name.endsWith('.wasm') && fs.statSync(full).size > MAX_WASM_BYTES) {
-                  fs.rmSync(full, { force: true });
-                }
-              }
-            };
-            pruneLargeWasm(distAssetsDir);
-          }
-          const srcAssets = path.resolve(__dirname, 'src/assets');
-          const distAssets = path.resolve(distDir, 'src/assets');
-          if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
-            fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
-          }
-        },
-      },
+      // Copies src/assets into dist/ and strips >20 MB .wasm files for Cloudflare Pages 25 MiB limit.
+      pruneLargeWasmPlugin(),
     ],
+    worker: {
+      plugins: () => [pruneLargeWasmPlugin()],
+    },
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),
