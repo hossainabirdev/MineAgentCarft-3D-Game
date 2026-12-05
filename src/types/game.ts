@@ -202,7 +202,9 @@ export const BLOCK_CATALOG: Record<BlockType, BlockMeta> = {
 
 export const WORLD_MIN_XZ = -128;
 export const WORLD_MAX_XZ = 128;
-export const WORLD_MAX_Y = 56;
+export const WORLD_WATER_Y = 32;
+export const WORLD_BASE_SURFACE_Y = 33;
+export const WORLD_MAX_Y = 96;
 
 export interface BlockPlacement {
   x: number;

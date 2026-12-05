@@ -311,37 +311,27 @@ export const HotbarDock: React.FC<HotbarDockProps> = ({
   }, [resetSignal, resetHotbarLayout]);
 
   const openBelow =
-    typeof window !== 'undefined' ? layout.y < window.innerHeight * 0.45 : false;
+    typeof window !== 'undefined' ? layout.y < window.innerHeight * 0.42 : false;
   const isCompactViewport =
     typeof window !== 'undefined' && (window.innerWidth < 640 || window.innerHeight < 520);
   const slotPx = Math.round((isCompactViewport ? 36 : 42) * layout.scale);
   const iconPx = Math.round((isCompactViewport ? 20 : 24) * layout.scale);
   const compactMode = (layout.width !== null && layout.width < 680) || isCompactViewport;
+  const popoverHorizAlign =
+    typeof window !== 'undefined'
+      ? layout.x < 120
+        ? 'left-0'
+        : layout.x > window.innerWidth - 360
+        ? 'right-0'
+        : 'left-1/2 -translate-x-1/2'
+      : 'left-1/2 -translate-x-1/2';
+  const popoverVertClass = openBelow ? 'top-full mt-2' : 'bottom-full mb-2';
 
   return (
     <div
       style={{ transform: `translate3d(${layout.x}px, ${layout.y}px, 0)` }}
-      className="pointer-events-auto fixed left-0 top-0 z-20 flex flex-col items-center gap-2 max-w-[calc(100vw-20px)]"
+      className="pointer-events-auto fixed left-0 top-0 z-20 flex flex-col items-center max-w-[calc(100vw-20px)]"
     >
-      {openBelow === false && shapeOpen && (
-        <ShapePopover
-          selectedShape={selectedShape}
-          selectedFacing={selectedFacing}
-          onSelectShape={onSelectShape}
-          onRotateFacing={onRotateFacing}
-          onClose={() => setShapeOpen(false)}
-        />
-      )}
-
-      {openBelow === false && paletteOpen && (
-        <PalettePopover
-          selectedBlock={selectedBlock}
-          onSelectBlock={onSelectBlock}
-          previews={previews}
-          onClose={() => setPaletteOpen(false)}
-        />
-      )}
-
       <div
         ref={barRef}
         onPointerDown={startDrag}
@@ -352,6 +342,28 @@ export const HotbarDock: React.FC<HotbarDockProps> = ({
           dragging || resizing ? 'border-emerald-400/70' : 'border-white/10'
         }`}
       >
+        {shapeOpen && (
+          <div className={`absolute z-30 ${popoverVertClass} ${popoverHorizAlign}`}>
+            <ShapePopover
+              selectedShape={selectedShape}
+              selectedFacing={selectedFacing}
+              onSelectShape={onSelectShape}
+              onRotateFacing={onRotateFacing}
+              onClose={() => setShapeOpen(false)}
+            />
+          </div>
+        )}
+
+        {paletteOpen && (
+          <div className={`absolute z-30 ${popoverVertClass} ${popoverHorizAlign}`}>
+            <PalettePopover
+              selectedBlock={selectedBlock}
+              onSelectBlock={onSelectBlock}
+              previews={previews}
+              onClose={() => setPaletteOpen(false)}
+            />
+          </div>
+        )}
         {/* Edge & corner resize handles */}
         <div
           onPointerDown={startResize('e')}
@@ -561,25 +573,6 @@ export const HotbarDock: React.FC<HotbarDockProps> = ({
           <Grid className="h-4 w-4" />
         </button>
       </div>
-
-      {openBelow === true && shapeOpen && (
-        <ShapePopover
-          selectedShape={selectedShape}
-          selectedFacing={selectedFacing}
-          onSelectShape={onSelectShape}
-          onRotateFacing={onRotateFacing}
-          onClose={() => setShapeOpen(false)}
-        />
-      )}
-
-      {openBelow === true && paletteOpen && (
-        <PalettePopover
-          selectedBlock={selectedBlock}
-          onSelectBlock={onSelectBlock}
-          previews={previews}
-          onClose={() => setPaletteOpen(false)}
-        />
-      )}
     </div>
   );
 };

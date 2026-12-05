@@ -42,12 +42,14 @@ import {
 } from './components/GameModals';
 import { HotbarDock } from './components/HotbarDock';
 import { MobileTouchControls } from './components/MobileTouchControls';
+import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { WorldRadar } from './components/WorldRadar';
 import {
   BLOCK_CATALOG,
   DEFAULT_GAME_SETTINGS,
   HOTBAR_BLOCKS,
   MODEL_OPTIONS,
+  WORLD_BASE_SURFACE_Y,
   type BlockFacing,
   type BlockShape,
   type BlockType,
@@ -116,7 +118,7 @@ function loadHudLayout(): HudLayoutState {
       y: typeof parsed.y === 'number' && Number.isFinite(parsed.y) ? parsed.y : 12,
       width:
         typeof parsed.width === 'number' && Number.isFinite(parsed.width)
-          ? Math.max(260, Math.min(980, parsed.width))
+          ? Math.max(140, Math.min(980, parsed.width))
           : null,
     };
   } catch {
@@ -194,7 +196,12 @@ export default function App() {
   const [selectedShape, setSelectedShape] = useState<BlockShape>('cube');
   const [selectedFacing, setSelectedFacing] = useState<BlockFacing>('n');
   const [toolMode, setToolMode] = useState<ToolMode>('auto');
-  const [coords, setCoords] = useState({ x: 0, y: 4, z: 6, facing: 'North (-Z)' });
+  const [coords, setCoords] = useState({
+    x: 0,
+    y: WORLD_BASE_SURFACE_Y + 1,
+    z: 6,
+    facing: 'North (-Z)',
+  });
   const [pointerLocked, setPointerLocked] = useState(false);
   const [cameraMode, setCameraMode] = useState<CameraMode>('first');
   const [flyMode, setFlyMode] = useState(false);
@@ -838,9 +845,9 @@ export default function App() {
       let nextW = st.startW;
       let nextX = st.startPosX;
       if (st.dir === 'e') {
-        nextW = Math.max(300, Math.min(maxW, st.startW + dx));
+        nextW = Math.max(140, Math.min(maxW, st.startW + dx));
       } else {
-        nextW = Math.max(300, Math.min(rightEdge - 10, st.startW - dx));
+        nextW = Math.max(140, Math.min(rightEdge - 10, st.startW - dx));
         nextX = rightEdge - nextW;
       }
       setHudLayout((prev) => ({ ...prev, x: nextX, width: Math.round(nextW) }));
@@ -1205,10 +1212,10 @@ export default function App() {
 
       try {
         const baseContext = engineRef.current?.getWorldContextSnapshot() ?? {
-          playerPos: { x: 0, y: 4, z: 6 },
+          playerPos: { x: 0, y: WORLD_BASE_SURFACE_Y + 1, z: 6 },
           playerFacing: { dx: 0, dz: -1, cardinal: 'North (-Z)' },
-          inFrontPos: { x: 0, y: 3, z: 0 },
-          companionPos: { x: 0, y: 4, z: 0 },
+          inFrontPos: { x: 0, y: WORLD_BASE_SURFACE_Y, z: 0 },
+          companionPos: { x: 0, y: WORLD_BASE_SURFACE_Y + 1, z: 0 },
           groundHeightGrid: [],
           placedStructuresSummary: '',
         };
@@ -1473,6 +1480,7 @@ export default function App() {
           if (e.button !== 0) return;
           const t = e.target as HTMLElement | null;
           if (t?.closest('button, input, select')) return;
+          if (e.pointerType === 'touch' && !t?.closest('[data-hud-grip="true"]')) return;
           e.preventDefault();
           hudDragOffsetRef.current = { dx: e.clientX - hudLayout.x, dy: e.clientY - hudLayout.y };
           setHudDragging(true);
@@ -1481,152 +1489,159 @@ export default function App() {
           transform: `translate3d(${hudLayout.x}px, ${hudLayout.y}px, 0)`,
           width: hudLayout.width ? `${hudLayout.width}px` : undefined,
         }}
-        className="pointer-events-auto fixed left-0 top-0 z-20 flex flex-col gap-1.5 max-w-[calc(100vw-165px)] sm:max-w-[calc(100vw-300px)] select-none"
+        className={`pointer-events-auto fixed left-0 top-0 z-20 flex flex-col gap-1.5 select-none ${
+          hudLayout.width
+            ? 'max-w-[calc(100vw-24px)]'
+            : 'max-w-[calc(100vw-165px)] sm:max-w-[calc(100vw-320px)]'
+        }`}
       >
         <div
-          className={`relative flex flex-wrap items-center gap-1 rounded-xl border bg-slate-950/88 px-2 py-1 backdrop-blur-md shadow-xl w-fit max-w-full overflow-hidden touch-none ${
-            hudDragging || hudResizing ? 'border-emerald-400/70' : 'border-white/10'
-          }`}
+          className={`relative flex flex-nowrap items-center gap-1 rounded-xl border bg-slate-950/88 px-2 py-1 backdrop-blur-md shadow-xl max-w-full overflow-hidden ${
+            hudLayout.width ? 'w-full pr-3' : 'w-fit pr-2.5'
+          } ${hudDragging || hudResizing ? 'border-emerald-400/70' : 'border-white/10'}`}
         >
           <div
+            data-hud-grip="true"
             onDoubleClick={() => {
               localStorage.removeItem(HUD_LAYOUT_KEY);
               setHudLayout({ x: 12, y: 12, width: null });
             }}
             title="Drag HUD anywhere · Drag right edge to resize · Double-click grip to reset"
-            className="flex items-center px-0.5 text-slate-500 hover:text-slate-200 cursor-grab active:cursor-grabbing shrink-0"
+            className="flex items-center px-0.5 text-slate-500 hover:text-slate-200 cursor-grab active:cursor-grabbing shrink-0 touch-none"
           >
             <GripVertical className="h-3.5 w-3.5" />
           </div>
 
-          <div className="flex items-center gap-1.5 pr-1.5">
-            <span className="hidden md:inline font-display text-xs font-bold tracking-wide text-slate-100 whitespace-nowrap shrink-0">
-              MineAI World
-            </span>
-            <span className="hidden md:inline text-slate-600" aria-hidden="true">
-              ·
-            </span>
-            <span className="font-mono-tabular text-[11px] sm:text-xs text-slate-200 whitespace-nowrap shrink-0">
-              {coords.x}, {coords.y}, {coords.z}
-              <span className="hidden sm:inline text-slate-400"> · {coords.facing}</span>
-            </span>
-          </div>
-
-          <span className="hidden sm:inline-block h-4 w-px bg-white/10 shrink-0" aria-hidden="true" />
-
-          <div className="flex items-center gap-1 flex-wrap">
-            <button
-              type="button"
-              onClick={handleToggleCursorLock}
-              className={`hidden sm:flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                pointerLocked
-                  ? 'border-emerald-500/60 bg-emerald-950/90 text-emerald-200'
-                  : 'border-slate-800 bg-slate-900/90 text-slate-200 hover:border-slate-600'
-              }`}
-              title="Lock or unlock mouse cursor (L / Esc)"
-            >
-              {pointerLocked ? (
-                <Lock className="h-3.5 w-3.5" />
-              ) : (
-                <Unlock className="h-3.5 w-3.5 text-slate-400" />
-              )}
-              <span className="hidden xl:inline">
-                {pointerLocked ? 'Unlock (L)' : 'Lock (L)'}
+          <div className="flex flex-1 min-w-0 flex-nowrap items-center gap-1.5 overflow-x-auto touch-pan-x [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            <div className="flex items-center gap-1.5 pr-1 shrink-0">
+              <span className="hidden md:inline font-display text-xs font-bold tracking-wide text-slate-100 whitespace-nowrap shrink-0">
+                MineAI World
               </span>
-            </button>
+              <span className="hidden md:inline text-slate-600" aria-hidden="true">
+                ·
+              </span>
+              <span className="font-mono-tabular text-[11px] sm:text-xs text-slate-200 whitespace-nowrap shrink-0">
+                {coords.x}, {coords.y}, {coords.z}
+                <span className="hidden sm:inline text-slate-400"> · {coords.facing}</span>
+              </span>
+            </div>
 
-            <button
-              type="button"
-              onClick={handleCycleCameraMode}
-              className={`flex h-8 items-center gap-1.5 rounded-lg border px-2 sm:px-2.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                cameraMode !== 'first'
-                  ? 'border-indigo-500/60 bg-indigo-950/90 text-indigo-200'
-                  : 'border-slate-800 bg-slate-900/90 text-slate-200 hover:border-slate-600'
-              }`}
-              title="Switch Camera Mode: 1st Person / 3rd Person / Orbit (V)"
-            >
-              {cameraMode === 'first' ? (
-                <Eye className="h-3.5 w-3.5" />
-              ) : cameraMode === 'third' ? (
-                <Camera className="h-3.5 w-3.5" />
-              ) : (
-                <Orbit className="h-3.5 w-3.5" />
-              )}
-              <span className="hidden lg:inline">{CAMERA_MODE_LABEL[cameraMode]}</span>
-            </button>
+            <span className="hidden sm:inline-block h-4 w-px bg-white/10 shrink-0" aria-hidden="true" />
 
-            <button
-              type="button"
-              onClick={() => engineRef.current?.toggleFlyMode()}
-              className={`flex h-8 items-center gap-1.5 rounded-lg border px-2 sm:px-2.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                flyMode
-                  ? 'border-sky-500/60 bg-sky-950/90 text-sky-200'
-                  : 'border-slate-800 bg-slate-900/90 text-slate-200 hover:border-slate-600'
-              }`}
-              title="Toggle Fly mode (F)"
-            >
-              <Feather className="h-3.5 w-3.5" />
-              <span className="hidden md:inline">{flyMode ? 'Fly On' : 'Fly'}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={handleCycleTimeOfDay}
-              className="hidden sm:flex h-8 items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900/90 px-2.5 text-xs font-medium text-slate-200 hover:border-slate-600 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
-              title="Switch sky time: Day / Sunset / Night (N)"
-            >
-              {timeOfDay === 'day' ? (
-                <Sun className="h-3.5 w-3.5 text-amber-300" />
-              ) : timeOfDay === 'sunset' ? (
-                <Sunset className="h-3.5 w-3.5 text-orange-400" />
-              ) : (
-                <Moon className="h-3.5 w-3.5 text-sky-300" />
-              )}
-              <span className="hidden lg:inline capitalize">{timeOfDay}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={handleUndoAI}
-              className="flex h-8 items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900/90 px-2 sm:px-2.5 text-xs font-medium text-slate-200 hover:border-slate-600 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
-              title="Undo last companion build (Z)"
-            >
-              <Undo2 className="h-3.5 w-3.5" />
-              <span className="hidden lg:inline">Undo</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setShowRadar((prev) => !prev)}
-              className={`flex h-8 items-center gap-1.5 rounded-lg border px-2 sm:px-2.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                showRadar
-                  ? 'border-emerald-500/60 bg-emerald-950/90 text-emerald-200'
-                  : 'border-slate-800 bg-slate-900/90 text-slate-200 hover:border-slate-600'
-              }`}
-              title="Toggle World Radar & Teleport Map (U)"
-            >
-              <MapIcon className="h-3.5 w-3.5" />
-              <span className="hidden lg:inline">Radar</span>
-            </button>
-
-            {(companionStatus.busy || isSending) && (
+            <div className="flex flex-nowrap items-center gap-1 shrink-0">
               <button
                 type="button"
-                onClick={() => {
-                  handleStopCompanionTask();
-                  pushToast('Stopped active companion build');
-                }}
-                className="flex h-8 items-center gap-1 rounded-lg border border-amber-500/50 bg-amber-950/85 px-2 text-xs font-medium text-amber-200 hover:bg-amber-900/90 whitespace-nowrap shrink-0 cursor-pointer"
-                title="Stop active companion build (X)"
+                onClick={handleToggleCursorLock}
+                className={`hidden sm:flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                  pointerLocked
+                    ? 'border-emerald-500/60 bg-emerald-950/90 text-emerald-200'
+                    : 'border-slate-800 bg-slate-900/90 text-slate-200 hover:border-slate-600'
+                }`}
+                title="Lock or unlock mouse cursor (L / Esc)"
               >
-                <Square className="h-3 w-3 fill-current" />
-                <span className="font-mono-tabular text-[11px]">
-                  {isSending && !companionStatus.busy
-                    ? 'Stop'
-                    : `${Math.round(companionStatus.progress * 100)}%`}
+                {pointerLocked ? (
+                  <Lock className="h-3.5 w-3.5" />
+                ) : (
+                  <Unlock className="h-3.5 w-3.5 text-slate-400" />
+                )}
+                <span className="hidden xl:inline">
+                  {pointerLocked ? 'Unlock (L)' : 'Lock (L)'}
                 </span>
               </button>
-            )}
+
+              <button
+                type="button"
+                onClick={handleCycleCameraMode}
+                className={`flex h-8 items-center gap-1.5 rounded-lg border px-2 sm:px-2.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                  cameraMode !== 'first'
+                    ? 'border-indigo-500/60 bg-indigo-950/90 text-indigo-200'
+                    : 'border-slate-800 bg-slate-900/90 text-slate-200 hover:border-slate-600'
+                }`}
+                title="Switch Camera Mode: 1st Person / 3rd Person / Orbit (V)"
+              >
+                {cameraMode === 'first' ? (
+                  <Eye className="h-3.5 w-3.5" />
+                ) : cameraMode === 'third' ? (
+                  <Camera className="h-3.5 w-3.5" />
+                ) : (
+                  <Orbit className="h-3.5 w-3.5" />
+                )}
+                <span className="hidden lg:inline">{CAMERA_MODE_LABEL[cameraMode]}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => engineRef.current?.toggleFlyMode()}
+                className={`flex h-8 items-center gap-1.5 rounded-lg border px-2 sm:px-2.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                  flyMode
+                    ? 'border-sky-500/60 bg-sky-950/90 text-sky-200'
+                    : 'border-slate-800 bg-slate-900/90 text-slate-200 hover:border-slate-600'
+                }`}
+                title="Toggle Fly mode (F)"
+              >
+                <Feather className="h-3.5 w-3.5" />
+                <span className="hidden md:inline">{flyMode ? 'Fly On' : 'Fly'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleCycleTimeOfDay}
+                className="hidden sm:flex h-8 items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900/90 px-2.5 text-xs font-medium text-slate-200 hover:border-slate-600 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+                title="Switch sky time: Day / Sunset / Night (N)"
+              >
+                {timeOfDay === 'day' ? (
+                  <Sun className="h-3.5 w-3.5 text-amber-300" />
+                ) : timeOfDay === 'sunset' ? (
+                  <Sunset className="h-3.5 w-3.5 text-orange-400" />
+                ) : (
+                  <Moon className="h-3.5 w-3.5 text-sky-300" />
+                )}
+                <span className="hidden lg:inline capitalize">{timeOfDay}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleUndoAI}
+                className="flex h-8 items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900/90 px-2 sm:px-2.5 text-xs font-medium text-slate-200 hover:border-slate-600 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+                title="Undo last companion build (Z)"
+              >
+                <Undo2 className="h-3.5 w-3.5" />
+                <span className="hidden lg:inline">Undo</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowRadar((prev) => !prev)}
+                className={`flex h-8 items-center gap-1.5 rounded-lg border px-2 sm:px-2.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                  showRadar
+                    ? 'border-emerald-500/60 bg-emerald-950/90 text-emerald-200'
+                    : 'border-slate-800 bg-slate-900/90 text-slate-200 hover:border-slate-600'
+                }`}
+                title="Toggle World Radar & Teleport Map (U)"
+              >
+                <MapIcon className="h-3.5 w-3.5" />
+                <span className="hidden lg:inline">Radar</span>
+              </button>
+
+              {(companionStatus.busy || isSending) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleStopCompanionTask();
+                    pushToast('Stopped active companion build');
+                  }}
+                  className="flex h-8 items-center gap-1 rounded-lg border border-amber-500/50 bg-amber-950/85 px-2 text-xs font-medium text-amber-200 hover:bg-amber-900/90 whitespace-nowrap shrink-0 cursor-pointer"
+                  title="Stop active companion build (X)"
+                >
+                  <Square className="h-3 w-3 fill-current" />
+                  <span className="font-mono-tabular text-[11px]">
+                    {isSending && !companionStatus.busy
+                      ? 'Stop'
+                      : `${Math.round(companionStatus.progress * 100)}%`}
+                  </span>
+                </button>
+              )}
+            </div>
           </div>
 
           {companionStatus.busy && companionStatus.progress > 0 && companionStatus.progress < 1 && (
@@ -1653,7 +1668,7 @@ export default function App() {
               setHudResizing('e');
             }}
             title="Drag right edge to resize HUD bar width"
-            className="hidden sm:block absolute bottom-1 right-0 top-1 w-1.5 cursor-ew-resize hover:bg-emerald-400/40 rounded-r"
+            className="block absolute bottom-1 right-0 top-1 w-2 cursor-ew-resize hover:bg-emerald-400/40 rounded-r touch-none"
           />
         </div>
 
@@ -1701,6 +1716,7 @@ export default function App() {
 
       {/* Top-Right Corner Bar (Pinned Directly Above Companion Chat) */}
       <div className="pointer-events-auto fixed right-3 top-3 z-30 flex items-center gap-1 rounded-xl border border-white/10 bg-slate-950/88 p-1 backdrop-blur-md shadow-xl">
+        <PWAInstallButton />
         <button
           type="button"
           onClick={handleToggleSound}
@@ -2168,6 +2184,8 @@ export default function App() {
         previews={previews}
         resetSignal={layoutResetSeq}
       />
+
+      <OfflineIndicator />
     </div>
   );
 }

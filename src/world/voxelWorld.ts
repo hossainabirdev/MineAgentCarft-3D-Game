@@ -2,9 +2,11 @@ import * as THREE from 'three';
 import {
   BLOCK_CATALOG,
   BLOCK_TYPES,
+  WORLD_BASE_SURFACE_Y,
   WORLD_MAX_XZ,
   WORLD_MAX_Y,
   WORLD_MIN_XZ,
+  WORLD_WATER_Y,
   type BlockFacing,
   type BlockShape,
   type BlockType,
@@ -107,6 +109,15 @@ function inWorldBounds(x: number, y: number, z: number): boolean {
 
 function gridIndex(x: number, y: number, z: number): number {
   return ((x - WORLD_MIN_XZ) * GRID_SPAN_XZ + (z - WORLD_MIN_XZ)) * GRID_SPAN_Y + y;
+}
+
+function colIndex(x: number, z: number): number {
+  return (x - WORLD_MIN_XZ) * GRID_SPAN_XZ + (z - WORLD_MIN_XZ);
+}
+
+function hash3D(x: number, y: number, z: number): number {
+  const n = Math.sin(x * 127.1 + y * 311.7 + z * 74.7) * 43758.5453123;
+  return n - Math.floor(n);
 }
 
 function idxToCoords(idx: number): [number, number, number] {
@@ -274,6 +285,8 @@ export class VoxelWorld {
   private readonly aiEntries = new Map<number, VoxelEntry>();
   private readonly solidGrid = new Uint8Array(GRID_TOTAL);
   private readonly opaqueGrid = new Uint8Array(GRID_TOTAL);
+  private readonly undergroundTopY = new Uint8Array(GRID_SPAN_XZ * GRID_SPAN_XZ);
+  private readonly carvedUnderground = new Set<number>();
   private readonly redstoneKeys = new Set<number>();
   private readonly dirtyBuckets = new Set<string>();
   private readonly materialSet: BlockMaterialSet;
@@ -454,9 +467,108 @@ export class VoxelWorld {
     return mesh;
   }
 
+  public getUndergroundTopY(x: number, z: number): number {
+    if (x < WORLD_MIN_XZ || x > WORLD_MAX_XZ || z < WORLD_MIN_XZ || z > WORLD_MAX_XZ) {
+      return 0;
+    }
+    return this.undergroundTopY[colIndex(x, z)];
+  }
+
+  private computeUndergroundType(x: number, y: number, z: number): BlockType {
+    if (y <= 0) return 'obsidian';
+    const colTop = this.undergroundTopY[colIndex(x, z)] || WORLD_BASE_SURFACE_Y - 2;
+    const h = hash3D(x, y, z);
+    const veinA = Math.sin(x * 0.42 + y * 0.54) * Math.cos(z * 0.42 - y * 0.36);
+    const veinB = Math.cos(x * 0.29 - z * 0.34) * Math.sin(y * 0.47 + x * 0.19);
+    const isDesert = this.currentPreset === 'desert' || (this.currentPreset === 'classic' && x > 40 && z > 30);
+
+    // Upper subsoil & root stratum (right below surface crust)
+    if (y >= colTop - 5) {
+      if (veinA > 0.78 && h > 0.55) return 'copper';
+      if (h > 0.89) return isDesert ? 'terracotta' : 'cobblestone';
+      if (h > 0.82 && !isDesert) return 'mossy_stone';
+      return isDesert ? 'sand' : 'dirt';
+    }
+
+    // Mid-depth sedimentary rock & copper/iron/gold mine veins
+    if (y >= 14) {
+      if (veinA > 0.83 && h > 0.72 && y <= 21) return 'glowstone';
+      if (veinB > 0.77 && h > 0.52 && y <= 23) return 'gold';
+      if (veinA > 0.69 && h > 0.45) return 'iron';
+      if (veinB < -0.7 && h > 0.48) return 'copper';
+      if (h > 0.84) return 'cobblestone';
+      if (h > 0.74) return 'slate';
+      if (h > 0.69 && isDesert) return 'terracotta';
+      return 'stone';
+    }
+
+    // Deep slate & precious mineral strata (y = 1..13)
+    if (y <= 4 && (h > 0.88 || veinA < -0.78)) return 'obsidian';
+    if (y <= 11 && veinA > 0.79 && h > 0.58) return 'diamond';
+    if (veinB > 0.76 && h > 0.55) return 'emerald';
+    if (veinA < -0.74 && h > 0.62) return 'glowstone';
+    if (veinB < -0.71 && h > 0.48) return 'gold';
+    if (veinA > 0.64 && h > 0.5) return 'iron';
+    if (h > 0.78) return 'cobblestone';
+    return h > 0.35 ? 'slate' : 'stone';
+  }
+
+  private isVirtualUndergroundAt(x: number, y: number, z: number): boolean {
+    if (!inWorldBounds(x, y, z)) return false;
+    const idx = gridIndex(x, y, z);
+    if (this.blocks.has(idx) || this.carvedUnderground.has(idx)) return false;
+    const topY = this.undergroundTopY[colIndex(x, z)];
+    return y < topY && this.solidGrid[idx] === 1;
+  }
+
+  private revealUndergroundBlock(x: number, y: number, z: number) {
+    if (!this.isVirtualUndergroundAt(x, y, z)) return;
+    const idx = gridIndex(x, y, z);
+    const type = this.computeUndergroundType(x, y, z);
+    const entry: VoxelEntry = {
+      x,
+      y,
+      z,
+      type,
+      shape: 'cube',
+      facing: 'n',
+      byAI: false,
+      powered: false,
+    };
+    this.blocks.set(idx, entry);
+    this.solidGrid[idx] = 1;
+    this.opaqueGrid[idx] = 1;
+    this.ensureMesh(type, 'cube', false);
+    const bKey = this.bucketKey(type, 'cube', false);
+    this.getBucketMap(bKey).set(idx, entry);
+    this.dirtyBuckets.add(bKey);
+  }
+
+  private revealUndergroundNeighbors(x: number, y: number, z: number) {
+    this.revealUndergroundBlock(x + 1, y, z);
+    this.revealUndergroundBlock(x - 1, y, z);
+    this.revealUndergroundBlock(x, y + 1, z);
+    this.revealUndergroundBlock(x, y - 1, z);
+    this.revealUndergroundBlock(x, y, z + 1);
+    this.revealUndergroundBlock(x, y, z - 1);
+  }
+
   public getBlock(x: number, y: number, z: number): VoxelEntry | undefined {
     if (!inWorldBounds(x, y, z)) return undefined;
-    return this.blocks.get(gridIndex(x, y, z));
+    const idx = gridIndex(x, y, z);
+    const existing = this.blocks.get(idx);
+    if (existing) return existing;
+    if (this.isVirtualUndergroundAt(x, y, z)) {
+      return {
+        x,
+        y,
+        z,
+        type: this.computeUndergroundType(x, y, z),
+        shape: 'cube',
+        facing: 'n',
+      };
+    }
+    return undefined;
   }
 
   public getRedstoneEntries(): VoxelEntry[] {
@@ -586,6 +698,10 @@ export class VoxelWorld {
     }
     const idx = gridIndex(x, y, z);
     const existing = this.blocks.get(idx);
+    const virtualPrev =
+      !existing && !this.isGenerating && this.isVirtualUndergroundAt(x, y, z)
+        ? this.computeUndergroundType(x, y, z)
+        : null;
     if (
       existing &&
       existing.type === type &&
@@ -599,10 +715,13 @@ export class VoxelWorld {
         x,
         y,
         z,
-        prevType: existing ? existing.type : null,
-        prevShape: existing?.shape,
-        prevFacing: existing?.facing,
+        prevType: existing ? existing.type : virtualPrev,
+        prevShape: existing?.shape ?? (virtualPrev ? 'cube' : undefined),
+        prevFacing: existing?.facing ?? (virtualPrev ? 'n' : undefined),
       });
+    }
+    if (!this.isGenerating && y < this.undergroundTopY[colIndex(x, z)]) {
+      this.carvedUnderground.add(idx);
     }
     const prevOpaque = this.opaqueGrid[idx];
     if (existing) {
@@ -664,7 +783,30 @@ export class VoxelWorld {
     if (y <= 0 || !inWorldBounds(x, y, z)) return false;
     const idx = gridIndex(x, y, z);
     const existing = this.blocks.get(idx);
-    if (!existing) return false;
+    if (!existing) {
+      if (!this.isVirtualUndergroundAt(x, y, z)) return false;
+      const vType = this.computeUndergroundType(x, y, z);
+      if (undoLog) {
+        undoLog.push({
+          x,
+          y,
+          z,
+          prevType: vType,
+          prevShape: 'cube',
+          prevFacing: 'n',
+        });
+      }
+      this.carvedUnderground.add(idx);
+      this.solidGrid[idx] = 0;
+      this.opaqueGrid[idx] = 0;
+      if (!this.isGenerating) {
+        this.modifiedKeys.add(idx);
+      }
+      this.markNeighborBucketsDirty(x, y, z);
+      this.revealUndergroundNeighbors(x, y, z);
+      this.pruneFloraAt(x, y + 1, z);
+      return true;
+    }
     if (undoLog) {
       undoLog.push({
         x,
@@ -680,6 +822,9 @@ export class VoxelWorld {
     this.aiEntries.delete(idx);
     this.solidGrid[idx] = 0;
     this.opaqueGrid[idx] = 0;
+    if (y < this.undergroundTopY[colIndex(x, z)]) {
+      this.carvedUnderground.add(idx);
+    }
 
     const oldBucket = this.bucketKey(existing.type, existing.shape, existing.powered);
     this.bucketEntries.get(oldBucket)?.delete(idx);
@@ -692,6 +837,7 @@ export class VoxelWorld {
     if (prevOpaque === 1) {
       this.markNeighborBucketsDirty(x, y, z);
     }
+    this.revealUndergroundNeighbors(x, y, z);
     this.pruneFloraAt(x, y + 1, z);
     return true;
   }
@@ -1552,6 +1698,8 @@ export class VoxelWorld {
     this.aiEntries.clear();
     this.solidGrid.fill(0);
     this.opaqueGrid.fill(0);
+    this.undergroundTopY.fill(0);
+    this.carvedUnderground.clear();
     this.redstoneKeys.clear();
     this.modifiedKeys.clear();
     this.floraEntries.length = 0;
@@ -1566,23 +1714,33 @@ export class VoxelWorld {
     this.syncFlora();
   }
 
+  private fillVirtualUndergroundColumn(x: number, z: number, topExclusive: number) {
+    const clampedTop = Math.max(1, Math.min(WORLD_MAX_Y, topExclusive));
+    this.undergroundTopY[colIndex(x, z)] = clampedTop;
+    const base = ((x - WORLD_MIN_XZ) * GRID_SPAN_XZ + (z - WORLD_MIN_XZ)) * GRID_SPAN_Y;
+    for (let y = 0; y < clampedTop; y++) {
+      this.solidGrid[base + y] = 1;
+      this.opaqueGrid[base + y] = 1;
+    }
+  }
+
   private generateInitialWorld(preset: WorldPreset = 'classic') {
     this.isGenerating = true;
     const treePositions: Array<[number, number, number, boolean]> = [];
     const flowerPalette = ['#ef4444', '#facc15', '#38bdf8', '#f472b6', '#ffffff'];
 
     if (preset === 'flat') {
+      const topY = WORLD_BASE_SURFACE_Y;
       for (let x = WORLD_MIN_XZ; x <= WORLD_MAX_XZ; x++) {
         for (let z = WORLD_MIN_XZ; z <= WORLD_MAX_XZ; z++) {
-          this.setBlock(x, 0, z, 'stone', false, undefined, 'cube', 'n', false);
-          this.setBlock(x, 1, z, 'dirt', false, undefined, 'cube', 'n', false);
-          this.setBlock(x, 2, z, 'dirt', false, undefined, 'cube', 'n', false);
-          this.setBlock(x, 3, z, 'grass', false, undefined, 'cube', 'n', false);
+          this.fillVirtualUndergroundColumn(x, z, topY - 1);
+          this.setBlock(x, topY - 1, z, 'dirt', false, undefined, 'cube', 'n', false);
+          this.setBlock(x, topY, z, 'grass', false, undefined, 'cube', 'n', false);
           const hash = Math.abs(Math.sin(x * 12.9898 + z * 78.233) * 43758.5453) % 1;
           if (Math.hypot(x, z) > 8 && hash > 0.94 && this.floraEntries.length < MAX_FLORA) {
             this.floraEntries.push({
               x,
-              y: 4,
+              y: topY + 1,
               z,
               kind: hash > 0.97 ? 'flower' : 'tuft',
               petalColor: flowerPalette[Math.floor((hash * 100) % flowerPalette.length)],
@@ -1631,13 +1789,13 @@ export class VoxelWorld {
         const isShore = isRiverBank || isPondShore || isBayShore;
 
         if (isWater) {
-          this.setBlock(x, 0, z, 'stone', false, undefined, 'cube', 'n', false);
-          this.setBlock(x, 1, z, 'sand', false, undefined, 'cube', 'n', false);
-          this.setBlock(x, 2, z, 'water', false, undefined, 'cube', 'n', false);
+          this.fillVirtualUndergroundColumn(x, z, WORLD_WATER_Y - 1);
+          this.setBlock(x, WORLD_WATER_Y - 1, z, 'sand', false, undefined, 'cube', 'n', false);
+          this.setBlock(x, WORLD_WATER_Y, z, 'water', false, undefined, 'cube', 'n', false);
           if (hash > 0.9 && !isOasisWater && !isBayWater && this.floraEntries.length < MAX_FLORA) {
             this.floraEntries.push({
               x,
-              y: 3,
+              y: WORLD_WATER_Y + 1,
               z,
               kind: 'lily',
               petalColor: '#3c8c38',
@@ -1655,7 +1813,7 @@ export class VoxelWorld {
         const clearingBlend = THREE.MathUtils.smoothstep(distCenter, 30, 48);
         const ridge = edgeDist > 115 ? (edgeDist - 115) * 0.85 : 0;
 
-        let height = Math.round(3 + wave * clearingBlend + ridge);
+        let height = Math.round(WORLD_BASE_SURFACE_Y + wave * clearingBlend + ridge);
 
         if (isAlpine) {
           const mountainFactor =
@@ -1668,41 +1826,21 @@ export class VoxelWorld {
             Math.sin(x * 0.1 + z * 0.065) * 2.1 + Math.cos(z * 0.14) * 1.0;
           const mesaDist = Math.hypot(x - 92, z - 38);
           const mesaLift = mesaDist < 9.5 ? 6 : mesaDist < 13.5 ? 3 : 0;
-          height = Math.round(3 + dune * 0.9 + mesaLift + ridge * 0.55);
+          height = Math.round(WORLD_BASE_SURFACE_Y + dune * 0.9 + mesaLift + ridge * 0.55);
         }
 
         if (isShore || isOasisShore) {
-          height = 2;
+          height = WORLD_WATER_Y;
         }
-        height = Math.max(2, Math.min(22, height));
+        height = Math.max(WORLD_WATER_Y, Math.min(WORLD_BASE_SURFACE_Y + 22, height));
 
-        // Fill exposed vertical column (floor y=0 + rock crust y=height-3..height)
-        // Keeping deep bedrock solid from y=0..height makes mining always reveal real stone!
-        for (let y = 0; y <= height; y++) {
-          if (y === 0) {
-            this.setBlock(x, y, z, 'stone', false, undefined, 'cube', 'n', false);
-          } else if (y < height - 1) {
-            if (isDesert && y >= 3 && Math.hypot(x - 92, z - 38) < 14) {
-              this.setBlock(
-                x,
-                y,
-                z,
-                y % 2 === 0 ? 'terracotta' : 'sand',
-                false,
-                undefined,
-                'cube',
-                'n',
-                false
-              );
-            } else if (isAlpine && y > 7 && hash > 0.93 && y === height - 2) {
-              const ore: BlockType =
-                hash > 0.975 ? 'diamond' : hash > 0.955 ? 'emerald' : 'gold';
-              this.setBlock(x, y, z, ore, false, undefined, 'cube', 'n', false);
-            } else {
-              this.setBlock(x, y, z, 'stone', false, undefined, 'cube', 'n', false);
-            }
-          } else if (y < height) {
-            if (isAlpine && height >= 9) {
+        // 30+ layers deep underground virtualized with zero lag; top 2 visible crust layers materialized upfront
+        const crustBottom = Math.max(1, height - 1);
+        this.fillVirtualUndergroundColumn(x, z, crustBottom);
+
+        for (let y = crustBottom; y <= height; y++) {
+          if (y < height) {
+            if (isAlpine && height >= WORLD_BASE_SURFACE_Y + 6) {
               this.setBlock(x, y, z, 'stone', false, undefined, 'cube', 'n', false);
             } else if (isDesert && !isOasisShore) {
               this.setBlock(
@@ -1733,9 +1871,9 @@ export class VoxelWorld {
             let topType: BlockType = 'grass';
             if (isAlpine) {
               topType =
-                height >= 12
+                height >= WORLD_BASE_SURFACE_Y + 9
                   ? 'wool_white'
-                  : height >= 9
+                  : height >= WORLD_BASE_SURFACE_Y + 6
                   ? 'stone'
                   : ridge > 2.4
                   ? 'cobblestone'
@@ -1836,7 +1974,7 @@ export class VoxelWorld {
         const midX = Math.round(-42 + Math.sin(zCenter * 0.055) * 6.5);
         for (let bx = midX - 6; bx <= midX + 6; bx++) {
           const distFromMid = Math.abs(bx - midX);
-          const bridgeY = distFromMid <= 2 ? 4 : 3;
+          const bridgeY = distFromMid <= 2 ? WORLD_BASE_SURFACE_Y + 1 : WORLD_BASE_SURFACE_Y;
           for (let bz = zCenter - 1; bz <= zCenter + 1; bz++) {
             this.setBlock(bx, bridgeY, bz, 'oak_planks', false, undefined, 'cube', 'n', false);
             if (Math.abs(bz - zCenter) === 1 && distFromMid % 3 === 0) {
@@ -1852,12 +1990,12 @@ export class VoxelWorld {
       // Wooden pier at SW Harbor Bay (-72..-60, 82)
       for (let px = -72; px <= -60; px++) {
         for (let pz = 81; pz <= 83; pz++) {
-          this.setBlock(px, 3, pz, 'birch_planks', false, undefined, 'slab', 'n', false);
+          this.setBlock(px, WORLD_BASE_SURFACE_Y, pz, 'birch_planks', false, undefined, 'slab', 'n', false);
           if (px % 4 === 0 && Math.abs(pz - 82) === 1) {
-            this.setBlock(px, 2, pz, 'dark_oak', false, undefined, 'pillar', 'n', false);
-            this.setBlock(px, 3, pz, 'dark_oak', false, undefined, 'pillar', 'n', false);
+            this.setBlock(px, WORLD_WATER_Y, pz, 'dark_oak', false, undefined, 'pillar', 'n', false);
+            this.setBlock(px, WORLD_BASE_SURFACE_Y, pz, 'dark_oak', false, undefined, 'pillar', 'n', false);
             if (px === -72) {
-              this.setBlock(px, 4, pz, 'lantern', false, undefined, 'cube', 'n', false);
+              this.setBlock(px, WORLD_BASE_SURFACE_Y + 1, pz, 'lantern', false, undefined, 'cube', 'n', false);
             }
           }
         }
@@ -1905,7 +2043,7 @@ export class VoxelWorld {
       for (let px = -34; px <= 14; px++) {
         if (px >= -2 && px <= 2) continue;
         const py = this.getSurfaceY(px, 0);
-        if (py >= 2 && this.getBlock(px, py, 0)?.type === 'grass') {
+        if (py >= WORLD_WATER_Y && this.getBlock(px, py, 0)?.type === 'grass') {
           this.setBlock(px, py, 0, 'cobblestone', false, undefined, 'cube', 'n', false);
         }
       }

@@ -3,9 +3,11 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
   BLOCK_CATALOG,
   DEFAULT_GAME_SETTINGS,
+  WORLD_BASE_SURFACE_Y,
   WORLD_MAX_XZ,
   WORLD_MAX_Y,
   WORLD_MIN_XZ,
+  WORLD_WATER_Y,
   type AimTargetContext,
   type BlockFacing,
   type BlockShape,
@@ -267,9 +269,9 @@ export class VoxelGameEngine {
   private disposed = false;
 
   // Player state
-  public readonly playerPos = new THREE.Vector3(0, 5.5, 6);
+  public readonly playerPos = new THREE.Vector3(0, WORLD_BASE_SURFACE_Y + 2.5, 6);
   private readonly playerVel = new THREE.Vector3(0, 0, 0);
-  private visualEyeY = 5.5 + 1.62;
+  private visualEyeY = WORLD_BASE_SURFACE_Y + 2.5 + 1.62;
   private yaw = 0;
   private pitch = -0.08;
   private targetYaw = 0;
@@ -277,7 +279,7 @@ export class VoxelGameEngine {
   private onGround = false;
   private wasOnGround = false;
   private wasInWater = false;
-  private airFallPeakY = 5.5;
+  private airFallPeakY = WORLD_BASE_SURFACE_Y + 2.5;
   public flyMode = false;
   public cameraMode: CameraMode = 'first';
   private thirdPersonDist = 5.6;
@@ -398,12 +400,14 @@ export class VoxelGameEngine {
     this.scene.add(this.hemiLight);
 
     this.sunLight = new THREE.DirectionalLight('#fff2d6', 1.65);
-    this.sunLight.position.set(52, 76, 42);
+    this.sunLight.position.set(52, 108, 42);
+    this.sunLight.target.position.set(0, WORLD_BASE_SURFACE_Y, 0);
+    this.scene.add(this.sunLight.target);
     this.sunLight.castShadow = !this.isSoftwareGl;
     this.sunLight.shadow.mapSize.width = 1024;
     this.sunLight.shadow.mapSize.height = 1024;
     this.sunLight.shadow.camera.near = 2;
-    this.sunLight.shadow.camera.far = 200;
+    this.sunLight.shadow.camera.far = 230;
     const d = 64;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
@@ -414,12 +418,12 @@ export class VoxelGameEngine {
     this.scene.add(this.sunLight);
 
     const rim = new THREE.DirectionalLight('#b7dcff', 0.42);
-    rim.position.set(-34, 24, -36);
+    rim.position.set(-34, 56, -36);
     this.scene.add(rim);
 
     // Warm lantern light near spawn
     this.hearthLight = new THREE.PointLight('#ffb74d', 2.4, 14, 1.8);
-    this.hearthLight.position.set(8, 7.2, -6);
+    this.hearthLight.position.set(8, WORLD_BASE_SURFACE_Y + 4.2, -6);
     this.scene.add(this.hearthLight);
 
     // Dynamic explosion flash point light (zero shader recompilation at runtime)
@@ -464,7 +468,7 @@ export class VoxelGameEngine {
       metalness: 0.1,
     });
     this.horizonMesh = new THREE.Mesh(horizonGeo, horizonMat);
-    this.horizonMesh.position.y = 1.95;
+    this.horizonMesh.position.y = WORLD_WATER_Y - 0.05;
     this.horizonMesh.receiveShadow = true;
     this.scene.add(this.horizonMesh);
 
@@ -676,17 +680,17 @@ export class VoxelGameEngine {
       metalness: 0,
     });
     const clusters = [
-      { x: -102, y: 36, z: -92, w: 14, d: 8 },
-      { x: -58, y: 34, z: -52, w: 12, d: 7 },
-      { x: 28, y: 36, z: -42, w: 13, d: 7 },
-      { x: 96, y: 38, z: -76, w: 15, d: 8 },
-      { x: -24, y: 35, z: 42, w: 11, d: 6 },
-      { x: 52, y: 37, z: 46, w: 13, d: 7 },
-      { x: -98, y: 37, z: 82, w: 14, d: 8 },
-      { x: 6, y: 34, z: -104, w: 12, d: 7 },
-      { x: -82, y: 35, z: 12, w: 11, d: 6 },
-      { x: 88, y: 36, z: -10, w: 13, d: 7 },
-      { x: 24, y: 38, z: 98, w: 14, d: 7 },
+      { x: -102, y: WORLD_BASE_SURFACE_Y + 34, z: -92, w: 14, d: 8 },
+      { x: -58, y: WORLD_BASE_SURFACE_Y + 32, z: -52, w: 12, d: 7 },
+      { x: 28, y: WORLD_BASE_SURFACE_Y + 34, z: -42, w: 13, d: 7 },
+      { x: 96, y: WORLD_BASE_SURFACE_Y + 36, z: -76, w: 15, d: 8 },
+      { x: -24, y: WORLD_BASE_SURFACE_Y + 33, z: 42, w: 11, d: 6 },
+      { x: 52, y: WORLD_BASE_SURFACE_Y + 35, z: 46, w: 13, d: 7 },
+      { x: -98, y: WORLD_BASE_SURFACE_Y + 35, z: 82, w: 14, d: 8 },
+      { x: 6, y: WORLD_BASE_SURFACE_Y + 32, z: -104, w: 12, d: 7 },
+      { x: -82, y: WORLD_BASE_SURFACE_Y + 33, z: 12, w: 11, d: 6 },
+      { x: 88, y: WORLD_BASE_SURFACE_Y + 34, z: -10, w: 13, d: 7 },
+      { x: 24, y: WORLD_BASE_SURFACE_Y + 36, z: 98, w: 14, d: 7 },
     ];
     for (const c of clusters) {
       const mesh = new THREE.Mesh(cloudGeo, cloudMat);
@@ -1115,7 +1119,7 @@ export class VoxelGameEngine {
       this.skyColor.set(wx === 'storm' ? '#334155' : wx === 'rain' ? '#64748b' : '#8bc6ec');
       this.sunLight.color.set(wx === 'clear' ? '#fff2d6' : '#cbd5e1');
       this.sunLight.intensity = wx === 'storm' ? 0.55 : wx === 'rain' ? 0.95 : 1.65;
-      this.sunLight.position.set(24, 38, 18);
+      this.sunLight.position.set(24, WORLD_BASE_SURFACE_Y + 38, 18);
       this.hemiLight.color.set(wx === 'clear' ? '#d6f0ff' : '#94a3b8');
       this.hemiLight.groundColor.set(wx === 'clear' ? '#544634' : '#334155');
       this.hemiLight.intensity = wx === 'storm' ? 0.52 : wx === 'rain' ? 0.68 : 0.85;
@@ -1126,7 +1130,7 @@ export class VoxelGameEngine {
       this.skyColor.set(wx === 'storm' ? '#3f2e3e' : wx === 'rain' ? '#7c5d58' : '#d9876c');
       this.sunLight.color.set(wx === 'clear' ? '#ff9e5e' : '#cbd5e1');
       this.sunLight.intensity = wx === 'storm' ? 0.5 : wx === 'rain' ? 0.85 : 1.45;
-      this.sunLight.position.set(-34, 14, -18);
+      this.sunLight.position.set(-34, WORLD_BASE_SURFACE_Y + 14, -18);
       this.hemiLight.color.set(wx === 'clear' ? '#ffd2b3' : '#94a3b8');
       this.hemiLight.groundColor.set('#3d2c36');
       this.hemiLight.intensity = wx === 'storm' ? 0.45 : 0.72;
@@ -1137,7 +1141,7 @@ export class VoxelGameEngine {
       this.skyColor.set(wx === 'storm' ? '#070b14' : '#0c1528');
       this.sunLight.color.set('#93c5fd');
       this.sunLight.intensity = wx === 'storm' ? 0.28 : 0.42;
-      this.sunLight.position.set(-20, 32, 22);
+      this.sunLight.position.set(-20, WORLD_BASE_SURFACE_Y + 32, 22);
       this.hemiLight.color.set('#283c66');
       this.hemiLight.groundColor.set('#141923');
       this.hemiLight.intensity = wx === 'storm' ? 0.35 : 0.45;
@@ -1834,7 +1838,8 @@ export class VoxelGameEngine {
 
         if (
           by <= 1 ||
-          (by <= 3 && NATURAL_GROUND_TYPES.has(entry.type)) ||
+          (by <= this.world.getUndergroundTopY(bx, bz) + 2 &&
+            NATURAL_GROUND_TYPES.has(entry.type)) ||
           (NATURAL_GROUND_TYPES.has(entry.type) &&
             Math.hypot(bx - cx, bz - cz) > anchorDistLimit) ||
           component.length >= MAX_SCAN
@@ -1867,7 +1872,7 @@ export class VoxelGameEngine {
     const overhangSet = new Set<string>(toCollapse.map((b) => `${b.x},${b.y},${b.z}`));
     for (const [key, [sx, sy, sz]] of seedMap) {
       if (overhangSet.has(key)) continue;
-      if (sy <= Math.max(3, cy - 0.5)) continue;
+      if (sy <= Math.max(1, cy - 0.5)) continue;
       if (Math.hypot(sx - cx, sy - cy, sz - cz) > radius + 1.85) continue;
       const below = this.world.getBlock(sx, sy - 1, sz);
       if (below && BLOCK_CATALOG[below.type].solid) continue;
@@ -2629,7 +2634,7 @@ export class VoxelGameEngine {
       const gx = Math.round(fb.mesh.position.x);
       const gy = Math.floor(fb.mesh.position.y - 0.35 * fb.baseScale);
       const gz = Math.round(fb.mesh.position.z);
-      const hitSolid = fb.mesh.position.y <= 1.2 || this.world.isSolidAt(gx, gy, gz);
+      const hitSolid = fb.mesh.position.y <= 0.8 || this.world.isSolidAt(gx, gy, gz);
 
       if (hitSolid && fb.vy < 0) {
         if (fb.bouncesLeft > 0) {
