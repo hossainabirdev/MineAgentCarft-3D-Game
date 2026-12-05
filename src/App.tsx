@@ -133,7 +133,7 @@ function formatTaskReportText(report: TaskExecutionReport): string {
     : '';
   const matText = matList ? ` [${matList}]` : '';
   if (report.status === 'interrupted') {
-    return `Paused "${report.label}": ${parts.join(', ') || 'no blocks changed'}${boundsText}${matText} (${report.remainingSkipped} queued steps stopped).`;
+    return `Stopped "${report.label}": ${parts.join(', ') || '0 blocks placed'}${boundsText}${matText} (${report.remainingSkipped} remaining steps cancelled).`;
   }
   return `Verified "${report.label}": ${parts.join(', ') || 'finished'}${boundsText}${matText}.`;
 }
@@ -261,6 +261,21 @@ export default function App() {
       if (prev) URL.revokeObjectURL(prev.previewUrl);
       return null;
     });
+  }, []);
+
+  const handleStopCompanionTask = useCallback(() => {
+    // Cancel any in-flight AI request so late actions never arrive after clicking Stop
+    if (activeAbortRef.current) {
+      activeAbortRef.current.abort();
+      activeAbortRef.current = null;
+    }
+    requestSeqRef.current++;
+    setIsSending(false);
+    setSendingLabel('Thinking & planning...');
+    if (engineRef.current) {
+      engineRef.current.companion.setThinking(false);
+      engineRef.current.companion.cancelQueue(engineRef.current.world);
+    }
   }, []);
 
   const pushToast = useCallback((msg: string) => {
@@ -519,10 +534,8 @@ export default function App() {
         pushToast('Called companion to your position');
       } else if (e.code === 'KeyX') {
         e.preventDefault();
-        if (engineRef.current) {
-          engineRef.current.companion.cancelQueue(engineRef.current.world);
-          pushToast('Stopped active companion build');
-        }
+        handleStopCompanionTask();
+        pushToast('Stopped active companion build');
       } else if (e.code === 'KeyB') {
         e.preventDefault();
         const modes: CompanionBehaviorMode[] = ['roam', 'follow', 'stay'];
@@ -550,7 +563,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [behaviorMode, pushToast, timeOfDay]);
+  }, [behaviorMode, handleStopCompanionTask, pushToast, timeOfDay]);
 
   const handleSelectBlock = useCallback((block: BlockType) => {
     setSelectedBlock(block);
@@ -817,6 +830,10 @@ export default function App() {
           }
           const resolvedCloudPref: ModelPreference =
             activeModel.startsWith('hf:') && imageAttachment ? 'auto' : activeModel;
+          const companionEyeAttachment =
+            !imageAttachment && engineRef.current
+              ? engineRef.current.captureCompanionEyeImage() ?? undefined
+              : undefined;
           if (imageAttachment) {
             setSendingLabel('Inspecting screenshot...');
           }
@@ -826,6 +843,7 @@ export default function App() {
             worldContext,
             modelPreference: resolvedCloudPref,
             ...(imageAttachment ? { imageAttachment } : {}),
+            ...(companionEyeAttachment ? { companionEyeAttachment } : {}),
           });
 
           const maxClientRetries = resolvedCloudPref === 'auto' ? 2 : 0;
@@ -918,7 +936,10 @@ export default function App() {
           const shouldInterrupt =
             Boolean(data.interrupt) ||
             data.actions.some((a) => a.kind === 'interrupt_task');
-          engineRef.current.enqueueCompanionActions(data.actions, { interrupt: shouldInterrupt });
+          engineRef.current.enqueueCompanionActions(data.actions, {
+            interrupt: shouldInterrupt,
+            priority: data.priority,
+          });
         }
         soundEngine.playChime();
       } catch (err: unknown) {
@@ -1152,20 +1173,21 @@ export default function App() {
               <span className="hidden lg:inline">Undo</span>
             </button>
 
-            {companionStatus.busy && (
+            {(companionStatus.busy || isSending) && (
               <button
                 type="button"
                 onClick={() => {
-                  if (engineRef.current) {
-                    engineRef.current.companion.cancelQueue(engineRef.current.world);
-                  }
+                  handleStopCompanionTask();
+                  pushToast('Stopped active companion build');
                 }}
                 className="flex h-8 items-center gap-1 rounded-lg border border-amber-500/50 bg-amber-950/85 px-2 text-xs font-medium text-amber-200 hover:bg-amber-900/90 whitespace-nowrap shrink-0 cursor-pointer"
                 title="Stop active companion build (X)"
               >
                 <Square className="h-3 w-3 fill-current" />
                 <span className="font-mono-tabular text-[11px]">
-                  {Math.round(companionStatus.progress * 100)}%
+                  {isSending && !companionStatus.busy
+                    ? 'Stop'
+                    : `${Math.round(companionStatus.progress * 100)}%`}
                 </span>
               </button>
             )}

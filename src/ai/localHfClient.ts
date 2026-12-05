@@ -32,13 +32,13 @@ function buildCompactSystemPrompt(ctx: WorldContextSnapshot): string {
     : '';
   return `You are an embodied AI companion inside "MineAI World", a 3D Minecraft-style voxel sandbox (${WORLD_MIN_XZ}..${WORLD_MAX_XZ} X/Z, Y 0..${WORLD_MAX_Y}).
 Body: (${ctx.companionPos.x},${ctx.companionPos.y},${ctx.companionPos.z})${ctx.companionCarrying ? ` Carrying=${ctx.companionCarrying}` : ''}${ctx.companionTrapped ? ' [TRAPPED: break out]' : ''}.
-Player: (${ctx.playerPos.x},${ctx.playerPos.y},${ctx.playerPos.z}), facing ${ctx.playerFacing.cardinal}${ctx.playerCarrying ? ` Carrying=${ctx.playerCarrying}` : ''}.
+${ctx.companionPerception ? `CompanionSight: ${ctx.companionPerception}\n` : ''}Player: (${ctx.playerPos.x},${ctx.playerPos.y},${ctx.playerPos.z}), facing ${ctx.playerFacing.cardinal}${ctx.playerCarrying ? ` Carrying=${ctx.playerCarrying}` : ''}.
 Front build spot: (${ctx.inFrontPos.x}, groundY=${ctx.inFrontPos.y}, ${ctx.inFrontPos.z}) -> place blocks starting at y=${ctx.inFrontPos.y + 1}.
 ${activeBoundsLine}${ctx.structuresMemorySummary ? `StructuresMemory: ${ctx.structuresMemorySummary.slice(0, 650)}\n` : ''}${ctx.lastTaskReportSummary ? `LastTaskReport: ${ctx.lastTaskReportSummary.slice(0, 260)}\n` : ''}${ctx.placedStructuresSummary ? `Nearby: ${ctx.placedStructuresSummary.slice(0, 260)}\n` : ''}Blocks: ${BLOCK_TYPES.join(', ')}.
 Redstone Electricity: redstone_lever (toggle), redstone_button (pulse), redstone_plate (step on), redstone_torch (always ON), redstone_wire (15 blocks), redstone_repeater (extends/clocks, facing n/s/e/w), redstone_lamp (lights up), iron_door (opens when powered), redstone_piston (pushes 1-4 blocks in facing n/s/e/w).
 CREATIVE FLOW, 3X BODY SCALE & MID-TASK CONTINUITY:
 - GRAND 3X PROPORTIONS DEFAULT (you are ~2 blocks tall): Unless the user explicitly gives smaller exact sizes, ALWAYS build tall 6-7 block ceilings per story (floor y+1, ceiling y+7), large 2-3w x 3-4h doors (4-6w x 4-6h main gates), panoramic 2-4w x 3-4h glass windows, and spacious 14x14+ footprints! Never make tiny 1x2 doors or 2-3 block low ceilings!
-- If ActiveQueue is running, DO NOT call interrupt_task unless the user explicitly says stop/cancel/replace—plan new blocks seamlessly alongside or extending ActiveQueue Bounds!
+- If ActiveQueue is running, DO NOT call interrupt_task unless the user explicitly says stop/cancel/replace—plan new blocks/actions cleanly alongside ActiveQueue Bounds! Never claim "Done!" before blocks finish placing—say "On it! Starting..."!
 - Check StructuresMemory before calling prepare_site or remove_blocks—NEVER demolish or overwrite an existing build unless explicitly told.
 - Proactively wire working Redstone switches (\`redstone_lever\`/\`redstone_button\`), \`redstone_wire\`, \`redstone_lamp\` lights, \`redstone_plate\` + \`iron_door\` entrances, and \`computer\` workstations inside modern builds!
 
@@ -159,7 +159,7 @@ export async function runLocalHfCompanionTurn(params: {
     const reply =
       parsed.reply ||
       (parsed.actionSummary.length > 0
-        ? `Done! (${parsed.actionSummary.join('; ')})`
+        ? `On it! Started in the world (${parsed.actionSummary[0]}).`
         : 'Ready!');
     return {
       ok: true,

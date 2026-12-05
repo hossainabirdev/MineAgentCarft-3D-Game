@@ -443,6 +443,7 @@ export interface WorldContextSnapshot {
   inFrontPos: { x: number; y: number; z: number };
   companionPos: { x: number; y: number; z: number };
   companionTrapped?: boolean;
+  companionPerception?: string;
   groundHeightGrid: Array<{ x: number; z: number; y: number }>;
   placedStructuresSummary: string;
   structuresMemorySummary?: string;
@@ -623,6 +624,7 @@ export interface CompanionChatRequest {
   worldContext: WorldContextSnapshot;
   modelPreference?: ModelPreference;
   imageAttachment?: ImageAttachment;
+  companionEyeAttachment?: ImageAttachment;
 }
 
 export interface CompanionChatResponse {
@@ -634,4 +636,5 @@ export interface CompanionChatResponse {
   actions: CompanionAction[];
   actionSummary: string[];
   interrupt?: boolean;
+  priority?: 'front' | 'append';
 }

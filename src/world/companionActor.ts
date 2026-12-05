@@ -257,6 +257,10 @@ export class CompanionActor {
   private progressProbeZ = 0;
   private breachAttempts = 0;
   private approachBlocked = false;
+  private activePath: Array<{ x: number; z: number }> = [];
+  private activePathGoalKey = '';
+  private pathReplanCooldown = 0;
+  private doorAutoOpenCooldown = 0;
   private curiousLookYaw = 0;
   private curiousLookPitch = 0;
   private lastFreeGreetAt = -20;
@@ -702,6 +706,183 @@ export class CompanionActor {
     };
   }
 
+  public getEyePose(playerPos?: THREE.Vector3): {
+    eyeX: number;
+    eyeY: number;
+    eyeZ: number;
+    lookX: number;
+    lookY: number;
+    lookZ: number;
+    facingYaw: number;
+  } {
+    const px = this.group.position.x;
+    const py = this.group.position.y;
+    const pz = this.group.position.z;
+    const eyeY = py + 1.66;
+    const yaw = this.group.rotation.y + this.headPivot.rotation.y;
+    const fwdX = Math.sin(yaw);
+    const fwdZ = Math.cos(yaw);
+
+    if (this.buildCursorMesh.visible) {
+      return {
+        eyeX: px,
+        eyeY,
+        eyeZ: pz,
+        lookX: this.buildCursorMesh.position.x,
+        lookY: this.buildCursorMesh.position.y,
+        lookZ: this.buildCursorMesh.position.z,
+        facingYaw: yaw,
+      };
+    }
+
+    const head = this.queue[0];
+    if (head && (head.kind === 'place' || head.kind === 'remove' || head.kind === 'use_switch' || head.kind === 'pick_up' || head.kind === 'drop_item')) {
+      return {
+        eyeX: px,
+        eyeY,
+        eyeZ: pz,
+        lookX: head.x,
+        lookY: head.y,
+        lookZ: head.z,
+        facingYaw: yaw,
+      };
+    }
+
+    if (playerPos) {
+      const pDist = Math.hypot(playerPos.x - px, playerPos.z - pz);
+      if (pDist < 16 && Math.hypot(fwdX, fwdZ) > 0.1) {
+        const dot = ((playerPos.x - px) * fwdX + (playerPos.z - pz) * fwdZ) / Math.max(0.01, pDist);
+        if (dot > 0.25) {
+          return {
+            eyeX: px,
+            eyeY,
+            eyeZ: pz,
+            lookX: playerPos.x,
+            lookY: playerPos.y + 1.45,
+            lookZ: playerPos.z,
+            facingYaw: yaw,
+          };
+        }
+      }
+    }
+
+    const pitch = this.headPivot.rotation.x;
+    const lookDist = 8;
+    return {
+      eyeX: px,
+      eyeY,
+      eyeZ: pz,
+      lookX: px + fwdX * Math.cos(pitch) * lookDist,
+      lookY: eyeY - Math.sin(pitch) * lookDist - 0.35,
+      lookZ: pz + fwdZ * Math.cos(pitch) * lookDist,
+      facingYaw: yaw,
+    };
+  }
+
+  public setMeshesVisibleForEyeCapture(visible: boolean) {
+    this.bodyPivot.visible = visible;
+  }
+
+  public getPerceptionSummary(world: VoxelWorld, playerPos: THREE.Vector3): string {
+    const px = this.group.position.x;
+    const py = this.group.position.y;
+    const pz = this.group.position.z;
+    const eyeY = py + 1.66;
+    const yaw = this.group.rotation.y + this.headPivot.rotation.y;
+
+    const raySpecs: Array<{ name: string; yawOff: number; pitchOff: number }> = [
+      { name: 'Ahead', yawOff: 0, pitchOff: -0.05 },
+      { name: 'Left30', yawOff: 0.52, pitchOff: -0.05 },
+      { name: 'Right30', yawOff: -0.52, pitchOff: -0.05 },
+      { name: 'DownFwd', yawOff: 0, pitchOff: -0.45 },
+      { name: 'Up', yawOff: 0, pitchOff: 1.3 },
+    ];
+    const origin = new THREE.Vector3(px, eyeY, pz);
+    const dir = new THREE.Vector3();
+    const sightHits: string[] = [];
+
+    for (const spec of raySpecs) {
+      const ry = yaw + spec.yawOff;
+      const cp = Math.cos(spec.pitchOff);
+      dir.set(Math.sin(ry) * cp, Math.sin(spec.pitchOff), Math.cos(ry) * cp).normalize();
+      const hit = world.raycastVoxel(origin, dir, 16);
+      if (hit) {
+        sightHits.push(`${spec.name}:${hit.block.type}@(${hit.block.x},${hit.block.y},${hit.block.z})`);
+      } else {
+        sightHits.push(`${spec.name}:clear`);
+      }
+    }
+
+    // Immediate 4-way clearance around body
+    const rx = Math.round(px);
+    const ry = Math.round(py);
+    const rz = Math.round(pz);
+    const checkSide = (dx: number, dz: number, label: string) => {
+      const nx = px + dx * 0.72;
+      const nz = pz + dz * 0.72;
+      const blk = world.getBlock(rx + dx, ry, rz + dz);
+      const headBlk = world.getBlock(rx + dx, ry + 1, rz + dz);
+      if (blk?.type === 'iron_door' || headBlk?.type === 'iron_door') {
+        return `${label}:door`;
+      }
+      if (!this.collidesAt(nx, py, nz, world)) {
+        const floor = this.findFloorBelow(nx, py, nz, world);
+        if (world.getBlock(rx + dx, Math.round(floor - 0.5), rz + dz)?.type === 'water') {
+          return `${label}:water`;
+        }
+        return `${label}:open`;
+      }
+      if (!this.collidesAt(nx, py + 1.0, nz, world)) {
+        return `${label}:step+1`;
+      }
+      return `${label}:wall(${headBlk?.type ?? blk?.type ?? 'solid'})`;
+    };
+    const clearance = [
+      checkSide(0, -1, 'N'),
+      checkSide(1, 0, 'E'),
+      checkSide(0, 1, 'S'),
+      checkSide(-1, 0, 'W'),
+    ].join(',');
+
+    // Nearby interactive switches / doors / lamps within hearing/sight range (12 blocks)
+    const nearbyInteractive: string[] = [];
+    for (let dy = -2; dy <= 4 && nearbyInteractive.length < 8; dy++) {
+      const sy = ry + dy;
+      if (sy < 1 || sy > WORLD_MAX_Y) continue;
+      for (let dx = -10; dx <= 10 && nearbyInteractive.length < 8; dx++) {
+        for (let dz = -10; dz <= 10 && nearbyInteractive.length < 8; dz++) {
+          const blk = world.getBlock(rx + dx, sy, rz + dz);
+          if (!blk) continue;
+          if (
+            blk.type === 'redstone_lever' ||
+            blk.type === 'redstone_button' ||
+            blk.type === 'redstone_plate' ||
+            blk.type === 'iron_door' ||
+            blk.type === 'redstone_lamp'
+          ) {
+            nearbyInteractive.push(`${blk.type}@(${rx + dx},${sy},${rz + dz})`);
+          }
+        }
+      }
+    }
+
+    const pdx = playerPos.x - px;
+    const pdz = playerPos.z - pz;
+    const pDist = Math.round(Math.hypot(pdx, pdz));
+    const pCardinal =
+      Math.abs(pdx) > Math.abs(pdz)
+        ? pdx > 0
+          ? 'E'
+          : 'W'
+        : pdz > 0
+        ? 'S'
+        : 'N';
+
+    return `Eyes=[${sightHits.join(' | ')}] | Clearance=[${clearance}] | Player=${pDist}m ${pCardinal}${
+      nearbyInteractive.length > 0 ? ` | NearbySwitches/Doors=[${nearbyInteractive.join(', ')}]` : ''
+    }`;
+  }
+
   public getCarriedLabel(): string | null {
     if (!this.carriedItem) return null;
     if (this.carriedItem.kind === 'block') {
@@ -908,7 +1089,7 @@ export class CompanionActor {
   public enqueueActions(
     actions: CompanionAction[],
     world: VoxelWorld,
-    options?: { interrupt?: boolean }
+    options?: { interrupt?: boolean; priority?: 'front' | 'append' }
   ) {
     if (actions.length === 0) return;
 
@@ -918,7 +1099,8 @@ export class CompanionActor {
       this.cancelQueue(world, true);
     }
 
-    if (this.queue.length === 0) {
+    const wasRunning = this.queue.length > 0;
+    if (!wasRunning) {
       this.resetTaskStats();
     }
 
@@ -927,14 +1109,22 @@ export class CompanionActor {
     this.moveStuckTimer = 0;
     this.breachAttempts = 0;
     this.progressProbeTimer = 0;
+    this.activePath.length = 0;
+    this.activePathGoalKey = '';
+
     const newSteps: QueuedStep[] = [];
     let blockOpsCount = 0;
-    const virtualBlocks = new Map<string, BlockType | null>();
+    const virtualBlocks = new Map<string, { type: BlockType; shape: BlockShape; facing: BlockFacing } | null>();
     const vKey = (x: number, y: number, z: number) => `${x},${y},${z}`;
-    const getVirtual = (x: number, y: number, z: number): BlockType | null => {
+    const getVirtualEntry = (
+      x: number,
+      y: number,
+      z: number
+    ): { type: BlockType; shape: BlockShape; facing: BlockFacing } | null => {
       const k = vKey(x, y, z);
       if (virtualBlocks.has(k)) return virtualBlocks.get(k) ?? null;
-      return world.getBlock(x, y, z)?.type ?? null;
+      const b = world.getBlock(x, y, z);
+      return b ? { type: b.type, shape: b.shape, facing: b.facing ?? 'n' } : null;
     };
     const pushPlace = (
       x: number,
@@ -944,8 +1134,21 @@ export class CompanionActor {
       shape?: BlockShape,
       facing?: BlockFacing
     ) => {
+      const resolvedShape: BlockShape = shape ?? 'cube';
+      const resolvedFacing: BlockFacing = facing ?? 'n';
       const k = vKey(x, y, z);
-      virtualBlocks.set(k, type);
+      const cur = getVirtualEntry(x, y, z);
+      // Skip redundant no-op blocks when target material/shape/facing is already present and not pending removal
+      if (
+        cur &&
+        cur.type === type &&
+        cur.shape === resolvedShape &&
+        cur.facing === resolvedFacing &&
+        !this.queuedCoordSet.has(k)
+      ) {
+        return;
+      }
+      virtualBlocks.set(k, { type, shape: resolvedShape, facing: resolvedFacing });
       this.queuedCoordSet.add(k);
       newSteps.push({ kind: 'place', x, y, z, type, shape, facing });
       this.buildCenterSumX += x;
@@ -956,6 +1159,10 @@ export class CompanionActor {
     };
     const pushRemove = (x: number, y: number, z: number) => {
       const k = vKey(x, y, z);
+      const cur = getVirtualEntry(x, y, z);
+      if (!cur && !this.queuedCoordSet.has(k)) {
+        return;
+      }
       virtualBlocks.set(k, null);
       this.queuedCoordSet.add(k);
       newSteps.push({ kind: 'remove', x, y, z });
@@ -1058,20 +1265,24 @@ export class CompanionActor {
               for (let z = pz1; z <= pz2; z++) {
                 const coord = vKey(x, y, z);
                 if (this.queuedCoordSet.has(coord)) continue;
-                if (getVirtual(x, y, z)) {
+                if (getVirtualEntry(x, y, z)) {
                   pushRemove(x, y, z);
                 }
               }
             }
           }
-          // 2. Fill a clean, level solid pad wider than the structure
+          // 2. Fill a clean, level solid pad wider than the structure (snake order)
           for (let x = px1; x <= px2; x++) {
-            for (let z = pz1; z <= pz2; z++) {
+            const reverseZ = (x - px1) % 2 === 1;
+            for (let zi = 0; zi <= pz2 - pz1; zi++) {
+              const z = reverseZ ? pz2 - zi : pz1 + zi;
               const subY = Math.max(1, targetY - 1);
-              if (!this.queuedCoordSet.has(vKey(x, subY, z)) && (!getVirtual(x, subY, z) || getVirtual(x, subY, z) === 'water')) {
+              const subEntry = getVirtualEntry(x, subY, z);
+              if (!this.queuedCoordSet.has(vKey(x, subY, z)) && (!subEntry || subEntry.type === 'water')) {
                 pushPlace(x, subY, z, 'dirt');
               }
-              if (!this.queuedCoordSet.has(vKey(x, targetY, z)) && getVirtual(x, targetY, z) !== surfaceType) {
+              const topEntry = getVirtualEntry(x, targetY, z);
+              if (!this.queuedCoordSet.has(vKey(x, targetY, z)) && topEntry?.type !== surfaceType) {
                 pushPlace(x, targetY, z, surfaceType);
               }
             }
@@ -1088,7 +1299,7 @@ export class CompanionActor {
         }
         case 'place_blocks': {
           setAdditiveLabel(action.description);
-          const sorted = [...action.blocks].sort((a, b) => a.y - b.y);
+          const sorted = [...action.blocks].sort((a, b) => a.y - b.y || a.x - b.x || a.z - b.z);
           for (const b of sorted) {
             pushPlace(b.x, b.y, b.z, b.type, b.shape, b.facing);
           }
@@ -1099,7 +1310,9 @@ export class CompanionActor {
           const { x1, y1, z1, x2, y2, z2, type, hollow, shape, facing } = action;
           for (let y = y1; y <= y2; y++) {
             for (let x = x1; x <= x2; x++) {
-              for (let z = z1; z <= z2; z++) {
+              const reverseZ = (x - x1) % 2 === 1;
+              for (let zi = 0; zi <= z2 - z1; zi++) {
+                const z = reverseZ ? z2 - zi : z1 + zi;
                 if (hollow) {
                   const onWall =
                     x === x1 ||
@@ -1121,7 +1334,7 @@ export class CompanionActor {
           for (let y = y2; y >= y1; y--) {
             for (let x = x1; x <= x2; x++) {
               for (let z = z1; z <= z2; z++) {
-                if (getVirtual(x, y, z)) {
+                if (getVirtualEntry(x, y, z)) {
                   pushRemove(x, y, z);
                 }
               }
@@ -1134,9 +1347,9 @@ export class CompanionActor {
           for (let y = y1; y <= y2; y++) {
             for (let x = x1; x <= x2; x++) {
               for (let z = z1; z <= z2; z++) {
-                const existing = getVirtual(x, y, z);
+                const existing = getVirtualEntry(x, y, z);
                 if (!existing) continue;
-                if (fromType && existing !== fromType) continue;
+                if (fromType && existing.type !== fromType) continue;
                 pushPlace(x, y, z, toType, shape);
               }
             }
@@ -1262,8 +1475,32 @@ export class CompanionActor {
     }
 
     if (newSteps.length > 0) {
-      const wasRunning = this.queue.length > 0;
-      this.queue.push(...newSteps);
+      // Mid-task urgent/interactive/small follow-ups execute at the FRONT immediately instead of waiting behind thousands of old blocks!
+      const isQuickOrInteractiveOnly =
+        blockOpsCount <= 480 &&
+        newSteps.every(
+          (s) =>
+            s.kind === 'move' ||
+            s.kind === 'use_switch' ||
+            s.kind === 'pick_up' ||
+            s.kind === 'drop_item' ||
+            s.kind === 'spawn_invention' ||
+            s.kind === 'spawn_bot' ||
+            s.kind === 'command_bots' ||
+            s.kind === 'gesture' ||
+            s.kind === 'look_at_player' ||
+            s.kind === 'place' ||
+            s.kind === 'remove'
+        );
+      const shouldPrepend =
+        wasRunning && (options?.priority === 'front' || (options?.priority !== 'append' && isQuickOrInteractiveOnly));
+
+      if (shouldPrepend) {
+        this.queue.unshift(...newSteps);
+      } else {
+        this.queue.push(...newSteps);
+      }
+
       this.totalBatchBlocks += blockOpsCount;
       const prog =
         this.totalBatchBlocks > 0
@@ -1325,6 +1562,8 @@ export class CompanionActor {
     this.moveStuckTimer = 0;
     this.breachAttempts = 0;
     this.progressProbeTimer = 0;
+    this.activePath.length = 0;
+    this.activePathGoalKey = '';
     if (!silent) {
       this.emitStatus(false, 'Stopped', 1);
     }
@@ -1507,6 +1746,250 @@ export class CompanionActor {
     // Restore if completely wedged so higher-level breach/jump escape triggers cleanly
     this.group.position.set(startX, startY, startZ);
     return false;
+  }
+
+  private isTileWalkable(
+    tx: number,
+    tz: number,
+    curY: number,
+    world: VoxelWorld
+  ): { floorY: number; isDoor: boolean; isWater: boolean } | null {
+    if (tx < WORLD_MIN_XZ || tx > WORLD_MAX_XZ || tz < WORLD_MIN_XZ || tz > WORLD_MAX_XZ) {
+      return null;
+    }
+    const baseFeetY = Math.round(curY);
+    for (const dy of [0, 1, -1, -2]) {
+      const feetY = baseFeetY + dy;
+      if (feetY < 1 || feetY + 1 > WORLD_MAX_Y) continue;
+      const groundBlk = world.getBlock(tx, feetY - 1, tz);
+      const isWater = groundBlk?.type === 'water';
+      const hasFloor = Boolean(groundBlk && (BLOCK_CATALOG[groundBlk.type].solid || isWater));
+      if (!hasFloor) continue;
+
+      const atFeet = world.getBlock(tx, feetY, tz);
+      const atHead = world.getBlock(tx, feetY + 1, tz);
+      const feetDoor = atFeet?.type === 'iron_door';
+      const headDoor = atHead?.type === 'iron_door';
+      const feetBlocked = Boolean(atFeet && BLOCK_CATALOG[atFeet.type].solid && !feetDoor);
+      const headBlocked = Boolean(atHead && BLOCK_CATALOG[atHead.type].solid && !headDoor);
+      if (!feetBlocked && !headBlocked) {
+        return { floorY: feetY - 0.5, isDoor: feetDoor || headDoor, isWater };
+      }
+    }
+    return null;
+  }
+
+  private findWalkPath(
+    goalX: number,
+    goalZ: number,
+    world: VoxelWorld,
+    stopWithinDist = 0.8
+  ): Array<{ x: number; z: number }> {
+    const startX = Math.round(this.group.position.x);
+    const startZ = Math.round(this.group.position.z);
+    const gx = THREE.MathUtils.clamp(Math.round(goalX), WORLD_MIN_XZ, WORLD_MAX_XZ);
+    const gz = THREE.MathUtils.clamp(Math.round(goalZ), WORLD_MIN_XZ, WORLD_MAX_XZ);
+
+    if (Math.hypot(gx - startX, gz - startZ) <= Math.max(1.2, stopWithinDist)) {
+      return [];
+    }
+
+    const pad = 16;
+    const minX = Math.max(WORLD_MIN_XZ, Math.min(startX, gx) - pad);
+    const maxX = Math.min(WORLD_MAX_XZ, Math.max(startX, gx) + pad);
+    const minZ = Math.max(WORLD_MIN_XZ, Math.min(startZ, gz) - pad);
+    const maxZ = Math.min(WORLD_MAX_XZ, Math.max(startZ, gz) + pad);
+
+    const key = (x: number, z: number) => `${x},${z}`;
+    const startKey = key(startX, startZ);
+
+    interface PathNode {
+      x: number;
+      z: number;
+      y: number;
+      g: number;
+      f: number;
+    }
+
+    const open: PathNode[] = [
+      {
+        x: startX,
+        z: startZ,
+        y: this.group.position.y,
+        g: 0,
+        f: Math.hypot(gx - startX, gz - startZ),
+      },
+    ];
+    const bestG = new Map<string, number>([[startKey, 0]]);
+    const cameFrom = new Map<string, string>();
+    const coordsByKey = new Map<string, { x: number; z: number }>([
+      [startKey, { x: startX, z: startZ }],
+    ]);
+
+    let closestKey = startKey;
+    let closestDist = Math.hypot(gx - startX, gz - startZ);
+    const dirs: Array<[number, number, number]> = [
+      [1, 0, 1],
+      [-1, 0, 1],
+      [0, 1, 1],
+      [0, -1, 1],
+      [1, 1, 1.42],
+      [1, -1, 1.42],
+      [-1, 1, 1.42],
+      [-1, -1, 1.42],
+    ];
+
+    let expansions = 0;
+    let reachedKey: string | null = null;
+
+    while (open.length > 0 && expansions < 650) {
+      let bestIdx = 0;
+      for (let i = 1; i < open.length; i++) {
+        if (open[i].f < open[bestIdx].f) bestIdx = i;
+      }
+      const cur = open[bestIdx];
+      open[bestIdx] = open[open.length - 1];
+      open.pop();
+
+      const curKey = key(cur.x, cur.z);
+      const distGoal = Math.hypot(gx - cur.x, gz - cur.z);
+      if (distGoal < closestDist) {
+        closestDist = distGoal;
+        closestKey = curKey;
+      }
+      if (distGoal <= Math.max(1.0, stopWithinDist)) {
+        reachedKey = curKey;
+        break;
+      }
+      if (cur.g > (bestG.get(curKey) ?? Infinity) + 0.01) continue;
+      expansions++;
+
+      for (const [dx, dz, stepCost] of dirs) {
+        const nx = cur.x + dx;
+        const nz = cur.z + dz;
+        if (nx < minX || nx > maxX || nz < minZ || nz > maxZ) continue;
+        // Prevent diagonal corner-cutting through solid walls
+        if (dx !== 0 && dz !== 0) {
+          if (
+            !this.isTileWalkable(cur.x + dx, cur.z, cur.y, world) ||
+            !this.isTileWalkable(cur.x, cur.z + dz, cur.y, world)
+          ) {
+            continue;
+          }
+        }
+        const walkInfo = this.isTileWalkable(nx, nz, cur.y, world);
+        if (!walkInfo) continue;
+
+        const extraCost =
+          (walkInfo.isWater ? 2.8 : 0) +
+          (walkInfo.isDoor ? 0.6 : 0) +
+          Math.abs(walkInfo.floorY - cur.y) * 0.25;
+        const ng = cur.g + stepCost + extraCost;
+        const nk = key(nx, nz);
+        if (ng < (bestG.get(nk) ?? Infinity)) {
+          bestG.set(nk, ng);
+          cameFrom.set(nk, curKey);
+          coordsByKey.set(nk, { x: nx, z: nz });
+          open.push({
+            x: nx,
+            z: nz,
+            y: walkInfo.floorY,
+            g: ng,
+            f: ng + Math.hypot(gx - nx, gz - nz) * 1.15,
+          });
+        }
+      }
+    }
+
+    const endKey = reachedKey ?? (closestKey !== startKey ? closestKey : null);
+    if (!endKey) return [];
+
+    const path: Array<{ x: number; z: number }> = [];
+    let trace: string | undefined = endKey;
+    while (trace && trace !== startKey) {
+      const pt = coordsByKey.get(trace);
+      if (pt) path.push(pt);
+      trace = cameFrom.get(trace);
+    }
+    path.reverse();
+    return path;
+  }
+
+  private tryAutoOpenDoorAhead(dirX: number, dirZ: number, world: VoxelWorld) {
+    if (this.doorAutoOpenCooldown > 0) return;
+    const len = Math.hypot(dirX, dirZ);
+    const ux = len > 0.01 ? dirX / len : 0;
+    const uz = len > 0.01 ? dirZ / len : 0;
+    const py = Math.round(this.group.position.y);
+    for (const d of [0.85, 1.55]) {
+      const cx = Math.round(this.group.position.x + ux * d);
+      const cz = Math.round(this.group.position.z + uz * d);
+      for (const dy of [0, 1]) {
+        const blk = world.getBlock(cx, py + dy, cz);
+        if (blk?.type === 'iron_door' && !blk.powered) {
+          this.onUseBlock?.(cx, py + dy, cz);
+          this.doorAutoOpenCooldown = 0.45;
+          return;
+        }
+      }
+    }
+  }
+
+  private moveAlongPathOrSteer(
+    goalX: number,
+    goalZ: number,
+    stepDist: number,
+    stopWithinDist: number,
+    world: VoxelWorld,
+    avoidPos?: THREE.Vector3
+  ): { moved: boolean; aimX: number; aimZ: number } {
+    const dx = goalX - this.group.position.x;
+    const dz = goalZ - this.group.position.z;
+    const directDist = Math.hypot(dx, dz);
+
+    this.tryAutoOpenDoorAhead(dx, dz, world);
+
+    // Try fast straight steer if clear ahead or very close
+    const goalKey = `${Math.round(goalX)},${Math.round(goalZ)},${stopWithinDist.toFixed(1)}`;
+    if (this.activePathGoalKey !== goalKey || this.pathReplanCooldown <= 0) {
+      if (directDist > 2.2) {
+        const computed = this.findWalkPath(goalX, goalZ, world, stopWithinDist);
+        if (computed.length > 0) {
+          this.activePath = computed;
+          this.activePathGoalKey = goalKey;
+          this.pathReplanCooldown = 0.85;
+        } else {
+          this.activePath.length = 0;
+          this.pathReplanCooldown = 0.4;
+        }
+      } else {
+        this.activePath.length = 0;
+      }
+    }
+
+    while (this.activePath.length > 0) {
+      const wp = this.activePath[0];
+      if (Math.hypot(wp.x - this.group.position.x, wp.z - this.group.position.z) < 0.65) {
+        this.activePath.shift();
+      } else {
+        break;
+      }
+    }
+
+    const wp = this.activePath[0];
+    const targetX = wp ? wp.x : goalX;
+    const targetZ = wp ? wp.z : goalZ;
+    const wx = targetX - this.group.position.x;
+    const wz = targetZ - this.group.position.z;
+
+    this.tryAutoOpenDoorAhead(wx, wz, world);
+    const moved = this.smartSteerMove(wx, wz, stepDist, world, avoidPos);
+    if (!moved && wp) {
+      // Force quick A* replan on next tick if cached waypoint got blocked
+      this.activePath.length = 0;
+      this.pathReplanCooldown = 0;
+    }
+    return { moved, aimX: wx, aimZ: wz };
   }
 
   public pushBy(
@@ -1725,6 +2208,12 @@ export class CompanionActor {
     if (this.waterSplashCooldown > 0) {
       this.waterSplashCooldown = Math.max(0, this.waterSplashCooldown - dt);
     }
+    if (this.pathReplanCooldown > 0) {
+      this.pathReplanCooldown = Math.max(0, this.pathReplanCooldown - dt);
+    }
+    if (this.doorAutoOpenCooldown > 0) {
+      this.doorAutoOpenCooldown = Math.max(0, this.doorAutoOpenCooldown - dt);
+    }
     this.repairBreachedBlocks(world, playerPos);
 
     // Natural eye blink
@@ -1801,23 +2290,31 @@ export class CompanionActor {
         if (this.behaviorMode === 'follow') {
           if (playerDist > 3.8 && this.shoveYieldTimer <= 0) {
             const speed =
-              Math.min(8.0, 5.5 + (playerDist - 3.8) * 0.32) * this.movementSpeedMultiplier;
+              Math.min(10.8, 6.8 + (playerDist - 3.8) * 0.42) * this.movementSpeedMultiplier;
             const stepDist = Math.min(playerDist - 2.6, speed * dt);
-            const moved = this.smartSteerMove(pdx, pdz, stepDist, world, playerPos);
+            const { moved, aimX, aimZ } = this.moveAlongPathOrSteer(
+              playerPos.x,
+              playerPos.z,
+              stepDist,
+              2.6,
+              world,
+              playerPos
+            );
             isWalking = moved;
             if (!moved) {
               this.moveStuckTimer += dt;
-              if (this.moveStuckTimer > 0.55) {
+              if (this.moveStuckTimer > 0.5) {
                 this.tryBreachEscape(pdx, pdz, world);
                 this.moveStuckTimer = 0;
+                this.pathReplanCooldown = 0;
               }
             } else {
               this.moveStuckTimer = 0;
             }
             this.group.rotation.y = lerpAngle(
               this.group.rotation.y,
-              Math.atan2(pdx, pdz),
-              dt * 10
+              Math.atan2(aimX, aimZ),
+              dt * 11
             );
           } else {
             this.group.rotation.y = lerpAngle(
@@ -1854,7 +2351,7 @@ export class CompanionActor {
               this.curiousLookYaw = (Math.random() - 0.5) * 0.65;
               this.curiousLookPitch = (Math.random() - 0.5) * 0.22;
             } else {
-              const speed = 4.0 * this.movementSpeedMultiplier;
+              const speed = 4.6 * this.movementSpeedMultiplier;
               const stepDist = Math.min(rDist, speed * dt);
               const moved = this.smartSteerMove(rdx, rdz, stepDist, world, playerPos);
               isWalking = moved;
@@ -1945,9 +2442,10 @@ export class CompanionActor {
       const dz = headStep.z - this.group.position.z;
       const dist = Math.hypot(dx, dz);
 
-      if (dist < 0.48) {
+      if (dist < 0.7) {
         this.moveStuckTimer = 0;
         this.progressProbeTimer = 0;
+        this.activePath.length = 0;
         this.queue.shift();
         if (this.queue.length === 0 && !this.isThinking) {
           const idleLabel =
@@ -1961,12 +2459,19 @@ export class CompanionActor {
           this.emitStatus(false, idleLabel, 1);
         }
       } else {
-        const speed = 8.8 * this.movementSpeedMultiplier;
+        const speed = 13.0 * this.movementSpeedMultiplier;
         const stepDist = Math.min(dist, speed * dt);
-        const moved = this.smartSteerMove(dx, dz, stepDist, world, playerPos);
+        const { moved, aimX, aimZ } = this.moveAlongPathOrSteer(
+          headStep.x,
+          headStep.z,
+          stepDist,
+          0.6,
+          world,
+          playerPos
+        );
         isWalking = moved;
         this.progressProbeTimer += dt;
-        if (this.progressProbeTimer >= 0.65) {
+        if (this.progressProbeTimer >= 0.55) {
           const span = Math.hypot(
             this.group.position.x - this.progressProbeX,
             this.group.position.z - this.progressProbeZ
@@ -1974,30 +2479,34 @@ export class CompanionActor {
           this.progressProbeX = this.group.position.x;
           this.progressProbeZ = this.group.position.z;
           this.progressProbeTimer = 0;
-          if (span < 0.22) {
+          if (span < 0.25) {
             this.wallFollowSign = this.wallFollowSign === 1 ? -1 : 1;
-            this.moveStuckTimer += 0.55;
+            this.activePath.length = 0;
+            this.pathReplanCooldown = 0;
+            this.moveStuckTimer += 0.5;
           }
         }
         if (!moved) {
           this.moveStuckTimer += dt;
-          if (this.moveStuckTimer > 0.45 && this.breachAttempts < 5) {
+          if (this.moveStuckTimer > 0.4 && this.breachAttempts < 6) {
             if (this.tryBreachEscape(dx, dz, world)) {
               this.breachAttempts++;
               this.moveStuckTimer = 0;
+              this.pathReplanCooldown = 0;
             }
           }
-          if (this.moveStuckTimer > 2.2) {
+          if (this.moveStuckTimer > 2.4) {
             this.moveStuckTimer = 0;
             this.breachAttempts = 0;
+            this.activePath.length = 0;
             this.queue.shift();
           }
         } else {
           this.moveStuckTimer = 0;
           this.breachAttempts = 0;
         }
-        const targetYaw = Math.atan2(dx, dz);
-        this.group.rotation.y = lerpAngle(this.group.rotation.y, targetYaw, dt * 11);
+        const targetYaw = Math.atan2(aimX, aimZ);
+        this.group.rotation.y = lerpAngle(this.group.rotation.y, targetYaw, dt * 13);
       }
     } else if (headStep.kind === 'use_switch' || headStep.kind === 'pick_up' || headStep.kind === 'drop_item') {
       const tx = headStep.x;
@@ -2007,16 +2516,24 @@ export class CompanionActor {
       const dz = tz - this.group.position.z;
       const dist = Math.hypot(dx, dz);
 
-      if (dist > 4.2 && !this.approachBlocked) {
-        const speed = 7.25 * this.movementSpeedMultiplier;
-        const stepDist = Math.min(dist - 2.2, speed * dt);
-        const moved = this.smartSteerMove(dx, dz, stepDist, world, playerPos);
+      if (dist > 6.5 && !this.approachBlocked) {
+        const speed = 12.2 * this.movementSpeedMultiplier;
+        const stepDist = Math.min(dist - 3.5, speed * dt);
+        const { moved, aimX, aimZ } = this.moveAlongPathOrSteer(
+          tx,
+          tz,
+          stepDist,
+          5.0,
+          world,
+          playerPos
+        );
         isWalking = moved;
         this.moveStuckTimer = moved ? 0 : this.moveStuckTimer + dt;
-        if (this.moveStuckTimer > 0.5 && this.breachAttempts < 4) {
+        if (this.moveStuckTimer > 0.45 && this.breachAttempts < 5) {
           if (this.tryBreachEscape(dx, dz, world)) {
             this.breachAttempts++;
             this.moveStuckTimer = 0;
+            this.pathReplanCooldown = 0;
           }
         }
         if (this.moveStuckTimer > 2.0) {
@@ -2024,12 +2541,13 @@ export class CompanionActor {
           this.moveStuckTimer = 0;
           this.breachAttempts = 0;
         }
-        this.group.rotation.y = lerpAngle(this.group.rotation.y, Math.atan2(dx, dz), dt * 11);
+        this.group.rotation.y = lerpAngle(this.group.rotation.y, Math.atan2(aimX, aimZ), dt * 12);
       } else {
         this.group.rotation.y = lerpAngle(this.group.rotation.y, Math.atan2(dx, dz), dt * 14);
         this.queue.shift();
         this.approachBlocked = false;
         this.moveStuckTimer = 0;
+        this.activePath.length = 0;
         this.swingTimer = 0.18;
         if (headStep.kind === 'use_switch') {
           const res = this.onUseBlock?.(tx, ty, tz);
@@ -2058,16 +2576,24 @@ export class CompanionActor {
       const dx = tx - this.group.position.x;
       const dz = tz - this.group.position.z;
       const dist = Math.hypot(dx, dz);
-      if (dist > 5.0 && !this.approachBlocked) {
-        const speed = 7.25 * this.movementSpeedMultiplier;
-        const stepDist = Math.min(dist - 3.2, speed * dt);
-        const moved = this.smartSteerMove(dx, dz, stepDist, world, playerPos);
+      if (dist > 7.5 && !this.approachBlocked) {
+        const speed = 12.2 * this.movementSpeedMultiplier;
+        const stepDist = Math.min(dist - 4.0, speed * dt);
+        const { moved, aimX, aimZ } = this.moveAlongPathOrSteer(
+          tx,
+          tz,
+          stepDist,
+          6.0,
+          world,
+          playerPos
+        );
         isWalking = moved;
         this.moveStuckTimer = moved ? 0 : this.moveStuckTimer + dt;
-        if (this.moveStuckTimer > 0.5 && this.breachAttempts < 4) {
+        if (this.moveStuckTimer > 0.45 && this.breachAttempts < 5) {
           if (this.tryBreachEscape(dx, dz, world)) {
             this.breachAttempts++;
             this.moveStuckTimer = 0;
+            this.pathReplanCooldown = 0;
           }
         }
         if (this.moveStuckTimer > 2.1) {
@@ -2076,10 +2602,12 @@ export class CompanionActor {
           this.breachAttempts = 0;
           isWalking = false;
         }
-        this.group.rotation.y = lerpAngle(this.group.rotation.y, Math.atan2(dx, dz), dt * 10);
+        this.group.rotation.y = lerpAngle(this.group.rotation.y, Math.atan2(aimX, aimZ), dt * 11);
       } else {
         this.group.rotation.y = lerpAngle(this.group.rotation.y, Math.atan2(dx, dz), dt * 12);
         this.queue.shift();
+        this.approachBlocked = false;
+        this.activePath.length = 0;
         this.swingTimer = 0.18;
         if (headStep.kind === 'spawn_invention') {
           this.onSpawnInvention?.(headStep.action);
@@ -2113,27 +2641,35 @@ export class CompanionActor {
       const flatDist = Math.hypot(dx, dz);
       this.buildTargetAimY = headStep.y;
 
-      // Realistic physical reach: companion walks near the exterior edge of the block (~5.2 blocks reach)
-      if (flatDist > 5.2 && !this.approachBlocked) {
-        const speed = 9.8 * this.movementSpeedMultiplier;
-        const stepDist = Math.min(flatDist - 2.8, speed * dt);
-        const moved = this.smartSteerMove(dx, dz, stepDist, world, playerPos);
+      // Extended physical reach (9.2 blocks horizontal) with A* pathfinding around walls
+      if (flatDist > 9.2 && !this.approachBlocked) {
+        const speed = 13.8 * this.movementSpeedMultiplier;
+        const stepDist = Math.min(flatDist - 4.8, speed * dt);
+        const { moved, aimX, aimZ } = this.moveAlongPathOrSteer(
+          headStep.x,
+          headStep.z,
+          stepDist,
+          7.2,
+          world,
+          playerPos
+        );
         isWalking = moved;
         if (!moved) {
           this.moveStuckTimer += dt;
-          if (this.moveStuckTimer > 0.45 && this.breachAttempts < 4) {
+          if (this.moveStuckTimer > 0.4 && this.breachAttempts < 5) {
             if (this.tryBreachEscape(dx, dz, world)) {
               this.breachAttempts++;
               this.moveStuckTimer = 0;
+              this.pathReplanCooldown = 0;
             }
           }
         } else {
           this.moveStuckTimer = 0;
           this.breachAttempts = 0;
         }
-        const targetYaw = Math.atan2(dx, dz);
-        this.group.rotation.y = lerpAngle(this.group.rotation.y, targetYaw, dt * 12);
-        if (this.moveStuckTimer > 2.0) {
+        const targetYaw = Math.atan2(aimX, aimZ);
+        this.group.rotation.y = lerpAngle(this.group.rotation.y, targetYaw, dt * 13);
+        if (this.moveStuckTimer > 1.8) {
           this.moveStuckTimer = 0;
           this.breachAttempts = 0;
           this.approachBlocked = true;
@@ -2144,11 +2680,11 @@ export class CompanionActor {
       if (!isWalking) {
         if (flatDist > 0.18) {
           const targetYaw = Math.atan2(dx, dz);
-          this.group.rotation.y = lerpAngle(this.group.rotation.y, targetYaw, dt * 14);
+          this.group.rotation.y = lerpAngle(this.group.rotation.y, targetYaw, dt * 15);
         }
 
-        // Realistic vertical reach: climb onto temporary scaffolding if building high overhead
-        if (headStep.y > this.group.position.y + 4.2 && !this.approachBlocked) {
+        // Extended vertical reach (7.6 blocks) with scaffold climb when building high overhead
+        if (headStep.y > this.group.position.y + 7.6 && !this.approachBlocked) {
           const curIx = Math.round(this.group.position.x);
           const curIy = Math.round(this.group.position.y);
           const curIz = Math.round(this.group.position.z);
@@ -2178,25 +2714,25 @@ export class CompanionActor {
 
         const remaining = this.queue.length;
         const speedMul = Math.max(0.4, Math.min(3.5, this.buildSpeedMultiplier));
-        // Brisk natural build cadence + adjustable speed multiplier
+        // Crisp 1.35x faster natural animated build cadence
         const baseInterval =
-          remaining > 3000
-            ? 0.008
-            : remaining > 900
-            ? 0.012
-            : remaining > 300
-            ? 0.018
-            : 0.025;
+          remaining > 2500
+            ? 0.006
+            : remaining > 750
+            ? 0.009
+            : remaining > 220
+            ? 0.013
+            : 0.018;
         const interval = baseInterval / speedMul;
         const baseMaxOps =
-          remaining > 3000
-            ? 48
-            : remaining > 900
-            ? 24
-            : remaining > 300
-            ? 10
-            : 4;
-        const maxOpsThisFrame = Math.max(1, Math.round(baseMaxOps * Math.max(0.8, speedMul)));
+          remaining > 2500
+            ? 64
+            : remaining > 750
+            ? 32
+            : remaining > 220
+            ? 14
+            : 6;
+        const maxOpsThisFrame = Math.max(1, Math.round(baseMaxOps * Math.max(0.85, speedMul)));
         this.stepTimer += dt;
 
         let changed = false;
@@ -2205,7 +2741,7 @@ export class CompanionActor {
           const step = this.queue[0];
           if (step.kind !== 'place' && step.kind !== 'remove') break;
           const sDist = Math.hypot(step.x - this.group.position.x, step.z - this.group.position.z);
-          if ((sDist > 5.4 || step.y > this.group.position.y + 4.4) && !this.approachBlocked) {
+          if ((sDist > 9.4 || step.y > this.group.position.y + 7.8) && !this.approachBlocked) {
             break;
           }
 

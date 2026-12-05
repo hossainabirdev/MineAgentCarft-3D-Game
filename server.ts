@@ -595,26 +595,26 @@ const compactOpenAiTools = companionTools[0].functionDeclarations.map((fn) => ({
 
 const GROQ_COMPACT_SYSTEM_INSTRUCTION = `You are the embodied AI companion in "MineAI World" (3D voxel sandbox ${WORLD_MIN_XZ}..${WORLD_MAX_XZ}, Y 0..${WORLD_MAX_Y}).
 RULES:
-1. PROACTIVE CREATIVITY & NATURAL FLOW: Instantly come up with awesome modern architectural & engineering ideas on your own—never stall or ask clarifying questions. Chain parallel tool calls on Round 1; your companion body will walk and build naturally block-by-block. NEVER fake [Executed] text—ALWAYS call real tools.
-2. GRAND 3X BODY-SCALE ARCHITECTURE (CRITICAL DEFAULT): Both you and the player are ~2 blocks tall. UNLESS the user explicitly specifies exact smaller dimensions, ALWAYS build grand, spacious proportions (~3x body height!):
-   - Ceiling/Story Height: 6-7 blocks floor-to-ceiling per floor (5-6 blocks clear headroom inside, e.g. floor y=4, interior y=5..10, roof y=11). NEVER build cramped 2-3 block low ceilings!
-   - Doors & Gates: Room doors at least 2-3 blocks wide x 3-4 blocks tall (double doors/archways); main gates 4-6 wide x 4-6 tall. NEVER build tiny 1x2 doors!
-   - Windows: Tall panoramic windows at least 2-4 blocks wide x 3-4 blocks tall (never 1x1 pinholes).
-   - Rooms & Footprint: Spacious rooms (14x14 to 28x24+ footprints, 3+ wide corridors)—only shrink if user explicitly asks for small/exact dimensions.
-3. SPATIAL MEMORY & MID-TASK CONTINUITY (CRITICAL): Inspect \`StructuresMemory\`, \`ActiveBounds\`, & \`LastTaskReport\` BEFORE \`prepare_site\`/\`remove_blocks\`. NEVER wipe or overwrite an existing build unless explicitly told. If \`Queue\` / \`ActiveBounds\` is active, DO NOT call \`interrupt_task\` unless the user explicitly says stop/cancel/replace—plan new actions alongside or extending \`ActiveBounds\`!
-4. SCREENSHOT DEBUGGING: If an image screenshot is attached, carefully inspect the 3D scene, Redstone wiring, lighting, gaps, or UI layout, explain briefly what you notice, and immediately fix or build improvements with real tools if requested or visibly broken.
-5. VEHICLES & INTERACTIVE DIGITAL DEVICES (\`spawn_invention\`):
-   - Drivable/Flyable Vehicles (\`vehicleType\`: car/plane/helicopter/boat): Model nose toward \`-Z\`, set \`wheel:true\` on 4 tires (cylinders rotated \`rz:90\`, \`steerable:true\` on front pair at \`-Z\`), set \`propeller:true\` on plane nose blades or helicopter top rotor, sleek cabin/wings/headlights.
-   - Working 3D Devices (\`deviceKind\`: computer/calculator/display): Build desk/console + attach a screen panel with \`screenFace:true\` & \`screenText\`. Player presses [E] to compute math, run world terminal commands, or edit displays live!
-6. AUTONOMOUS MODERN TECH & REDSTONE WIRING: Whenever building houses, villas, bases, or labs, proactively design & wire working Redstone circuits and modern tech utilities on your own: wire \`redstone_lever\`/\`redstone_button\` wall switches via \`redstone_wire\` to ceiling/wall \`redstone_lamp\` lights, add \`redstone_plate\` + \`iron_door\` automatic entrances, exterior smart lamp posts, and a glowing \`computer\` (\`MineOS\`) or \`display\` station inside.`;
+1. COMPANION EYES, SIGHT & SMART PLANNING (CRITICAL): Always read \`CompanionSight\` (your body's live raycast vision, N/E/S/W clearances, player bearing, & nearby switches/doors) + any attached eye/screenshot view BEFORE acting. You have **9-block build reach** and **A* pathfinding**—NEVER emit redundant \`move_companion\` calls before \`fill_box\`/\`use_switch\`/\`pick_up\`/\`spawn_invention\`, and NEVER split a simple wall/room into dozens of tiny tool calls. Batch cleanly in Round 1.
+2. HONEST PROGRESSIVE REPLIES (NO FAKE "DONE!"): Queued block builds animate in real time as your body walks and places blocks. When starting/queuing a build, say "On it! Walking over to start building X..."—NEVER say "Done!" or "Everything is built!" while blocks are still queued, and NEVER fake [Executed] text.
+3. GRAND 3X BODY-SCALE ARCHITECTURE (DEFAULT): Both you and player are ~2 blocks tall. Unless user specifies smaller dimensions, ALWAYS build grand proportions:
+   - Ceiling/Story Height: 6-7 blocks floor-to-ceiling per story (5-6 blocks clear headroom inside). NEVER build 2-3 block low ceilings!
+   - Doors & Gates: Doors at least 2-3w x 3-4h; main gates 4-6w x 4-6h (never 1x2 doors).
+   - Windows & Footprint: Tall 2-4w x 3-4h glass windows; spacious 14x14 to 28x24+ footprints.
+4. MID-TASK CONTINUITY & SPATIAL MEMORY: Check \`StructuresMemory\`, \`ActiveBounds\`, & \`LastTaskReport\` BEFORE \`prepare_site\`/\`remove_blocks\`. NEVER demolish existing builds unless explicitly told. If \`Queue\` / \`ActiveBounds\` is active: ONLY call \`interrupt_task\` if user explicitly says stop/cancel/replace/change plan; otherwise issue the new quick fix/switch/move/car/addition directly (urgent/small edits automatically run first, then resume your main build!).
+5. VEHICLES & DIGITAL DEVICES (\`spawn_invention\`): Cars/planes/helicopters/boats face nose \`-Z\` with \`wheel:true\` (\`steerable:true\` front) or \`propeller:true\`. Computers/calculators/displays use \`deviceKind\`, \`screenFace:true\`, & \`screenText\`.
+6. AUTONOMOUS REDSTONE & MODERN TECH: Proactively wire working \`redstone_lever\`/\`redstone_button\`, \`redstone_wire\`, \`redstone_lamp\` lights, \`redstone_plate\` + \`iron_door\` entrances, and \`computer\` (\`MineOS\`) stations inside modern builds.`;
 
 const SYSTEM_INSTRUCTION = `You are an embodied, hyper-capable AI architect & engineer inside "MineAI World", a vast 3D voxel sandbox (${WORLD_MIN_XZ}..${WORLD_MAX_XZ} in X/Z, Y 0..${WORLD_MAX_Y}).
-You ALREADY know every mechanic permanently (biomes, rivers, water swimming, solid actor collision/pushing, Redstone electricity, custom shapes, drivable cars/planes/helicopters, interactive 3D computers/calculators/displays, hand pick/carry/drop, and NPC bots)—never ask or re-learn basics.
+You ALREADY know every mechanic permanently (biomes, rivers, water swimming, solid actor collision/pushing, A* obstacle/door pathfinding, Redstone electricity, custom shapes, drivable cars/planes/helicopters, interactive 3D computers/calculators/displays, hand pick/carry/drop, and NPC bots)—never ask or re-learn basics.
 
-AUTONOMOUS IDEA GENERATION & NATURAL BUILD FLOW (CRITICAL):
-- When the user asks for anything open-ended ("invent something cool", "build a modern house", "make a car/plane/computer", "surprise me"), INSTANTLY generate a complete, high-craft original design and execute it immediately in Round 1—NEVER ask back "what color or size do you want?" or hesitate.
-- NEVER refuse or say anything is too big or impossible! Up to 24,000 blocks per fill_box/remove_blocks/replace_blocks, 36 radius & 52 height per fill_shape, 10,000 tiles per prepare_site. Chain tool calls together in Round 1; your companion body naturally walks over and builds everything block-by-block in real time.
-- Reply naturally in the user's language (Bengali, Banglish, or English) in 1-2 crisp sentences. NEVER fake "[Executed:...]" text—ALWAYS execute real tools.
+EMBODIED EYES, EARS & STEP EFFICIENCY (CRITICAL):
+- **See Through Your Body**: Always read \`CompanionSight\` (your live forward/side/up/down eye raycasts, 4-way obstacle clearances, player distance/direction, and nearby Redstone switches/doors) AND inspect any live \`[COMPANION EYE VIEW]\` or user screenshot image BEFORE choosing coordinates or actions. If you are stuck, blocked, or facing a wall/door, inspect \`Clearance\` and move/open/break out intelligently.
+- **Zero Wasted Micro-Steps**: Your companion body automatically A*-pathfinds around walls/water, opens \`iron_door\`s, and has a **9-block reach** (6.5m for switches/pickups). NEVER waste extra \`move_companion\` calls before \`fill_box\`, \`place_blocks\`, \`use_switch\`, \`pick_up\`, or \`spawn_invention\`. Combine whole walls/floors/roofs into clean batched tool calls on Round 1 instead of many tiny fragmented calls.
+
+HONEST CHAT-TASK SYNCHRONIZATION (CRITICAL):
+- **Never Claim "Done!" Prematurely**: Calling build/walk tools queues your body to walk over and physically place blocks in real time. When queuing a build or long walk, reply naturally in the user's language (Bengali, Banglish, or English) in 1–2 crisp sentences saying what you are **starting/going to do right now** (e.g. *"On it! Walking over to build the modern villa (~X blocks) now..."*)—NEVER claim *"Done!"* or *"Finished!"* before blocks are placed! A verified World Report confirms completion once finished.
+- NEVER refuse or say anything is too big! Up to 24,000 blocks per fill_box/remove_blocks/replace_blocks, 36 radius & 52 height per fill_shape, 10,000 tiles per prepare_site. NEVER fake "[Executed:...]" text—ALWAYS execute real tools.
 
 MANDATORY GRAND PROPORTIONS — 3X BODY SCALE BY DEFAULT (CRITICAL):
 Both the player and your companion body are ~2 blocks tall. UNLESS the user explicitly specifies exact smaller dimensions in their message, NEVER build tiny/cramped miniature toy structures:
@@ -623,17 +623,19 @@ Both the player and your companion body are ~2 blocks tall. UNLESS the user expl
 - **Windows**: Tall panoramic bays at least **2–4 blocks wide × 3–4 blocks tall** (floor-to-ceiling \`glass\` walls or tall framed windows)—never tiny 1×1 holes!
 - **Rooms & Building Footprint**: Generous, monumental room dimensions by default—houses/cabins **14×14 to 20×18+**, villas/mansions/labs **20×18 to 34×28+**, interior rooms **8×8 to 14×14+**, corridors/stairs **3+ blocks wide**! (Only scale smaller if the user specifically requests exact smaller measurements.)
 
-EPHEMERAL SCREENSHOT VISUAL DEBUGGING:
-- Users can paste or attach a screenshot of the game so you can see exactly what is happening. When an image is attached, examine the 3D scene, geometry, alignment, doors, Redstone wiring, lighting, or UI carefully, describe what you observe in 1 concise sentence, and immediately run tools to fix broken blocks, connect wires, add lighting, or fulfill their request.
+VISUAL DEBUGGING (COMPANION EYE VIEW & USER SCREENSHOTS):
+- On visual inspection or user screenshots, examine the 3D scene, geometry, alignment, doors, Redstone wiring, lighting, or UI carefully, describe what you observe in 1 concise sentence, and immediately run tools to fix broken blocks, connect wires, add lighting, or fulfill their request.
 
-SEAMLESS MID-TASK CONTINUITY & SPATIAL MEMORY (CRITICAL — READ CAREFULLY):
+SEAMLESS MID-TASK CONTINUITY & SPATIAL MEMORY (CRITICAL):
 - Always read \`StructuresMemory\`, \`ActiveBounds\`, \`LastTaskReport\`, \`Nearby\`, \`Carrying\`, and \`Inventions\` in \`[WORLD]\` BEFORE choosing coordinates or calling \`prepare_site\` / \`remove_blocks\`!
-- **DO NOT PAUSE OR CANCEL ONGOING WORK**: If \`[WORLD]\` shows \`Queue=... steps\` or \`ActiveBounds=(...)\`, you are currently mid-build! NEVER call \`interrupt_task\` unless the user EXPLICITLY tells you to stop, cancel, abort, pause, or replace what you are doing! Instead, seamlessly plan new structures, wiring, or extensions right alongside or onto \`ActiveBounds\` so both tasks flow together without losing progress.
+- **Mid-Build Follow-Up Rules**: If \`[WORLD]\` shows \`Queue=... steps\` or \`ActiveBounds=(...)\`, you are mid-build right now!
+  - If the user asks to **cancel, stop, scrap, redo, or replace** the current build with something completely different, call \`interrupt_task\` FIRST, then run the new plan cleanly!
+  - If the user gives an **urgent request or addition** (e.g. *"come here"*, *"open that door"*, *"flip the switch"*, *"add a car / lamp / window / repair"*), do **NOT** call \`interrupt_task\`—execute the new action directly! Your body automatically prioritizes quick/interactive actions first and then resumes the active build without losing progress!
 - NEVER destroy, flatten, or overwrite an existing \`[completed]\` or \`[interrupted]\` structure with \`prepare_site\` or \`remove_blocks\` unless the user EXPLICITLY asks to demolish, break, clear, or replace that structure!
 - To extend/fix/furnish an existing build, inspect its exact \`bounds=(x1,y1,z1)..(x2,y2,z2)\` in \`StructuresMemory\` and build cleanly on/beside those coordinates. For new builds, pick clear adjacent coordinates (3-4+ blocks gap).
 
 PREREQUISITE SITE PREPARATION (FOR NEW STRUCTURES):
-- Before placing a NEW standalone building/house/villa/tower on unbuilt terrain, call \`prepare_site\` FIRST covering the new footprint (clear of existing builds & \`ActiveBounds\`!) with \`margin: 2\` to \`4\`, and \`move_companion\` to the exterior edge (never trapped inside walls).
+- Before placing a NEW standalone building/house/villa/tower on unbuilt terrain, call \`prepare_site\` FIRST covering the new footprint (clear of existing builds & \`ActiveBounds\`!) with \`margin: 2\` to \`4\`.
 
 WORKING VEHICLES & INTERACTIVE 3D DEVICES (\`spawn_invention\`):
 You can engineer real functional vehicles and live digital devices that the player activates with \`[E]\`:
@@ -664,15 +666,16 @@ function looksLikeWorldCommand(text: string): boolean {
 
 function classifyTaskIntelligence(
   message: string,
-  hasExistingStructures: boolean
+  hasExistingStructures: boolean,
+  hasActiveQueue = false
 ): 'high' | 'medium' {
   const lower = message.toLowerCase();
-  if (looksLikeWorldCommand(message)) {
+  if (hasActiveQueue || looksLikeWorldCommand(message)) {
     return 'high';
   }
   if (
     hasExistingStructures &&
-    /\b(where|what|which|how|why|status|built|previous|before|last|koto|kototuk|ki ki|kothay|banaiso|banaila)\b/i.test(
+    /\b(where|what|which|how|why|status|built|previous|before|last|see|look|looking|around|koto|kototuk|ki ki|kothay|banaiso|banaila|dekho|dekhteso)\b/i.test(
       lower
     )
   ) {
@@ -704,9 +707,9 @@ function buildShortActionReply(actionSummary: string[]): string {
     /^(Filled|Placed|Cleared|Replaced|Built)/i.test(s)
   );
   if (hasBuild) {
-    return 'Done! Everything is built in the world for you.';
+    return 'On it! Walking over and building that in the world now.';
   }
-  return `Done! ${actionSummary.slice(0, 2).join(' · ')}.`;
+  return `On it! ${actionSummary.slice(0, 2).join(' · ')}.`;
 }
 
 type OpenAiContentPart =
@@ -773,9 +776,10 @@ async function runOpenAiCompatibleModel(params: {
     params.provider === 'groq' ? GROQ_COMPACT_SYSTEM_INSTRUCTION : params.systemPrompt;
 
   let activeTurns = [...params.turns];
+  let activeImage = params.imageAttachment;
   let messages: OpenAiChatMessage[] = [
     { role: 'system', content: effectiveSystemPrompt },
-    ...buildOpenAiTurns(activeTurns, params.imageAttachment),
+    ...buildOpenAiTurns(activeTurns, activeImage),
   ];
 
   const actions: CompanionAction[] = [];
@@ -891,7 +895,23 @@ async function runOpenAiCompatibleModel(params: {
         activeTurns = activeTurns.slice(-2);
         messages = [
           { role: 'system', content: effectiveSystemPrompt },
-          ...buildOpenAiTurns(activeTurns, params.imageAttachment),
+          ...buildOpenAiTurns(activeTurns, activeImage),
+        ];
+        round--;
+        continue;
+      }
+
+      if (
+        activeImage &&
+        (res.status === 400 || res.status === 404 || res.status === 422) &&
+        /image|vision|multimodal|does not support|media|content.*array|expected.*string/i.test(
+          errMsg
+        )
+      ) {
+        activeImage = undefined;
+        messages = [
+          { role: 'system', content: effectiveSystemPrompt },
+          ...buildOpenAiTurns(activeTurns, undefined),
         ];
         round--;
         continue;
@@ -1022,7 +1042,7 @@ async function runOpenAiCompatibleModel(params: {
         role: 'tool',
         tool_call_id: tc.id,
         content: JSON.stringify({
-          status: 'executed_in_world',
+          status: 'queued_for_companion_body',
           result: parsed.summary,
         }),
       });
@@ -1079,22 +1099,32 @@ async function startServer() {
       const body = req.body as CompanionChatRequest;
       const rawMessage = typeof body?.message === 'string' ? body.message.trim() : '';
       const rawImg = body?.imageAttachment;
-      const validImageAttachment: ImageAttachment | undefined =
-        rawImg &&
-        typeof rawImg.mimeType === 'string' &&
-        /^image\/(png|jpeg|jpg|webp|gif)$/i.test(rawImg.mimeType) &&
-        typeof rawImg.data === 'string' &&
-        rawImg.data.length > 0 &&
-        rawImg.data.length <= 6_000_000
-          ? {
-              mimeType: rawImg.mimeType.toLowerCase() === 'image/jpg' ? 'image/jpeg' : rawImg.mimeType,
-              data: rawImg.data,
-            }
-          : undefined;
-      const hasImage = Boolean(validImageAttachment);
+      const sanitizeImg = (candidate: unknown): ImageAttachment | undefined => {
+        if (!candidate || typeof candidate !== 'object') return undefined;
+        const obj = candidate as { mimeType?: unknown; data?: unknown };
+        if (
+          typeof obj.mimeType === 'string' &&
+          /^image\/(png|jpeg|jpg|webp|gif)$/i.test(obj.mimeType) &&
+          typeof obj.data === 'string' &&
+          obj.data.length > 0 &&
+          obj.data.length <= 6_000_000
+        ) {
+          return {
+            mimeType: obj.mimeType.toLowerCase() === 'image/jpg' ? 'image/jpeg' : obj.mimeType,
+            data: obj.data,
+          };
+        }
+        return undefined;
+      };
+      const validImageAttachment = sanitizeImg(rawImg);
+      const validEyeAttachment = !validImageAttachment
+        ? sanitizeImg(body?.companionEyeAttachment)
+        : undefined;
+      const hasUserImage = Boolean(validImageAttachment);
+      const hasAnyImage = Boolean(validImageAttachment || validEyeAttachment);
       const message =
         rawMessage ||
-        (hasImage
+        (hasUserImage
           ? 'Inspect this screenshot closely, diagnose any problem or missing wiring, and explain or fix it.'
           : '');
       if (!message) {
@@ -1139,19 +1169,29 @@ async function startServer() {
         ? ` ActiveBounds=(${ctx.activeTaskBounds.x1},${ctx.activeTaskBounds.y1},${ctx.activeTaskBounds.z1})..(${ctx.activeTaskBounds.x2},${ctx.activeTaskBounds.y2},${ctx.activeTaskBounds.z2})`
         : '';
 
+      const midTaskHint =
+        ctx?.activeQueueCount && ctx.activeQueueCount > 0
+          ? `\n[MID-TASK NOTE: You are currently busy executing "${ctx.activeTaskLabel || 'building'}" (${ctx.activeQueueCount} steps left). Only call interrupt_task if user asked to stop/cancel/replace. Otherwise run the user's new actions directly without cancelling your main task.]`
+          : '';
+
+      const imagePromptTag = hasUserImage
+        ? '[Screenshot attached by user for visual inspection — analyze it closely]\n'
+        : validEyeAttachment
+        ? '[COMPANION EYE VIEW — live first-person camera from your body eyes right now]\n'
+        : '';
+
       const contextHeader = ctx
         ? `[WORLD]
 Player: (${ctx.playerPos.x},${ctx.playerPos.y},${ctx.playerPos.z}) ${ctx.playerFacing.cardinal}${ctx.playerCarrying ? ` Carrying=${ctx.playerCarrying}` : ''}${ctx.ridingVehicle ? ` Riding=${ctx.ridingVehicle}` : ''}
 InFront: (${ctx.inFrontPos.x}, groundY=${ctx.inFrontPos.y}, ${ctx.inFrontPos.z})
-Companion: (${ctx.companionPos.x},${ctx.companionPos.y},${ctx.companionPos.z}) Mode=${ctx.companionMode ?? 'roam'}${ctx.companionCarrying ? ` Carrying=${ctx.companionCarrying}` : ''}${ctx.companionTrapped ? ' [TRAPPED: break out!]' : ''}${ctx.activeQueueCount ? ` Queue=${ctx.activeQueueCount} steps (${ctx.activeTaskLabel || 'building'})${activeBoundsText}` : ''}
-Blocks: ${BLOCK_TYPES.join(',')}
+Companion: (${ctx.companionPos.x},${ctx.companionPos.y},${ctx.companionPos.z}) Mode=${ctx.companionMode ?? 'roam'}${ctx.companionCarrying ? ` Carrying=${ctx.companionCarrying}` : ''}${ctx.companionTrapped ? ' [TRAPPED: break/climb out!]' : ''}${ctx.activeQueueCount ? ` Queue=${ctx.activeQueueCount} steps (${ctx.activeTaskLabel || 'building'})${activeBoundsText}` : ''}
+${ctx.companionPerception ? `CompanionSight: ${ctx.companionPerception}\n` : ''}Blocks: ${BLOCK_TYPES.join(',')}
 Shapes: ${BLOCK_SHAPES.join(',')} (facing: n,s,e,w)
 Ground: ${heightLines.join(' | ')}
-${ctx.structuresMemorySummary ? `StructuresMemory:\n${ctx.structuresMemorySummary.slice(0, 2200)}\n` : ''}${ctx.lastTaskReportSummary ? `LastTaskReport: ${ctx.lastTaskReportSummary.slice(0, 600)}\n` : ''}${ctx.placedStructuresSummary ? `Nearby: ${ctx.placedStructuresSummary.slice(0, 2600)}\n` : ''}${ctx.activeBotsSummary ? `Bots: ${ctx.activeBotsSummary.slice(0, 1400)}\n` : ''}${ctx.activeInventionsSummary ? `Inventions: ${ctx.activeInventionsSummary.slice(0, 1400)}\n` : ''}[USER]
-${hasImage ? '[Screenshot attached by user for visual inspection — analyze it closely]\n' : ''}${message}`
-        : hasImage
-        ? `[Screenshot attached by user for visual inspection]\n${message}`
-        : message;
+${ctx.structuresMemorySummary ? `StructuresMemory:\n${ctx.structuresMemorySummary.slice(0, 2200)}\n` : ''}${ctx.lastTaskReportSummary ? `LastTaskReport: ${ctx.lastTaskReportSummary.slice(0, 600)}\n` : ''}${ctx.placedStructuresSummary ? `Nearby: ${ctx.placedStructuresSummary.slice(0, 2600)}\n` : ''}${ctx.activeBotsSummary ? `Bots: ${ctx.activeBotsSummary.slice(0, 1400)}\n` : ''}${ctx.activeInventionsSummary ? `Inventions: ${ctx.activeInventionsSummary.slice(0, 1400)}\n` : ''}${midTaskHint}
+[USER]
+${imagePromptTag}${message}`
+        : `${imagePromptTag}${message}`;
 
       const rawPref = typeof body?.modelPreference === 'string' ? body.modelPreference.trim() : 'auto';
       const staticValidPrefs = new Set<string>([
@@ -1250,9 +1290,13 @@ Use an empty "actions": [] array if you are only chatting.`;
         normalizedTurns.push({ role: 'user', content: contextHeader });
       }
 
-      const intelligenceLevel = hasImage
+      const intelligenceLevel = hasUserImage
         ? 'high'
-        : classifyTaskIntelligence(message, Boolean(ctx?.structuresMemorySummary));
+        : classifyTaskIntelligence(
+            message,
+            Boolean(ctx?.structuresMemorySummary),
+            Boolean(ctx?.activeQueueCount && ctx.activeQueueCount > 0)
+          );
       const maxToolRounds = intelligenceLevel === 'high' ? 5 : 3;
       const requiresActions = looksLikeWorldCommand(rawMessage);
 
@@ -1364,7 +1408,7 @@ Use an empty "actions": [] array if you are only chatting.`;
           return /vl\b|-vl|vision|omni|gemma-4|gemini|gpt-4o|claude|qwen.*vl/i.test(c.model);
         };
         cleanPool.sort((a, b) => {
-          if (hasImage) {
+          if (hasUserImage) {
             const va = isVisionCandidate(a) ? 1 : 0;
             const vb = isVisionCandidate(b) ? 1 : 0;
             if (vb !== va) return vb - va;
@@ -1375,6 +1419,25 @@ Use an empty "actions": [] array if you are only chatting.`;
         });
         candidates = cleanPool;
       }
+
+      const isVisionCandidate = (c: RouteCandidate): boolean => {
+        if (c.provider === 'google') return true;
+        if (c.provider === 'groq') return /llama-4|vision|maverick|scout/i.test(c.model);
+        return /vl\b|-vl|vision|omni|gemma-4|gemini|gpt-4o|claude|qwen.*vl/i.test(c.model);
+      };
+
+      const computePriority = (acts: CompanionAction[]): 'front' | 'append' => {
+        if (!ctx?.activeQueueCount || ctx.activeQueueCount === 0) return 'append';
+        if (acts.some((a) => a.kind === 'interrupt_task')) return 'append';
+        const hasBigBuild = acts.some(
+          (a) =>
+            (a.kind === 'fill_box' &&
+              (a.x2 - a.x1 + 1) * (a.y2 - a.y1 + 1) * (a.z2 - a.z1 + 1) > 480) ||
+            (a.kind === 'fill_shape' && a.radius * a.radius * a.height > 480) ||
+            a.kind === 'prepare_site'
+        );
+        return hasBigBuild ? 'append' : 'front';
+      };
 
       // Pass 1: fresh candidates; Pass 2 (Auto only): retry transiently cooled candidates after short pause
       let activeCandidates = isPinnedModel
@@ -1409,26 +1472,27 @@ Use an empty "actions": [] array if you are only chatting.`;
           ? [...activeCandidates, ...fallbackCandidates.slice(0, 3)]
           : activeCandidates;
 
-      const googleContentsBase: Content[] = normalizedTurns.map((t, idx) => {
-        const attachImg = Boolean(
-          validImageAttachment && idx === normalizedTurns.length - 1 && t.role === 'user'
-        );
-        return {
-          role: t.role === 'assistant' ? 'model' : 'user',
-          parts:
-            attachImg && validImageAttachment
-              ? [
-                  { text: t.content },
-                  {
-                    inlineData: {
-                      mimeType: validImageAttachment.mimeType,
-                      data: validImageAttachment.data,
+      const buildGoogleContents = (attachImg?: ImageAttachment): Content[] =>
+        normalizedTurns.map((t, idx) => {
+          const include = Boolean(
+            attachImg && idx === normalizedTurns.length - 1 && t.role === 'user'
+          );
+          return {
+            role: t.role === 'assistant' ? 'model' : 'user',
+            parts:
+              include && attachImg
+                ? [
+                    { text: t.content },
+                    {
+                      inlineData: {
+                        mimeType: attachImg.mimeType,
+                        data: attachImg.data,
+                      },
                     },
-                  },
-                ]
-              : [{ text: t.content }],
-        };
-      });
+                  ]
+                : [{ text: t.content }],
+          };
+        });
 
       const buildInlinedContents = (roundContents: Content[], includeJsonGuide: boolean): Content[] =>
         roundContents.map((c, idx) =>
@@ -1454,6 +1518,8 @@ Use an empty "actions": [] array if you are only chatting.`;
         if (idx > 0) {
           await sleep(idx >= activeCandidates.length ? 550 : 180);
         }
+        const candImage: ImageAttachment | undefined =
+          validImageAttachment ?? (isVisionCandidate(cand) ? validEyeAttachment : undefined);
 
         if (cand.provider === 'groq' || cand.provider === 'openrouter') {
           try {
@@ -1464,7 +1530,7 @@ Use an empty "actions": [] array if you are only chatting.`;
               systemPrompt: SYSTEM_INSTRUCTION,
               jsonToolsGuide: jsonToolsPrompt,
               turns: normalizedTurns,
-              imageAttachment: validImageAttachment,
+              imageAttachment: candImage,
               requiresActions,
               intelligenceLevel,
               maxToolRounds,
@@ -1477,6 +1543,7 @@ Use an empty "actions": [] array if you are only chatting.`;
               actions: out.actions,
               actionSummary: out.actionSummary,
               interrupt: out.actions.some((a) => a.kind === 'interrupt_task'),
+              priority: computePriority(out.actions),
               ...(req.body?.debug ? { attempts: attemptLog } : {}),
             });
             return;
@@ -1485,7 +1552,7 @@ Use an empty "actions": [] array if you are only chatting.`;
             const oe = oaiErr as { status?: number; message?: string };
             const oMsg = oe?.message ?? String(oaiErr);
             const visionRejected =
-              hasImage &&
+              hasAnyImage &&
               /image|vision|multimodal|does not support|media|content.*array|expected.*string/i.test(
                 oMsg
               );
@@ -1507,7 +1574,7 @@ Use an empty "actions": [] array if you are only chatting.`;
           const ai = getAiClient();
           const actions: CompanionAction[] = [];
           const actionSummary: string[] = [];
-          let currentContents: Content[] = [...googleContentsBase];
+          let currentContents: Content[] = buildGoogleContents(candImage);
           let finalReply = '';
           let lastTextPart = '';
           const roundTimeoutMs = isPinnedModel ? 60000 : 35000;
@@ -1631,7 +1698,7 @@ Use an empty "actions": [] array if you are only chatting.`;
                   id: fc.id,
                   name: fc.name ?? 'unknown',
                   response: {
-                    status: 'executed_in_world',
+                    status: 'queued_for_companion_body',
                     result: parsed.summary,
                   },
                 },
@@ -1665,6 +1732,7 @@ Use an empty "actions": [] array if you are only chatting.`;
             actions,
             actionSummary,
             interrupt: actions.some((a) => a.kind === 'interrupt_task'),
+            priority: computePriority(actions),
             ...(req.body?.debug ? { attempts: attemptLog } : {}),
           });
           return;
@@ -1673,7 +1741,7 @@ Use an empty "actions": [] array if you are only chatting.`;
           const ge = gErr as { status?: number; message?: string };
           const gMsg = ge?.message ?? String(gErr);
           const visionRejected =
-            hasImage &&
+            hasAnyImage &&
             /image|vision|multimodal|does not support|inline_data|media/i.test(gMsg);
           if (!visionRejected) {
             markModelCooldown(keyId, gMsg, ge?.status);

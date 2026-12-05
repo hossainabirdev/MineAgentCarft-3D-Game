@@ -13,6 +13,7 @@ import {
   type CompanionAction,
   type CompanionBehaviorMode,
   type GameSettings,
+  type ImageAttachment,
   type InventionDeviceKind,
   type InventionVehicleType,
   type SerializedWorldState,
@@ -98,6 +99,10 @@ export class VoxelGameEngine {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene: THREE.Scene;
   private readonly camera: THREE.PerspectiveCamera;
+  private readonly companionEyeCamera: THREE.PerspectiveCamera;
+  private readonly companionEyeTarget: THREE.WebGLRenderTarget;
+  private companionEyeCanvas: HTMLCanvasElement | null = null;
+  private companionEyeBuffer: Uint8Array | null = null;
   private readonly isSoftwareGl: boolean;
   private readonly materialSet: BlockMaterialSet;
   public readonly world: VoxelWorld;
@@ -236,6 +241,13 @@ export class VoxelGameEngine {
     this.camera = new THREE.PerspectiveCamera(70, width / height, 0.08, 380);
     this.camera.rotation.order = 'YXZ';
     this.scene.add(this.camera);
+
+    this.companionEyeCamera = new THREE.PerspectiveCamera(84, 320 / 180, 0.12, 220);
+    this.companionEyeTarget = new THREE.WebGLRenderTarget(320, 180, {
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      format: THREE.RGBAFormat,
+    });
 
     const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
     const roomEnv = new RoomEnvironment();
@@ -1041,8 +1053,78 @@ export class VoxelGameEngine {
     }
   }
 
-  public enqueueCompanionActions(actions: CompanionAction[], options?: { interrupt?: boolean }) {
+  public enqueueCompanionActions(
+    actions: CompanionAction[],
+    options?: { interrupt?: boolean; priority?: 'front' | 'append' }
+  ) {
     this.companion.enqueueActions(actions, this.world, options);
+  }
+
+  public captureCompanionEyeImage(): ImageAttachment | null {
+    if (this.disposed) return null;
+    try {
+      const w = 320;
+      const h = 180;
+      if (!this.companionEyeCanvas) {
+        this.companionEyeCanvas = document.createElement('canvas');
+        this.companionEyeCanvas.width = w;
+        this.companionEyeCanvas.height = h;
+      }
+      if (!this.companionEyeBuffer) {
+        this.companionEyeBuffer = new Uint8Array(w * h * 4);
+      }
+
+      const pose = this.companion.getEyePose(this.playerPos);
+      this.companionEyeCamera.position.set(pose.eyeX, pose.eyeY, pose.eyeZ);
+      this.companionEyeCamera.lookAt(pose.lookX, pose.lookY, pose.lookZ);
+      this.companionEyeCamera.updateMatrixWorld();
+
+      const prevAvatarVis = this.playerAvatar.visible;
+      const prevTarget = this.renderer.getRenderTarget();
+      this.companion.setMeshesVisibleForEyeCapture(false);
+      // Show player avatar during companion eye shot so companion literally sees the player in 3D
+      this.playerAvatar.visible = true;
+
+      this.renderer.setRenderTarget(this.companionEyeTarget);
+      this.renderer.render(this.scene, this.companionEyeCamera);
+      this.renderer.readRenderTargetPixels(
+        this.companionEyeTarget,
+        0,
+        0,
+        w,
+        h,
+        this.companionEyeBuffer
+      );
+
+      this.renderer.setRenderTarget(prevTarget);
+      this.companion.setMeshesVisibleForEyeCapture(true);
+      this.playerAvatar.visible = prevAvatarVis;
+
+      const ctx = this.companionEyeCanvas.getContext('2d');
+      if (!ctx) return null;
+      const imgData = ctx.createImageData(w, h);
+      const src = this.companionEyeBuffer;
+      const dst = imgData.data;
+      // Flip WebGL bottom-up rows to standard top-down 2D canvas rows
+      for (let y = 0; y < h; y++) {
+        const srcRow = (h - 1 - y) * w * 4;
+        const dstRow = y * w * 4;
+        for (let x = 0; x < w * 4; x++) {
+          dst[dstRow + x] = src[srcRow + x];
+        }
+      }
+      ctx.putImageData(imgData, 0, 0);
+      const dataUrl = this.companionEyeCanvas.toDataURL('image/jpeg', 0.68);
+      const commaIdx = dataUrl.indexOf(',');
+      if (commaIdx < 0) return null;
+      return {
+        mimeType: 'image/jpeg',
+        data: dataUrl.slice(commaIdx + 1),
+      };
+    } catch {
+      this.companion.setMeshesVisibleForEyeCapture(true);
+      return null;
+    }
   }
 
   public getWorldContextSnapshot(): WorldContextSnapshot {
@@ -1075,6 +1157,7 @@ export class VoxelGameEngine {
       inFrontPos: { x: frontX, y: frontY, z: frontZ },
       companionPos: { x: compX, y: compY, z: compZ },
       companionTrapped: this.companion.isTrapped(this.world),
+      companionPerception: this.companion.getPerceptionSummary(this.world, this.playerPos),
       groundHeightGrid,
       placedStructuresSummary: this.world.getPlacedStructuresSummary(),
       structuresMemorySummary: this.world.getStructuresMemorySummary(),
@@ -2643,6 +2726,7 @@ export class VoxelGameEngine {
     this.particleMesh.geometry.dispose();
     (this.particleMesh.material as THREE.Material).dispose();
     this.carriedInvPreviewMat.dispose();
+    this.companionEyeTarget.dispose();
     this.renderer.dispose();
     if (canvas.parentElement === this.container) {
       this.container.removeChild(canvas);
