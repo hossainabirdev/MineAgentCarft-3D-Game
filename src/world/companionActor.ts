@@ -1,0 +1,2081 @@
+import * as THREE from 'three';
+import {
+  BLOCK_CATALOG,
+  WORLD_MAX_XZ,
+  WORLD_MAX_Y,
+  WORLD_MIN_XZ,
+  type BlockFacing,
+  type BlockShape,
+  type BlockType,
+  type CompanionAction,
+  type CompanionBehaviorMode,
+  type GestureType,
+} from '../types/game';
+import { soundEngine } from './sound';
+import { type UndoRecord, type VoxelWorld } from './voxelWorld';
+
+type QueuedStep =
+  | { kind: 'move'; x: number; z: number }
+  | {
+      kind: 'place';
+      x: number;
+      y: number;
+      z: number;
+      type: BlockType;
+      shape?: BlockShape;
+      facing?: BlockFacing;
+    }
+  | { kind: 'remove'; x: number; y: number; z: number }
+  | { kind: 'spawn_invention'; action: Extract<CompanionAction, { kind: 'spawn_invention' }> }
+  | { kind: 'spawn_bot'; action: Extract<CompanionAction, { kind: 'spawn_bot' }> }
+  | { kind: 'command_bots'; action: Extract<CompanionAction, { kind: 'command_bots' }> }
+  | { kind: 'gesture'; gesture: GestureType; targetX?: number; targetZ?: number }
+  | { kind: 'look_at_player' };
+
+function makeFaceTexture(
+  maxAnisotropy: number,
+  blinking: boolean
+): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 16;
+  c.height = 16;
+  const ctx = canvas2d(c);
+
+  // Warm stylized voxel skin
+  ctx.fillStyle = '#e7bfa0';
+  ctx.fillRect(0, 0, 16, 16);
+  // Subtle cheek warmth
+  ctx.fillStyle = '#dfa886';
+  ctx.fillRect(2, 10, 2, 1);
+  ctx.fillRect(12, 10, 2, 1);
+
+  // Dark slate hair / hood fringe
+  ctx.fillStyle = '#1e293b';
+  ctx.fillRect(0, 0, 16, 4);
+  ctx.fillRect(0, 4, 2, 3);
+  ctx.fillRect(14, 4, 2, 3);
+
+  // Sleek cyan visor trim
+  ctx.fillStyle = '#38bdf8';
+  ctx.fillRect(0, 3, 16, 1);
+
+  if (blinking) {
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(3, 8, 3, 1);
+    ctx.fillRect(10, 8, 3, 1);
+  } else {
+    // Expressive eyes
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(3, 7, 3, 2);
+    ctx.fillRect(10, 7, 3, 2);
+    ctx.fillStyle = '#10b981';
+    ctx.fillRect(4, 7, 2, 2);
+    ctx.fillRect(10, 7, 2, 2);
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(5, 7, 1, 1);
+    ctx.fillRect(11, 7, 1, 1);
+    // Eyebrows
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(3, 6, 3, 1);
+    ctx.fillRect(10, 6, 3, 1);
+  }
+
+  // Friendly smile
+  ctx.fillStyle = '#9c664d';
+  ctx.fillRect(6, 12, 4, 1);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.magFilter = THREE.NearestFilter;
+  tex.anisotropy = Math.min(4, maxAnisotropy);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function makeHeadSideTexture(maxAnisotropy: number, flip = false): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 16;
+  c.height = 16;
+  const ctx = canvas2d(c);
+
+  ctx.fillStyle = '#e7bfa0';
+  ctx.fillRect(0, 0, 16, 16);
+  ctx.fillStyle = '#1e293b';
+  ctx.fillRect(0, 0, 16, 6);
+  ctx.fillRect(flip ? 6 : 0, 6, 10, 5);
+  // Headset earcup
+  ctx.fillStyle = '#334155';
+  ctx.fillRect(6, 6, 4, 5);
+  ctx.fillStyle = '#34d399';
+  ctx.fillRect(7, 7, 2, 3);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.magFilter = THREE.NearestFilter;
+  tex.anisotropy = Math.min(4, maxAnisotropy);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function makeTunicTexture(maxAnisotropy: number, back = false): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 16;
+  c.height = 16;
+  const ctx = canvas2d(c);
+
+  ctx.fillStyle = '#1d4ed8';
+  ctx.fillRect(0, 0, 16, 16);
+  // Subtle jacket seam shading
+  ctx.fillStyle = '#1e40af';
+  ctx.fillRect(0, 0, 1, 16);
+  ctx.fillRect(15, 0, 1, 16);
+
+  if (!back) {
+    // Collar & zipper trim
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillRect(5, 0, 6, 3);
+    ctx.fillStyle = '#60a5fa';
+    ctx.fillRect(7, 3, 2, 9);
+    // Core emblem
+    ctx.fillStyle = '#34d399';
+    ctx.fillRect(6, 5, 4, 3);
+    ctx.fillStyle = '#a7f3d0';
+    ctx.fillRect(7, 6, 2, 1);
+  } else {
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillRect(4, 0, 8, 2);
+  }
+
+  // Utility belt
+  ctx.fillStyle = '#334155';
+  ctx.fillRect(0, 12, 16, 2);
+  ctx.fillStyle = '#f59e0b';
+  ctx.fillRect(6, 12, 4, 2);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.magFilter = THREE.NearestFilter;
+  tex.anisotropy = Math.min(4, maxAnisotropy);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function canvas2d(c: HTMLCanvasElement): CanvasRenderingContext2D {
+  return c.getContext('2d')!;
+}
+
+export class CompanionActor {
+  public readonly group = new THREE.Group();
+  private readonly bodyPivot = new THREE.Group();
+  public readonly headPivot = new THREE.Group();
+  private readonly leftArmPivot = new THREE.Group();
+  private readonly rightArmPivot = new THREE.Group();
+  private readonly leftLegPivot = new THREE.Group();
+  private readonly rightLegPivot = new THREE.Group();
+  private readonly heldBlockMesh: THREE.Mesh;
+  private readonly buildCursorMesh: THREE.Mesh;
+  private readonly faceMat: THREE.MeshStandardMaterial;
+  private readonly faceOpenTex: THREE.CanvasTexture;
+  private readonly faceBlinkTex: THREE.CanvasTexture;
+  private readonly beaconMat: THREE.MeshStandardMaterial;
+  private readonly companionLight: THREE.PointLight;
+  private readonly disposables: Array<{ dispose: () => void }> = [];
+
+  private queue: QueuedStep[] = [];
+  private activeUndoLog: UndoRecord[] = [];
+  private stepTimer = 0;
+  private walkPhase = 0;
+  private swingTimer = 0;
+  private activeGesture: {
+    type: GestureType;
+    timer: number;
+    duration: number;
+    targetX?: number;
+    targetZ?: number;
+  } | null = null;
+  private jumpOffset = 0;
+  private blinkTimer = 2.6;
+  private isThinking = false;
+  private totalBatchBlocks = 0;
+  private processedBatchBlocks = 0;
+  private activeBuildLabel = '';
+  private buildCenterSumX = 0;
+  private buildCenterSumY = 0;
+  private buildCenterSumZ = 0;
+  private buildCenterCount = 0;
+  private tempScaffolds: Array<{ x: number; y: number; z: number }> = [];
+  private tempBreachedBlocks: Array<{
+    x: number;
+    y: number;
+    z: number;
+    type: BlockType;
+    shape: BlockShape;
+    facing: BlockFacing;
+  }> = [];
+  private queuedCoordSet = new Set<string>();
+  private buildTargetAimY: number | null = null;
+
+  // Autonomous free-will, follow & pilot state
+  public behaviorMode: CompanionBehaviorMode = 'roam';
+  private roamTarget: { x: number; z: number } | null = null;
+  private roamTimer = 2.4;
+  private roamStuckTimer = 0;
+  private moveStuckTimer = 0;
+  private breachAttempts = 0;
+  private approachBlocked = false;
+  private curiousLookYaw = 0;
+  private curiousLookPitch = 0;
+  private lastFreeGreetAt = -20;
+  private pilotVelY = 0;
+  private pilotOnGround = true;
+  private pilotWalkingThisFrame = false;
+  private shoveYieldTimer = 0;
+  private shovedThisFrame = false;
+  private waterSplashCooldown = 0;
+
+  public onStatusChange?: (status: {
+    busy: boolean;
+    label: string;
+    progress: number;
+  }) => void;
+  public onBehaviorModeChange?: (mode: CompanionBehaviorMode) => void;
+  public onBlockEffect?: (x: number, y: number, z: number, color: string) => void;
+  public onSpawnInvention?: (action: Extract<CompanionAction, { kind: 'spawn_invention' }>) => void;
+  public onSpawnBot?: (action: Extract<CompanionAction, { kind: 'spawn_bot' }>) => void;
+  public onCommandBots?: (action: Extract<CompanionAction, { kind: 'command_bots' }>) => void;
+  public onBuildComplete?: (label: string, x: number, y: number, z: number) => void;
+  public extraCollidesAt?: (
+    px: number,
+    py: number,
+    pz: number,
+    radius: number,
+    height: number
+  ) => boolean;
+
+  constructor(scene: THREE.Scene, maxAnisotropy: number) {
+    this.faceOpenTex = makeFaceTexture(maxAnisotropy, false);
+    this.faceBlinkTex = makeFaceTexture(maxAnisotropy, true);
+    const sideRightTex = makeHeadSideTexture(maxAnisotropy, false);
+    const sideLeftTex = makeHeadSideTexture(maxAnisotropy, true);
+    const tunicFrontTex = makeTunicTexture(maxAnisotropy, false);
+    const tunicBackTex = makeTunicTexture(maxAnisotropy, true);
+    this.disposables.push(
+      this.faceOpenTex,
+      this.faceBlinkTex,
+      sideRightTex,
+      sideLeftTex,
+      tunicFrontTex,
+      tunicBackTex
+    );
+
+    const skinMat = new THREE.MeshStandardMaterial({
+      color: '#e7bfa0',
+      roughness: 0.78,
+      metalness: 0.02,
+    });
+    const hairMat = new THREE.MeshStandardMaterial({
+      color: '#1e293b',
+      roughness: 0.9,
+      metalness: 0.05,
+    });
+    this.faceMat = new THREE.MeshStandardMaterial({
+      map: this.faceOpenTex,
+      roughness: 0.72,
+    });
+    const headRightMat = new THREE.MeshStandardMaterial({
+      map: sideRightTex,
+      roughness: 0.78,
+    });
+    const headLeftMat = new THREE.MeshStandardMaterial({
+      map: sideLeftTex,
+      roughness: 0.78,
+    });
+    const tunicFrontMat = new THREE.MeshStandardMaterial({
+      map: tunicFrontTex,
+      roughness: 0.68,
+      metalness: 0.08,
+    });
+    const tunicBackMat = new THREE.MeshStandardMaterial({
+      map: tunicBackTex,
+      roughness: 0.7,
+      metalness: 0.08,
+    });
+    const tunicSolidMat = new THREE.MeshStandardMaterial({
+      color: '#1d4ed8',
+      roughness: 0.72,
+      metalness: 0.08,
+    });
+    const sleeveMat = new THREE.MeshStandardMaterial({
+      color: '#2563eb',
+      roughness: 0.7,
+    });
+    const wristbandMat = new THREE.MeshStandardMaterial({
+      color: '#38bdf8',
+      emissive: new THREE.Color('#0ea5e9'),
+      emissiveIntensity: 0.45,
+      roughness: 0.35,
+    });
+    const trouserMat = new THREE.MeshStandardMaterial({
+      color: '#1e293b',
+      roughness: 0.88,
+    });
+    const bootMat = new THREE.MeshStandardMaterial({
+      color: '#475569',
+      roughness: 0.42,
+      metalness: 0.28,
+    });
+    const soleMat = new THREE.MeshStandardMaterial({
+      color: '#0f172a',
+      roughness: 0.9,
+    });
+    const packMat = new THREE.MeshStandardMaterial({
+      color: '#d97706',
+      roughness: 0.5,
+      metalness: 0.18,
+    });
+    this.beaconMat = new THREE.MeshStandardMaterial({
+      color: '#34d399',
+      emissive: new THREE.Color('#10b981'),
+      emissiveIntensity: 0.85,
+      roughness: 0.25,
+    });
+    this.disposables.push(
+      skinMat,
+      hairMat,
+      this.faceMat,
+      headRightMat,
+      headLeftMat,
+      tunicFrontMat,
+      tunicBackMat,
+      tunicSolidMat,
+      sleeveMat,
+      wristbandMat,
+      trouserMat,
+      bootMat,
+      soleMat,
+      packMat,
+      this.beaconMat
+    );
+
+    // Body container inside group (allows hop/jump displacement cleanly)
+    this.group.add(this.bodyPivot);
+
+    // 1. Legs (pivoted at hip y = 0.72)
+    const legGeo = new THREE.BoxGeometry(0.24, 0.52, 0.24);
+    const bootGeo = new THREE.BoxGeometry(0.26, 0.14, 0.28);
+    const soleGeo = new THREE.BoxGeometry(0.27, 0.06, 0.3);
+    this.disposables.push(legGeo, bootGeo, soleGeo);
+
+    const makeLeg = (pivot: THREE.Group, offsetX: number) => {
+      pivot.position.set(offsetX, 0.72, 0);
+      const leg = new THREE.Mesh(legGeo, trouserMat);
+      leg.position.set(0, -0.26, 0);
+      leg.castShadow = true;
+      leg.receiveShadow = true;
+      const boot = new THREE.Mesh(bootGeo, bootMat);
+      boot.position.set(0, -0.59, 0.02);
+      boot.castShadow = true;
+      const sole = new THREE.Mesh(soleGeo, soleMat);
+      sole.position.set(0, -0.69, 0.02);
+      pivot.add(leg, boot, sole);
+      this.bodyPivot.add(pivot);
+    };
+    makeLeg(this.leftLegPivot, -0.13);
+    makeLeg(this.rightLegPivot, 0.13);
+
+    // 2. Torso (0.72 to 1.44)
+    const torsoGeo = new THREE.BoxGeometry(0.52, 0.72, 0.28);
+    const padGeo = new THREE.BoxGeometry(0.16, 0.1, 0.3);
+    this.disposables.push(torsoGeo, padGeo);
+    const torso = new THREE.Mesh(torsoGeo, [
+      tunicSolidMat,
+      tunicSolidMat,
+      tunicSolidMat,
+      tunicSolidMat,
+      tunicFrontMat,
+      tunicBackMat,
+    ]);
+    torso.position.set(0, 1.08, 0);
+    torso.castShadow = true;
+    torso.receiveShadow = true;
+    const padL = new THREE.Mesh(padGeo, bootMat);
+    padL.position.set(-0.32, 1.41, 0);
+    const padR = new THREE.Mesh(padGeo, bootMat);
+    padR.position.set(0.32, 1.41, 0);
+    this.bodyPivot.add(torso, padL, padR);
+
+    // 3. Builder Backpack + Beacon
+    const packGeo = new THREE.BoxGeometry(0.38, 0.44, 0.16);
+    const antennaGeo = new THREE.CylinderGeometry(0.024, 0.024, 0.24, 8);
+    const tipGeo = new THREE.BoxGeometry(0.09, 0.09, 0.09);
+    this.disposables.push(packGeo, antennaGeo, tipGeo);
+    const pack = new THREE.Mesh(packGeo, packMat);
+    pack.position.set(0, 1.1, -0.21);
+    pack.castShadow = true;
+    const antenna = new THREE.Mesh(antennaGeo, bootMat);
+    antenna.position.set(0.12, 1.42, -0.22);
+    const tip = new THREE.Mesh(tipGeo, this.beaconMat);
+    tip.position.set(0.12, 1.56, -0.22);
+    this.bodyPivot.add(pack, antenna, tip);
+
+    // Subtle localized companion light (helps at night)
+    this.companionLight = new THREE.PointLight('#6ee7b7', 0.9, 6.5, 2);
+    this.companionLight.position.set(0, 1.65, 0.2);
+    this.bodyPivot.add(this.companionLight);
+
+    // 4. Arms (pivoted at shoulders y = 1.40)
+    const upperArmGeo = new THREE.BoxGeometry(0.2, 0.38, 0.22);
+    const bandGeo = new THREE.BoxGeometry(0.21, 0.07, 0.23);
+    const handGeo = new THREE.BoxGeometry(0.18, 0.22, 0.2);
+    const heldGeo = new THREE.BoxGeometry(0.25, 0.25, 0.25);
+    const heldMat = new THREE.MeshStandardMaterial({
+      color: '#58a142',
+      roughness: 0.65,
+    });
+    this.disposables.push(upperArmGeo, bandGeo, handGeo, heldGeo, heldMat);
+
+    const makeArm = (pivot: THREE.Group, offsetX: number) => {
+      pivot.position.set(offsetX, 1.4, 0);
+      const sleeve = new THREE.Mesh(upperArmGeo, sleeveMat);
+      sleeve.position.set(0, -0.17, 0);
+      sleeve.castShadow = true;
+      const band = new THREE.Mesh(bandGeo, wristbandMat);
+      band.position.set(0, -0.39, 0);
+      const hand = new THREE.Mesh(handGeo, skinMat);
+      hand.position.set(0, -0.53, 0);
+      hand.castShadow = true;
+      pivot.add(sleeve, band, hand);
+      this.bodyPivot.add(pivot);
+    };
+    makeArm(this.leftArmPivot, -0.37);
+    makeArm(this.rightArmPivot, 0.37);
+
+    this.heldBlockMesh = new THREE.Mesh(heldGeo, heldMat);
+    this.heldBlockMesh.position.set(0, -0.62, 0.16);
+    this.heldBlockMesh.castShadow = true;
+    this.heldBlockMesh.visible = false;
+    this.rightArmPivot.add(this.heldBlockMesh);
+
+    // 5. Head (pivoted at neck y = 1.46)
+    const headGeo = new THREE.BoxGeometry(0.48, 0.48, 0.48);
+    const visorGeo = new THREE.BoxGeometry(0.52, 0.08, 0.5);
+    this.disposables.push(headGeo, visorGeo);
+    this.headPivot.position.set(0, 1.46, 0);
+    const headMesh = new THREE.Mesh(headGeo, [
+      headRightMat, // +X
+      headLeftMat,  // -X
+      hairMat,      // +Y
+      skinMat,      // -Y
+      this.faceMat, // +Z front
+      hairMat,      // -Z back
+    ]);
+    headMesh.position.set(0, 0.24, 0);
+    headMesh.castShadow = true;
+    const visor = new THREE.Mesh(visorGeo, this.beaconMat);
+    visor.position.set(0, 0.37, 0);
+    this.headPivot.add(headMesh, visor);
+    this.bodyPivot.add(this.headPivot);
+
+    // 6. Ground contact shadow disc (stays on ground even when body jumps)
+    const shadowGeo = new THREE.CircleGeometry(0.46, 20);
+    const shadowMat = new THREE.MeshBasicMaterial({
+      color: '#000000',
+      transparent: true,
+      opacity: 0.34,
+      depthWrite: false,
+    });
+    this.disposables.push(shadowGeo, shadowMat);
+    const contactShadow = new THREE.Mesh(shadowGeo, shadowMat);
+    contactShadow.rotation.x = -Math.PI / 2;
+    contactShadow.position.y = 0.02;
+    this.group.add(contactShadow);
+
+    // 7. Build cursor wireframe indicator in scene
+    const cursorGeo = new THREE.BoxGeometry(1.04, 1.04, 1.04);
+    const cursorEdges = new THREE.EdgesGeometry(cursorGeo);
+    const cursorMat = new THREE.LineBasicMaterial({
+      color: '#34d399',
+      transparent: true,
+      opacity: 0.9,
+    });
+    cursorGeo.dispose();
+    this.disposables.push(cursorEdges, cursorMat);
+    this.buildCursorMesh = new THREE.LineSegments(cursorEdges, cursorMat) as unknown as THREE.Mesh;
+    this.buildCursorMesh.visible = false;
+    scene.add(this.buildCursorMesh);
+
+    scene.add(this.group);
+  }
+
+  public spawnAt(x: number, z: number, world: VoxelWorld) {
+    const surfaceY = world.getSurfaceY(Math.round(x), Math.round(z));
+    this.group.position.set(x, surfaceY + 0.5, z);
+    this.group.rotation.y = 0;
+    this.roamTarget = null;
+  }
+
+  public setBehaviorMode(mode: CompanionBehaviorMode) {
+    this.behaviorMode = mode;
+    this.roamTarget = null;
+    this.roamTimer = 1.2;
+    this.pilotVelY = 0;
+    this.onBehaviorModeChange?.(mode);
+    if (!this.isBusy()) {
+      const label =
+        mode === 'roam'
+          ? 'Free Will'
+          : mode === 'follow'
+          ? 'Following'
+          : mode === 'pilot'
+          ? 'Manual Control'
+          : 'Ready';
+      this.emitStatus(false, label, 1);
+    }
+  }
+
+  public cycleBehaviorMode(): CompanionBehaviorMode {
+    const order: CompanionBehaviorMode[] = ['roam', 'follow', 'stay', 'pilot'];
+    const next = order[(order.indexOf(this.behaviorMode) + 1) % order.length];
+    this.setBehaviorMode(next);
+    return next;
+  }
+
+  public pilotMove(
+    dirX: number,
+    dirZ: number,
+    speed: number,
+    jumpPressed: boolean,
+    dt: number,
+    world: VoxelWorld
+  ) {
+    if (this.behaviorMode !== 'pilot' || this.queue.length > 0) return;
+    const len = Math.hypot(dirX, dirZ);
+    if (len > 0.001) {
+      const nx = dirX / len;
+      const nz = dirZ / len;
+      const moved = this.tryMoveHorizontal(nx * speed * dt, nz * speed * dt, world);
+      if (moved) {
+        this.pilotWalkingThisFrame = true;
+      }
+      this.group.rotation.y = lerpAngle(
+        this.group.rotation.y,
+        Math.atan2(nx, nz),
+        dt * 14
+      );
+    }
+    if (jumpPressed && this.pilotOnGround) {
+      this.pilotVelY = 7.4;
+      this.pilotOnGround = false;
+    }
+  }
+
+  public setThinking(thinking: boolean) {
+    this.isThinking = thinking;
+    if (thinking) {
+      this.roamTarget = null;
+      this.beaconMat.color.set('#f59e0b');
+      this.beaconMat.emissive.set('#f59e0b');
+    } else {
+      this.beaconMat.color.set('#34d399');
+      this.beaconMat.emissive.set('#10b981');
+    }
+    if (thinking && this.queue.length === 0) {
+      this.emitStatus(true, 'Thinking & planning...', 0);
+    } else if (!thinking && this.queue.length === 0) {
+      const idleLabel =
+        this.behaviorMode === 'roam'
+          ? 'Free Will'
+          : this.behaviorMode === 'follow'
+          ? 'Following'
+          : this.behaviorMode === 'pilot'
+          ? 'Manual Control'
+          : 'Ready';
+      this.emitStatus(false, idleLabel, 1);
+    }
+  }
+
+  public triggerGesture(gesture: GestureType, targetX?: number, targetZ?: number) {
+    const durMap: Record<GestureType, number> = {
+      wave: 1.5,
+      nod: 1.0,
+      celebrate: 1.6,
+      point: 1.4,
+      jump: 0.75,
+    };
+    this.activeGesture = {
+      type: gesture,
+      timer: durMap[gesture],
+      duration: durMap[gesture],
+      targetX,
+      targetZ,
+    };
+  }
+
+  private getGroundTerrainY(x: number, z: number, world: VoxelWorld): number {
+    for (let y = WORLD_MAX_Y; y >= 1; y--) {
+      const b = world.getBlock(x, y, z);
+      if (!b || !BLOCK_CATALOG[b.type].solid) continue;
+      if (!b.byAI && (b.type === 'oak_log' || b.type === 'leaves')) continue;
+      return y;
+    }
+    return 2;
+  }
+
+  public getQueueSummary(): { count: number; label: string } {
+    return {
+      count: this.queue.length,
+      label: this.activeBuildLabel || (this.queue.length > 0 ? 'working' : ''),
+    };
+  }
+
+  public enqueueActions(
+    actions: CompanionAction[],
+    world: VoxelWorld,
+    options?: { interrupt?: boolean }
+  ) {
+    if (actions.length === 0) return;
+
+    const wantsInterrupt =
+      Boolean(options?.interrupt) || actions.some((a) => a.kind === 'interrupt_task');
+    if (wantsInterrupt && this.queue.length > 0) {
+      this.cancelQueue(world, true);
+    }
+
+    this.roamTarget = null;
+    this.approachBlocked = false;
+    this.moveStuckTimer = 0;
+    this.breachAttempts = 0;
+    const newSteps: QueuedStep[] = [];
+    let blockOpsCount = 0;
+    const virtualBlocks = new Map<string, BlockType | null>();
+    const vKey = (x: number, y: number, z: number) => `${x},${y},${z}`;
+    const getVirtual = (x: number, y: number, z: number): BlockType | null => {
+      const k = vKey(x, y, z);
+      if (virtualBlocks.has(k)) return virtualBlocks.get(k) ?? null;
+      return world.getBlock(x, y, z)?.type ?? null;
+    };
+    const pushPlace = (
+      x: number,
+      y: number,
+      z: number,
+      type: BlockType,
+      shape?: BlockShape,
+      facing?: BlockFacing
+    ) => {
+      const k = vKey(x, y, z);
+      virtualBlocks.set(k, type);
+      this.queuedCoordSet.add(k);
+      newSteps.push({ kind: 'place', x, y, z, type, shape, facing });
+      this.buildCenterSumX += x;
+      this.buildCenterSumY += y;
+      this.buildCenterSumZ += z;
+      this.buildCenterCount++;
+      blockOpsCount++;
+    };
+    const pushRemove = (x: number, y: number, z: number) => {
+      const k = vKey(x, y, z);
+      virtualBlocks.set(k, null);
+      this.queuedCoordSet.add(k);
+      newSteps.push({ kind: 'remove', x, y, z });
+      blockOpsCount++;
+    };
+
+    // Auto-clear natural trees/canopies overlapping a build footprint if AI didn't call prepare_site
+    const hasExplicitSitePrep = actions.some((a) => a.kind === 'prepare_site');
+    if (!hasExplicitSitePrep) {
+      let bMinX = Infinity,
+        bMaxX = -Infinity,
+        bMinY = Infinity,
+        bMaxY = -Infinity,
+        bMinZ = Infinity,
+        bMaxZ = -Infinity;
+      for (const a of actions) {
+        if (a.kind === 'fill_box') {
+          bMinX = Math.min(bMinX, a.x1);
+          bMaxX = Math.max(bMaxX, a.x2);
+          bMinY = Math.min(bMinY, a.y1);
+          bMaxY = Math.max(bMaxY, a.y2);
+          bMinZ = Math.min(bMinZ, a.z1);
+          bMaxZ = Math.max(bMaxZ, a.z2);
+        } else if (a.kind === 'fill_shape') {
+          bMinX = Math.min(bMinX, a.cx - a.radius);
+          bMaxX = Math.max(bMaxX, a.cx + a.radius);
+          bMinY = Math.min(bMinY, a.cy);
+          bMaxY = Math.max(bMaxY, a.cy + a.height);
+          bMinZ = Math.min(bMinZ, a.cz - a.radius);
+          bMaxZ = Math.max(bMaxZ, a.cz + a.radius);
+        } else if (a.kind === 'spawn_invention') {
+          bMinX = Math.min(bMinX, a.x - 3);
+          bMaxX = Math.max(bMaxX, a.x + 3);
+          bMinY = Math.min(bMinY, 3);
+          bMaxY = Math.max(bMaxY, 10);
+          bMinZ = Math.min(bMinZ, a.z - 3);
+          bMaxZ = Math.max(bMaxZ, a.z + 3);
+        }
+      }
+      if (Number.isFinite(bMinX) && (bMaxX - bMinX + 4) * (bMaxZ - bMinZ + 4) <= 6400) {
+        const cx1 = Math.max(WORLD_MIN_XZ, bMinX - 2);
+        const cx2 = Math.min(WORLD_MAX_XZ, bMaxX + 2);
+        const cz1 = Math.max(WORLD_MIN_XZ, bMinZ - 2);
+        const cz2 = Math.min(WORLD_MAX_XZ, bMaxZ + 2);
+        const topClearY = Math.min(WORLD_MAX_Y, bMaxY + 6);
+        for (let y = topClearY; y >= Math.max(1, bMinY); y--) {
+          for (let x = cx1; x <= cx2; x++) {
+            for (let z = cz1; z <= cz2; z++) {
+              const blk = world.getBlock(x, y, z);
+              if (blk && !blk.byAI && (blk.type === 'oak_log' || blk.type === 'leaves')) {
+                pushRemove(x, y, z);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    for (const action of actions) {
+      switch (action.kind) {
+        case 'interrupt_task': {
+          break;
+        }
+        case 'prepare_site': {
+          const margin = action.margin ?? 2;
+          const px1 = Math.max(WORLD_MIN_XZ, action.x1 - margin);
+          const px2 = Math.min(WORLD_MAX_XZ, action.x2 + margin);
+          const pz1 = Math.max(WORLD_MIN_XZ, action.z1 - margin);
+          const pz2 = Math.min(WORLD_MAX_XZ, action.z2 + margin);
+
+          let targetY = action.baseY;
+          if (targetY === undefined) {
+            const samples: number[] = [];
+            for (let x = action.x1; x <= action.x2; x += 2) {
+              for (let z = action.z1; z <= action.z2; z += 2) {
+                samples.push(this.getGroundTerrainY(x, z, world));
+              }
+            }
+            samples.sort((a, b) => a - b);
+            targetY = samples.length > 0 ? samples[Math.floor(samples.length / 2)] : 3;
+          }
+          targetY = Math.max(2, Math.min(WORLD_MAX_Y - 14, targetY));
+          const surfaceType = action.surfaceType ?? 'grass';
+          if (action.description && !this.activeBuildLabel) {
+            this.activeBuildLabel = action.description;
+          }
+
+          // 1. Clear all trees, canopies, boulders, and uneven terrain bumps above targetY
+          const clearTop = Math.min(WORLD_MAX_Y, targetY + 14);
+          for (let y = clearTop; y >= targetY + 1; y--) {
+            for (let x = px1; x <= px2; x++) {
+              for (let z = pz1; z <= pz2; z++) {
+                if (getVirtual(x, y, z)) {
+                  pushRemove(x, y, z);
+                }
+              }
+            }
+          }
+          // 2. Fill a clean, level solid pad wider than the structure
+          for (let x = px1; x <= px2; x++) {
+            for (let z = pz1; z <= pz2; z++) {
+              const subY = Math.max(1, targetY - 1);
+              if (!getVirtual(x, subY, z) || getVirtual(x, subY, z) === 'water') {
+                pushPlace(x, subY, z, 'dirt', 'cube', 'n');
+              }
+              if (getVirtual(x, targetY, z) !== surfaceType) {
+                pushPlace(x, targetY, z, surfaceType, 'cube', 'n');
+              }
+            }
+          }
+          break;
+        }
+        case 'set_behavior_mode': {
+          this.setBehaviorMode(action.mode);
+          break;
+        }
+        case 'move': {
+          newSteps.push({ kind: 'move', x: action.x, z: action.z });
+          break;
+        }
+        case 'place_blocks': {
+          if (action.description && !this.activeBuildLabel) {
+            this.activeBuildLabel = action.description;
+          }
+          const sorted = [...action.blocks].sort((a, b) => a.y - b.y);
+          for (const b of sorted) {
+            pushPlace(b.x, b.y, b.z, b.type, b.shape, b.facing);
+          }
+          break;
+        }
+        case 'fill_box': {
+          if (action.description && !this.activeBuildLabel) {
+            this.activeBuildLabel = action.description;
+          }
+          const { x1, y1, z1, x2, y2, z2, type, hollow, shape, facing } = action;
+          for (let y = y1; y <= y2; y++) {
+            for (let x = x1; x <= x2; x++) {
+              for (let z = z1; z <= z2; z++) {
+                if (hollow) {
+                  const onWall =
+                    x === x1 ||
+                    x === x2 ||
+                    z === z1 ||
+                    z === z2 ||
+                    y === y1 ||
+                    y === y2;
+                  if (!onWall) continue;
+                }
+                pushPlace(x, y, z, type, shape, facing);
+              }
+            }
+          }
+          break;
+        }
+        case 'remove_blocks': {
+          const { x1, y1, z1, x2, y2, z2 } = action;
+          for (let y = y2; y >= y1; y--) {
+            for (let x = x1; x <= x2; x++) {
+              for (let z = z1; z <= z2; z++) {
+                if (getVirtual(x, y, z)) {
+                  pushRemove(x, y, z);
+                }
+              }
+            }
+          }
+          break;
+        }
+        case 'replace_blocks': {
+          const { x1, y1, z1, x2, y2, z2, fromType, toType, shape } = action;
+          for (let y = y1; y <= y2; y++) {
+            for (let x = x1; x <= x2; x++) {
+              for (let z = z1; z <= z2; z++) {
+                const existing = getVirtual(x, y, z);
+                if (!existing) continue;
+                if (fromType && existing !== fromType) continue;
+                pushPlace(x, y, z, toType, shape);
+              }
+            }
+          }
+          break;
+        }
+        case 'fill_shape': {
+          if (action.description && !this.activeBuildLabel) {
+            this.activeBuildLabel = action.description;
+          }
+          const { cx, cy, cz, radius, height, type, shape } = action;
+          const r = Math.max(1, Math.min(36, radius));
+          const h = Math.max(1, Math.min(44, height));
+          const maxY =
+            shape === 'sphere'
+              ? Math.min(WORLD_MAX_Y, cy + r)
+              : shape === 'dome'
+              ? Math.min(WORLD_MAX_Y, cy + r)
+              : Math.min(WORLD_MAX_Y, cy + h - 1);
+          const minY = shape === 'sphere' ? Math.max(1, cy - r) : Math.max(1, cy);
+
+          for (let y = minY; y <= maxY; y++) {
+            for (let dx = -r; dx <= r; dx++) {
+              for (let dz = -r; dz <= r; dz++) {
+                const x = cx + dx;
+                const z = cz + dz;
+                if (
+                  x < WORLD_MIN_XZ ||
+                  x > WORLD_MAX_XZ ||
+                  z < WORLD_MIN_XZ ||
+                  z > WORLD_MAX_XZ
+                ) {
+                  continue;
+                }
+                const distXZ = Math.hypot(dx, dz);
+                let include = false;
+
+                if (shape === 'cylinder') {
+                  include = distXZ <= r + 0.35;
+                } else if (shape === 'hollow_cylinder') {
+                  include = distXZ <= r + 0.35 && distXZ >= r - 0.85;
+                } else if (shape === 'cone') {
+                  const progress = h > 1 ? (y - cy) / (h - 1) : 0;
+                  const layerR = Math.max(0.4, r * (1 - progress));
+                  include = distXZ <= layerR + 0.35;
+                } else if (shape === 'dome') {
+                  const dy = y - cy;
+                  const d3 = Math.hypot(dx, dy, dz);
+                  include = dy >= 0 && d3 <= r + 0.35 && d3 >= r - 1.0;
+                } else if (shape === 'sphere') {
+                  const dy = y - cy;
+                  const d3 = Math.hypot(dx, dy, dz);
+                  include = d3 <= r + 0.35;
+                }
+
+                if (include) {
+                  pushPlace(x, y, z, type);
+                }
+              }
+            }
+          }
+          break;
+        }
+        case 'spawn_invention': {
+          newSteps.push({ kind: 'spawn_invention', action });
+          break;
+        }
+        case 'spawn_bot': {
+          newSteps.push({ kind: 'spawn_bot', action });
+          break;
+        }
+        case 'command_bots': {
+          newSteps.push({ kind: 'command_bots', action });
+          break;
+        }
+        case 'look_at_player': {
+          newSteps.push({ kind: 'look_at_player' });
+          break;
+        }
+        case 'gesture': {
+          newSteps.push({
+            kind: 'gesture',
+            gesture: action.gesture,
+            targetX: action.targetX,
+            targetZ: action.targetZ,
+          });
+          break;
+        }
+        case 'wave': {
+          newSteps.push({ kind: 'gesture', gesture: 'wave' });
+          break;
+        }
+      }
+    }
+
+    if (newSteps.length > 0) {
+      this.queue.push(...newSteps);
+      this.totalBatchBlocks += blockOpsCount;
+      this.emitStatus(
+        true,
+        blockOpsCount > 0 ? `Building (${blockOpsCount} blocks)` : 'Working',
+        0
+      );
+    }
+  }
+
+  private cleanupScaffolds(world: VoxelWorld) {
+    if (this.tempScaffolds.length === 0) return;
+    let removed = false;
+    for (let i = this.tempScaffolds.length - 1; i >= 0; i--) {
+      const s = this.tempScaffolds[i];
+      if (!this.queuedCoordSet.has(`${s.x},${s.y},${s.z}`)) {
+        if (world.removeBlock(s.x, s.y, s.z)) {
+          removed = true;
+        }
+      }
+    }
+    this.tempScaffolds.length = 0;
+    if (removed) {
+      world.syncMeshes();
+    }
+  }
+
+  public cancelQueue(world: VoxelWorld, silent = false) {
+    this.queue.length = 0;
+    this.buildCursorMesh.visible = false;
+    this.heldBlockMesh.visible = false;
+    this.buildTargetAimY = null;
+    this.cleanupScaffolds(world);
+    this.queuedCoordSet.clear();
+    if (this.activeUndoLog.length > 0) {
+      world.pushUndoBatch(this.activeUndoLog);
+      this.activeUndoLog = [];
+    }
+    this.totalBatchBlocks = 0;
+    this.processedBatchBlocks = 0;
+    this.activeBuildLabel = '';
+    this.buildCenterCount = 0;
+    this.buildCenterSumX = 0;
+    this.buildCenterSumY = 0;
+    this.buildCenterSumZ = 0;
+    this.approachBlocked = false;
+    this.moveStuckTimer = 0;
+    this.breachAttempts = 0;
+    if (!silent) {
+      this.emitStatus(false, 'Stopped', 1);
+    }
+  }
+
+  public isBusy(): boolean {
+    return this.queue.length > 0 || this.isThinking;
+  }
+
+  private emitStatus(busy: boolean, label: string, progress: number) {
+    this.onStatusChange?.({ busy, label, progress });
+  }
+
+  private collidesAt(px: number, py: number, pz: number, world: VoxelWorld): boolean {
+    const r = 0.26;
+    const h = 1.75;
+    const minX = Math.round(px - r);
+    const maxX = Math.round(px + r);
+    const minY = Math.round(py + 0.12);
+    const maxY = Math.round(py + h - 0.08);
+    const minZ = Math.round(pz - r);
+    const maxZ = Math.round(pz + r);
+
+    for (let x = minX; x <= maxX; x++) {
+      for (let y = minY; y <= maxY; y++) {
+        for (let z = minZ; z <= maxZ; z++) {
+          if (world.isSolidAt(x, y, z)) {
+            return true;
+          }
+        }
+      }
+    }
+    if (this.extraCollidesAt?.(px, py, pz, r, h)) {
+      return true;
+    }
+    return false;
+  }
+
+  private findFloorBelow(px: number, py: number, pz: number, world: VoxelWorld): number {
+    const r = 0.24;
+    const minX = Math.round(px - r);
+    const maxX = Math.round(px + r);
+    const minZ = Math.round(pz - r);
+    const maxZ = Math.round(pz + r);
+    const startY = Math.min(WORLD_MAX_Y, Math.round(py - 0.2));
+    for (let y = startY; y >= 0; y--) {
+      for (let x = minX; x <= maxX; x++) {
+        for (let z = minZ; z <= maxZ; z++) {
+          if (world.isSolidAt(x, y, z)) {
+            return y + 0.5;
+          }
+        }
+      }
+    }
+    return 0.5;
+  }
+
+  private tryMoveHorizontal(
+    stepX: number,
+    stepZ: number,
+    world: VoxelWorld,
+    avoidPos?: THREE.Vector3
+  ): boolean {
+    let moved = false;
+    const curY = this.group.position.y;
+    const minPlayerSep = 0.76;
+    const hitsAvoid = (cx: number, cy: number, cz: number): boolean => {
+      if (!avoidPos) return false;
+      if (Math.abs(cy - avoidPos.y) >= 1.7) return false;
+      const nextDist = Math.hypot(cx - avoidPos.x, cz - avoidPos.z);
+      const curDist = Math.hypot(
+        this.group.position.x - avoidPos.x,
+        this.group.position.z - avoidPos.z
+      );
+      return nextDist < minPlayerSep && nextDist < curDist;
+    };
+
+    const nx = THREE.MathUtils.clamp(
+      this.group.position.x + stepX,
+      WORLD_MIN_XZ,
+      WORLD_MAX_XZ
+    );
+    if (!this.collidesAt(nx, curY, this.group.position.z, world) && !hitsAvoid(nx, curY, this.group.position.z)) {
+      if (Math.abs(nx - this.group.position.x) > 0.0005) moved = true;
+      this.group.position.x = nx;
+    } else if (
+      !this.collidesAt(nx, curY + 1.0, this.group.position.z, world) &&
+      !hitsAvoid(nx, curY + 1.0, this.group.position.z)
+    ) {
+      this.group.position.x = nx;
+      this.group.position.y = curY + 1.0;
+      moved = true;
+    }
+
+    const updatedY = this.group.position.y;
+    const nz = THREE.MathUtils.clamp(
+      this.group.position.z + stepZ,
+      WORLD_MIN_XZ,
+      WORLD_MAX_XZ
+    );
+    if (!this.collidesAt(this.group.position.x, updatedY, nz, world) && !hitsAvoid(this.group.position.x, updatedY, nz)) {
+      if (Math.abs(nz - this.group.position.z) > 0.0005) moved = true;
+      this.group.position.z = nz;
+    } else if (
+      !this.collidesAt(this.group.position.x, updatedY + 1.0, nz, world) &&
+      !hitsAvoid(this.group.position.x, updatedY + 1.0, nz)
+    ) {
+      this.group.position.z = nz;
+      this.group.position.y = updatedY + 1.0;
+      moved = true;
+    }
+
+    return moved;
+  }
+
+  public pushBy(
+    pushX: number,
+    pushZ: number,
+    world: VoxelWorld,
+    playerForwardX = 0,
+    playerForwardZ = 0
+  ): boolean {
+    const startX = this.group.position.x;
+    const startZ = this.group.position.z;
+    const mag = Math.hypot(pushX, pushZ);
+    if (mag < 0.0001) return false;
+
+    const nx = pushX / mag;
+    const nz = pushZ / mag;
+
+    // Slight lateral sidestep bias when bumped straight-on so companion smoothly steps aside
+    const sideDot = -nz * playerForwardX + nx * playerForwardZ;
+    const sideSign = sideDot >= 0 ? 1 : -1;
+    const lateralScale = Math.min(0.09, Math.max(0.035, mag * 0.65));
+
+    let moved = this.tryMoveHorizontal(
+      pushX + -nz * sideSign * lateralScale * 0.35,
+      pushZ + nx * sideSign * lateralScale * 0.35,
+      world
+    );
+    const actualDist = Math.hypot(
+      this.group.position.x - startX,
+      this.group.position.z - startZ
+    );
+
+    if (!moved || actualDist < mag * 0.4) {
+      const altA = this.tryMoveHorizontal(
+        -nz * sideSign * lateralScale + pushX * 0.25,
+        nx * sideSign * lateralScale + pushZ * 0.25,
+        world
+      );
+      if (altA) {
+        moved = true;
+      } else if (
+        this.tryMoveHorizontal(
+          nz * sideSign * lateralScale + pushX * 0.25,
+          -nx * sideSign * lateralScale + pushZ * 0.25,
+          world
+        )
+      ) {
+        moved = true;
+      }
+    }
+
+    if (moved) {
+      this.shoveYieldTimer = 0.45;
+      this.shovedThisFrame = true;
+      this.roamTimer = Math.max(this.roamTimer, 1.3);
+      this.walkPhase += 0.26;
+      this.curiousLookYaw = THREE.MathUtils.clamp(-sideSign * 0.28, -0.4, 0.4);
+    }
+    return moved;
+  }
+
+  public isTrapped(world: VoxelWorld): boolean {
+    const px = this.group.position.x;
+    const py = this.group.position.y;
+    const pz = this.group.position.z;
+    const dirs: Array<[number, number]> = [
+      [0.65, 0],
+      [-0.65, 0],
+      [0, 0.65],
+      [0, -0.65],
+    ];
+    for (const [dx, dz] of dirs) {
+      const canFlat = !this.collidesAt(px + dx, py, pz + dz, world);
+      const canStep = !this.collidesAt(px + dx, py + 1.0, pz + dz, world);
+      if (canFlat || canStep) return false;
+    }
+    return true;
+  }
+
+  private tryBreachEscape(dirX: number, dirZ: number, world: VoxelWorld): boolean {
+    const px = Math.round(this.group.position.x);
+    const py = Math.round(this.group.position.y);
+    const pz = Math.round(this.group.position.z);
+    const len = Math.hypot(dirX, dirZ);
+    const nx = len > 0.01 ? dirX / len : 0;
+    const nz = len > 0.01 ? dirZ / len : 1;
+
+    // Candidate escape directions: primary forward, diagonals, sides, then upward climb
+    const candidates: Array<[number, number]> = [];
+    const primaryX = Math.round(nx);
+    const primaryZ = Math.round(nz);
+    if (primaryX !== 0 || primaryZ !== 0) {
+      candidates.push([primaryX, primaryZ]);
+    }
+    if (Math.abs(nx) >= Math.abs(nz)) {
+      candidates.push([nx >= 0 ? 1 : -1, 0], [0, 1], [0, -1], [nx >= 0 ? -1 : 1, 0]);
+    } else {
+      candidates.push([0, nz >= 0 ? 1 : -1], [1, 0], [-1, 0], [0, nz >= 0 ? -1 : 1]);
+    }
+
+    let modified = false;
+    const breakIfSolid = (bx: number, by: number, bz: number) => {
+      if (by <= 0 || by > WORLD_MAX_Y) return false;
+      const existing = world.getBlock(bx, by, bz);
+      if (!existing || !BLOCK_CATALOG[existing.type].solid) return false;
+      const k = `${bx},${by},${bz}`;
+      if (world.removeBlock(bx, by, bz, this.activeUndoLog)) {
+        if (!this.queuedCoordSet.has(k) && existing.type !== 'leaves') {
+          this.tempBreachedBlocks.push({
+            x: bx,
+            y: by,
+            z: bz,
+            type: existing.type,
+            shape: existing.shape,
+            facing: existing.facing ?? 'n',
+          });
+        }
+        this.onBlockEffect?.(bx, by, bz, BLOCK_CATALOG[existing.type].color);
+        modified = true;
+        return true;
+      }
+      return false;
+    };
+
+    for (const [ox, oz] of candidates) {
+      const tx = px + ox;
+      const tz = pz + oz;
+      if (tx < WORLD_MIN_XZ || tx > WORLD_MAX_XZ || tz < WORLD_MIN_XZ || tz > WORLD_MAX_XZ) {
+        continue;
+      }
+      const brokeFeet = breakIfSolid(tx, py, tz);
+      const brokeHead = breakIfSolid(tx, py + 1, tz);
+      if (brokeFeet || brokeHead) {
+        this.swingTimer = 0.18;
+        soundEngine.playBreak();
+        world.syncMeshes();
+        return true;
+      }
+    }
+
+    // If trapped inside a sunken 1x1 hole with open sky above, place temporary scaffold under feet and climb up
+    if (
+      py + 2 <= WORLD_MAX_Y &&
+      !world.isSolidAt(px, py + 2, pz) &&
+      !world.isSolidAt(px, py + 1, pz)
+    ) {
+      if (!world.isSolidAt(px, py, pz)) {
+        if (world.setBlock(px, py, pz, 'oak_planks', true, undefined, 'cube', 'n')) {
+          this.tempScaffolds.push({ x: px, y: py, z: pz });
+          world.syncMeshes();
+          this.group.position.y = py + 0.55;
+          this.swingTimer = 0.16;
+          soundEngine.playPlace(0.2);
+          return true;
+        }
+      }
+    }
+
+    return modified;
+  }
+
+  private repairBreachedBlocks(world: VoxelWorld, playerPos: THREE.Vector3) {
+    if (this.tempBreachedBlocks.length === 0) return;
+    let changed = false;
+    for (let i = this.tempBreachedBlocks.length - 1; i >= 0; i--) {
+      const b = this.tempBreachedBlocks[i];
+      const distCompXZ = Math.hypot(this.group.position.x - b.x, this.group.position.z - b.z);
+      const distCompY = Math.abs(this.group.position.y - b.y);
+      const distPlayerXZ = Math.hypot(playerPos.x - b.x, playerPos.z - b.z);
+      const distPlayerY = Math.abs(playerPos.y - b.y);
+
+      const compClear = distCompXZ > 1.75 || distCompY > 1.9;
+      const playerClear = distPlayerXZ > 1.05 || distPlayerY > 1.9;
+      if (!compClear || !playerClear) continue;
+
+      const k = `${b.x},${b.y},${b.z}`;
+      if (!this.queuedCoordSet.has(k) && !world.isSolidAt(b.x, b.y, b.z)) {
+        if (
+          world.setBlock(
+            b.x,
+            b.y,
+            b.z,
+            b.type,
+            true,
+            this.activeUndoLog,
+            b.shape,
+            b.facing
+          )
+        ) {
+          this.swingTimer = 0.14;
+          soundEngine.playPlace(0.15);
+          this.onBlockEffect?.(b.x, b.y, b.z, BLOCK_CATALOG[b.type].color);
+          changed = true;
+        }
+      }
+      this.tempBreachedBlocks.splice(i, 1);
+    }
+    if (changed) {
+      world.syncMeshes();
+    }
+  }
+
+  public update(
+    delta: number,
+    world: VoxelWorld,
+    playerPos: THREE.Vector3,
+    elapsed: number
+  ) {
+    const dt = Math.min(delta, 0.05);
+    let isWalking = this.pilotWalkingThisFrame || this.shovedThisFrame;
+    this.pilotWalkingThisFrame = false;
+    this.shovedThisFrame = false;
+    if (this.shoveYieldTimer > 0) {
+      this.shoveYieldTimer = Math.max(0, this.shoveYieldTimer - dt);
+    }
+    if (this.waterSplashCooldown > 0) {
+      this.waterSplashCooldown = Math.max(0, this.waterSplashCooldown - dt);
+    }
+    this.repairBreachedBlocks(world, playerPos);
+
+    // Natural eye blink
+    this.blinkTimer -= dt;
+    if (this.blinkTimer <= 0) {
+      this.faceMat.map = this.faceBlinkTex;
+      if (this.blinkTimer <= -0.14) {
+        this.faceMat.map = this.faceOpenTex;
+        this.blinkTimer = 2.5 + Math.random() * 2.8;
+      }
+    }
+
+    if (this.swingTimer > 0) {
+      this.swingTimer = Math.max(0, this.swingTimer - dt);
+    }
+
+    const headStep = this.queue[0];
+    if (!headStep) {
+      this.buildCursorMesh.visible = false;
+      this.heldBlockMesh.visible = false;
+      this.buildTargetAimY = null;
+      this.cleanupScaffolds(world);
+      this.queuedCoordSet.clear();
+      if (
+        this.activeUndoLog.length > 0 ||
+        this.totalBatchBlocks > 0 ||
+        this.processedBatchBlocks > 0
+      ) {
+        if (this.activeUndoLog.length > 0) {
+          world.pushUndoBatch(this.activeUndoLog);
+          this.activeUndoLog = [];
+        }
+        if (this.buildCenterCount >= 18) {
+          this.onBuildComplete?.(
+            this.activeBuildLabel || 'structure',
+            Math.round(this.buildCenterSumX / this.buildCenterCount),
+            Math.round(this.buildCenterSumY / this.buildCenterCount),
+            Math.round(this.buildCenterSumZ / this.buildCenterCount)
+          );
+        }
+        this.totalBatchBlocks = 0;
+        this.processedBatchBlocks = 0;
+        this.activeBuildLabel = '';
+        this.buildCenterCount = 0;
+        this.buildCenterSumX = 0;
+        this.buildCenterSumY = 0;
+        this.buildCenterSumZ = 0;
+        this.approachBlocked = false;
+        this.moveStuckTimer = 0;
+        if (!this.isThinking) {
+          const doneLabel =
+            this.behaviorMode === 'roam'
+              ? 'Free Will'
+              : this.behaviorMode === 'follow'
+              ? 'Following'
+              : this.behaviorMode === 'pilot'
+              ? 'Manual Control'
+              : 'Ready';
+          this.emitStatus(false, doneLabel, 1);
+        }
+      }
+
+      const pdx = playerPos.x - this.group.position.x;
+      const pdz = playerPos.z - this.group.position.z;
+      const playerDist = Math.hypot(pdx, pdz);
+
+      if (!this.isThinking) {
+        if (this.behaviorMode === 'follow') {
+          if (playerDist > 3.8 && this.shoveYieldTimer <= 0) {
+            const speed = Math.min(6.4, 4.4 + (playerDist - 3.8) * 0.25);
+            const stepDist = Math.min(playerDist - 2.6, speed * dt);
+            let moved = this.tryMoveHorizontal(
+              (pdx / playerDist) * stepDist,
+              (pdz / playerDist) * stepDist,
+              world,
+              playerPos
+            );
+            if (!moved) {
+              moved = this.tryMoveHorizontal(
+                (-pdz / playerDist) * stepDist * 0.7,
+                (pdx / playerDist) * stepDist * 0.7,
+                world,
+                playerPos
+              );
+            }
+            isWalking = moved;
+            if (!moved) {
+              this.moveStuckTimer += dt;
+              if (this.moveStuckTimer > 0.65) {
+                this.tryBreachEscape(pdx, pdz, world);
+                this.moveStuckTimer = 0;
+              }
+            } else {
+              this.moveStuckTimer = 0;
+            }
+            this.group.rotation.y = lerpAngle(
+              this.group.rotation.y,
+              Math.atan2(pdx, pdz),
+              dt * 10
+            );
+          } else {
+            this.group.rotation.y = lerpAngle(
+              this.group.rotation.y,
+              Math.atan2(pdx, pdz),
+              dt * 4.5
+            );
+          }
+        } else if (this.behaviorMode === 'roam') {
+          if (this.roamTarget && this.shoveYieldTimer <= 0) {
+            const rdx = this.roamTarget.x - this.group.position.x;
+            const rdz = this.roamTarget.z - this.group.position.z;
+            const rDist = Math.hypot(rdx, rdz);
+            this.roamStuckTimer += dt;
+            if (rDist < 0.45 || this.roamStuckTimer > 4.5) {
+              this.roamTarget = null;
+              this.roamStuckTimer = 0;
+              this.roamTimer = 2.6 + Math.random() * 3.8;
+              this.curiousLookYaw = (Math.random() - 0.5) * 0.65;
+              this.curiousLookPitch = (Math.random() - 0.5) * 0.22;
+            } else {
+              const speed = 3.2;
+              const stepDist = Math.min(rDist, speed * dt);
+              let moved = this.tryMoveHorizontal(
+                (rdx / rDist) * stepDist,
+                (rdz / rDist) * stepDist,
+                world,
+                playerPos
+              );
+              if (!moved) {
+                moved = this.tryMoveHorizontal(
+                  (-rdz / rDist) * stepDist * 0.7,
+                  (rdx / rDist) * stepDist * 0.7,
+                  world,
+                  playerPos
+                );
+              }
+              isWalking = moved;
+              if (!moved) {
+                this.roamStuckTimer += dt * 3;
+                if (this.isTrapped(world)) {
+                  this.tryBreachEscape(rdx, rdz, world);
+                }
+              }
+              this.group.rotation.y = lerpAngle(
+                this.group.rotation.y,
+                Math.atan2(rdx, rdz),
+                dt * 7
+              );
+            }
+          } else {
+            this.roamTimer -= dt;
+            if (playerDist < 14 && (!this.activeGesture || this.activeGesture.type !== 'point')) {
+              this.group.rotation.y = lerpAngle(
+                this.group.rotation.y,
+                Math.atan2(pdx, pdz),
+                dt * 2.8
+              );
+            }
+            if (this.roamTimer <= 0) {
+              const roll = Math.random();
+              if (roll < 0.14 && playerDist < 11 && elapsed - this.lastFreeGreetAt > 18) {
+                this.lastFreeGreetAt = elapsed;
+                this.triggerGesture(Math.random() < 0.5 ? 'wave' : 'nod');
+                this.roamTimer = 3.2 + Math.random() * 3.0;
+              } else if (roll < 0.28) {
+                this.curiousLookYaw = (Math.random() - 0.5) * 0.9;
+                this.curiousLookPitch = -0.15 + Math.random() * 0.3;
+                if (Math.random() < 0.35) this.triggerGesture('jump');
+                this.roamTimer = 2.8 + Math.random() * 2.5;
+              } else {
+                this.curiousLookYaw = 0;
+                this.curiousLookPitch = 0;
+                const anchorX = playerDist > 24 ? playerPos.x : this.group.position.x;
+                const anchorZ = playerDist > 24 ? playerPos.z : this.group.position.z;
+                for (let tries = 0; tries < 8; tries++) {
+                  const angle = Math.random() * Math.PI * 2;
+                  const rad = 4 + Math.random() * 10;
+                  const candX = THREE.MathUtils.clamp(
+                    Math.round(anchorX + Math.cos(angle) * rad),
+                    WORLD_MIN_XZ + 3,
+                    WORLD_MAX_XZ - 3
+                  );
+                  const candZ = THREE.MathUtils.clamp(
+                    Math.round(anchorZ + Math.sin(angle) * rad),
+                    WORLD_MIN_XZ + 3,
+                    WORLD_MAX_XZ - 3
+                  );
+                  const surfY = world.getSurfaceY(candX, candZ);
+                  const isWater = world.getBlock(candX, 2, candZ)?.type === 'water' && surfY <= 1;
+                  if (!isWater) {
+                    this.roamTarget = { x: candX, z: candZ };
+                    this.roamStuckTimer = 0;
+                    break;
+                  }
+                }
+                this.roamTimer = 3.0 + Math.random() * 3.0;
+              }
+            }
+          }
+        } else if (this.behaviorMode === 'stay') {
+          if (playerDist < 18 && (!this.activeGesture || this.activeGesture.type !== 'point')) {
+            this.group.rotation.y = lerpAngle(
+              this.group.rotation.y,
+              Math.atan2(pdx, pdz),
+              dt * 4
+            );
+          }
+        }
+      }
+    } else if (headStep.kind === 'move') {
+      this.buildCursorMesh.visible = false;
+      this.buildTargetAimY = null;
+      const dx = headStep.x - this.group.position.x;
+      const dz = headStep.z - this.group.position.z;
+      const dist = Math.hypot(dx, dz);
+
+      if (dist < 0.4) {
+        this.moveStuckTimer = 0;
+        this.queue.shift();
+        if (this.queue.length === 0 && !this.isThinking) {
+          const idleLabel =
+            this.behaviorMode === 'roam'
+              ? 'Free Will'
+              : this.behaviorMode === 'follow'
+              ? 'Following'
+              : this.behaviorMode === 'pilot'
+              ? 'Manual Control'
+              : 'Ready';
+          this.emitStatus(false, idleLabel, 1);
+        }
+      } else {
+        const speed = 5.6;
+        const stepDist = Math.min(dist, speed * dt);
+        let moved = this.tryMoveHorizontal(
+          (dx / dist) * stepDist,
+          (dz / dist) * stepDist,
+          world,
+          playerPos
+        );
+        if (!moved) {
+          // Try gentle perpendicular sidestep around obstacle or player
+          moved = this.tryMoveHorizontal(
+            (-dz / dist) * speed * dt * 0.7,
+            (dx / dist) * speed * dt * 0.7,
+            world,
+            playerPos
+          );
+        }
+        isWalking = moved;
+        if (!moved) {
+          this.moveStuckTimer += dt;
+          if (this.moveStuckTimer > 0.5 && this.breachAttempts < 4) {
+            if (this.tryBreachEscape(dx, dz, world)) {
+              this.breachAttempts++;
+              this.moveStuckTimer = 0;
+            }
+          }
+          if (this.moveStuckTimer > 2.4) {
+            this.moveStuckTimer = 0;
+            this.breachAttempts = 0;
+            this.queue.shift();
+          }
+        } else {
+          this.moveStuckTimer = 0;
+          this.breachAttempts = 0;
+        }
+        const targetYaw = Math.atan2(dx, dz);
+        this.group.rotation.y = lerpAngle(this.group.rotation.y, targetYaw, dt * 11);
+      }
+    } else if (headStep.kind === 'spawn_invention' || headStep.kind === 'spawn_bot') {
+      const tx = headStep.action.x;
+      const tz = headStep.action.z;
+      const dx = tx - this.group.position.x;
+      const dz = tz - this.group.position.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist > 5.0 && !this.approachBlocked) {
+        const speed = 5.8;
+        const stepDist = Math.min(dist - 3.2, speed * dt);
+        const moved = this.tryMoveHorizontal(
+          (dx / dist) * stepDist,
+          (dz / dist) * stepDist,
+          world,
+          playerPos
+        );
+        isWalking = moved;
+        this.moveStuckTimer = moved ? 0 : this.moveStuckTimer + dt;
+        if (this.moveStuckTimer > 0.55 && this.breachAttempts < 4) {
+          if (this.tryBreachEscape(dx, dz, world)) {
+            this.breachAttempts++;
+            this.moveStuckTimer = 0;
+          }
+        }
+        if (this.moveStuckTimer > 2.2) {
+          this.approachBlocked = true;
+          this.moveStuckTimer = 0;
+          this.breachAttempts = 0;
+          isWalking = false;
+        }
+        this.group.rotation.y = lerpAngle(this.group.rotation.y, Math.atan2(dx, dz), dt * 10);
+      } else {
+        this.group.rotation.y = lerpAngle(this.group.rotation.y, Math.atan2(dx, dz), dt * 12);
+        this.queue.shift();
+        this.swingTimer = 0.18;
+        if (headStep.kind === 'spawn_invention') {
+          this.onSpawnInvention?.(headStep.action);
+          this.onBlockEffect?.(tx, world.getSurfaceY(tx, tz) + 1, tz, '#38bdf8');
+          this.triggerGesture('point', tx, tz);
+        } else {
+          this.onSpawnBot?.(headStep.action);
+          this.onBlockEffect?.(tx, world.getSurfaceY(tx, tz) + 1, tz, '#34d399');
+          this.triggerGesture('nod');
+        }
+        soundEngine.playChime();
+      }
+    } else if (headStep.kind === 'command_bots') {
+      this.queue.shift();
+      this.onCommandBots?.(headStep.action);
+      this.triggerGesture('point', headStep.action.x, headStep.action.z);
+    } else if (headStep.kind === 'look_at_player') {
+      const dx = playerPos.x - this.group.position.x;
+      const dz = playerPos.z - this.group.position.z;
+      this.group.rotation.y = Math.atan2(dx, dz);
+      this.queue.shift();
+    } else if (headStep.kind === 'gesture') {
+      this.triggerGesture(headStep.gesture, headStep.targetX, headStep.targetZ);
+      this.queue.shift();
+    } else if (headStep.kind === 'place' || headStep.kind === 'remove') {
+      const dx = headStep.x - this.group.position.x;
+      const dz = headStep.z - this.group.position.z;
+      const flatDist = Math.hypot(dx, dz);
+      this.buildTargetAimY = headStep.y;
+
+      // Realistic physical reach: companion walks near the exterior edge of the block (~4.4 blocks reach)
+      if (flatDist > 4.4 && !this.approachBlocked) {
+        const speed = 6.2;
+        const stepDist = Math.min(flatDist - 2.6, speed * dt);
+        let moved = this.tryMoveHorizontal(
+          (dx / flatDist) * stepDist,
+          (dz / flatDist) * stepDist,
+          world,
+          playerPos
+        );
+        if (!moved) {
+          moved = this.tryMoveHorizontal(
+            (-dz / flatDist) * speed * dt * 0.65,
+            (dx / flatDist) * speed * dt * 0.65,
+            world,
+            playerPos
+          );
+        }
+        isWalking = moved;
+        if (!moved) {
+          this.moveStuckTimer += dt;
+          if (this.moveStuckTimer > 0.5 && this.breachAttempts < 4) {
+            if (this.tryBreachEscape(dx, dz, world)) {
+              this.breachAttempts++;
+              this.moveStuckTimer = 0;
+            }
+          }
+        } else {
+          this.moveStuckTimer = 0;
+          this.breachAttempts = 0;
+        }
+        const targetYaw = Math.atan2(dx, dz);
+        this.group.rotation.y = lerpAngle(this.group.rotation.y, targetYaw, dt * 11);
+        if (this.moveStuckTimer > 2.4) {
+          this.moveStuckTimer = 0;
+          this.breachAttempts = 0;
+          this.approachBlocked = true;
+          isWalking = false;
+        }
+      }
+
+      if (!isWalking) {
+        if (flatDist > 0.18) {
+          const targetYaw = Math.atan2(dx, dz);
+          this.group.rotation.y = lerpAngle(this.group.rotation.y, targetYaw, dt * 14);
+        }
+
+        // Realistic vertical reach: climb onto temporary scaffolding if building high overhead
+        if (headStep.y > this.group.position.y + 3.2 && !this.approachBlocked) {
+          const curIx = Math.round(this.group.position.x);
+          const curIy = Math.round(this.group.position.y);
+          const curIz = Math.round(this.group.position.z);
+          if (
+            !this.queuedCoordSet.has(`${curIx},${curIy},${curIz}`) &&
+            !world.isSolidAt(curIx, curIy, curIz)
+          ) {
+            if (world.setBlock(curIx, curIy, curIz, 'oak_planks', true, undefined, 'cube', 'n')) {
+              this.tempScaffolds.push({ x: curIx, y: curIy, z: curIz });
+              world.syncMeshes();
+              this.group.position.y = curIy + 0.5;
+              this.swingTimer = 0.14;
+              soundEngine.playPlace(0.15);
+            }
+          } else {
+            // Try stepping aside to build scaffold pillar next to structure
+            const nx = curIx + (dx >= 0 ? -1 : 1);
+            const nz = curIz + (dz >= 0 ? -1 : 1);
+            if (!world.isSolidAt(nx, curIy, curIz) && !this.queuedCoordSet.has(`${nx},${curIy},${curIz}`)) {
+              this.group.position.x = nx;
+            } else if (!world.isSolidAt(curIx, curIy, nz) && !this.queuedCoordSet.has(`${curIx},${curIy},${nz}`)) {
+              this.group.position.z = nz;
+            } else {
+              this.group.position.y = Math.min(WORLD_MAX_Y, curIy + 0.5);
+            }
+          }
+        }
+
+        const remaining = this.queue.length;
+        // Adaptive cadence: stays clearly observable for small/medium builds, scales briskly for mega-builds
+        const interval =
+          remaining > 3000
+            ? 0.014
+            : remaining > 900
+            ? 0.02
+            : remaining > 300
+            ? 0.032
+            : 0.048;
+        const maxOpsThisFrame =
+          remaining > 3000
+            ? 28
+            : remaining > 900
+            ? 14
+            : remaining > 300
+            ? 5
+            : 2;
+        this.stepTimer += dt;
+
+        let changed = false;
+        let opsThisFrame = 0;
+        while (this.stepTimer >= interval && this.queue.length > 0 && opsThisFrame < maxOpsThisFrame) {
+          const step = this.queue[0];
+          if (step.kind !== 'place' && step.kind !== 'remove') break;
+          // Stop frame batch if next block is out of reach so companion physically walks/climbs to it
+          const sDist = Math.hypot(step.x - this.group.position.x, step.z - this.group.position.z);
+          if ((sDist > 4.6 || step.y > this.group.position.y + 3.4) && !this.approachBlocked) {
+            break;
+          }
+
+          this.queue.shift();
+          this.stepTimer -= interval;
+          opsThisFrame++;
+
+          this.buildCursorMesh.position.set(step.x, step.y, step.z);
+          this.buildCursorMesh.visible = true;
+          this.buildTargetAimY = step.y;
+
+          if (step.kind === 'place') {
+            const meta = BLOCK_CATALOG[step.type];
+            (this.heldBlockMesh.material as THREE.MeshStandardMaterial).color.set(meta.color);
+            this.heldBlockMesh.visible = true;
+
+            // Step clear (preferring outward away from structure center) if placing a solid block at companion's own body tile
+            if (
+              meta.solid &&
+              Math.abs(step.x - this.group.position.x) < 0.68 &&
+              Math.abs(step.z - this.group.position.z) < 0.68 &&
+              step.y >= Math.round(this.group.position.y) &&
+              step.y <= Math.round(this.group.position.y + 1.5)
+            ) {
+              const bCenterX =
+                this.buildCenterCount > 0 ? this.buildCenterSumX / this.buildCenterCount : step.x;
+              const bCenterZ =
+                this.buildCenterCount > 0 ? this.buildCenterSumZ / this.buildCenterCount : step.z;
+              const adj: Array<[number, number]> = [
+                [1, 0],
+                [-1, 0],
+                [0, 1],
+                [0, -1],
+                [1, 1],
+                [-1, -1],
+                [1, -1],
+                [-1, 1],
+                [2, 0],
+                [-2, 0],
+                [0, 2],
+                [0, -2],
+              ];
+              adj.sort((a, b) => {
+                const da = Math.hypot(step.x + a[0] - bCenterX, step.z + a[1] - bCenterZ);
+                const db = Math.hypot(step.x + b[0] - bCenterX, step.z + b[1] - bCenterZ);
+                return db - da;
+              });
+              let steppedClear = false;
+              for (const [ox, oz] of adj) {
+                const cx = step.x + ox;
+                const cz = step.z + oz;
+                if (!this.collidesAt(cx, this.group.position.y, cz, world)) {
+                  this.group.position.x = cx;
+                  this.group.position.z = cz;
+                  steppedClear = true;
+                  break;
+                }
+              }
+              if (!steppedClear) {
+                this.group.position.y = Math.max(this.group.position.y, step.y + 0.55);
+              }
+            }
+
+            if (
+              world.setBlock(
+                step.x,
+                step.y,
+                step.z,
+                step.type,
+                true,
+                this.activeUndoLog,
+                step.shape ?? 'cube',
+                step.facing ?? 'n'
+              )
+            ) {
+              changed = true;
+              soundEngine.playPlace((step.y % 6) * 0.25);
+              this.onBlockEffect?.(step.x, step.y, step.z, meta.color);
+            }
+          } else {
+            this.heldBlockMesh.visible = false;
+            const prev = world.getBlock(step.x, step.y, step.z);
+            if (world.removeBlock(step.x, step.y, step.z, this.activeUndoLog)) {
+              changed = true;
+              soundEngine.playBreak();
+              if (prev) {
+                this.onBlockEffect?.(
+                  step.x,
+                  step.y,
+                  step.z,
+                  BLOCK_CATALOG[prev.type].color
+                );
+              }
+            }
+          }
+
+          this.swingTimer = 0.16;
+          this.processedBatchBlocks++;
+        }
+
+        if (changed) {
+          world.syncMeshes();
+          const prog =
+            this.totalBatchBlocks > 0
+              ? Math.min(1, this.processedBatchBlocks / this.totalBatchBlocks)
+              : 1;
+          this.emitStatus(
+            true,
+            `Building (${this.processedBatchBlocks}/${this.totalBatchBlocks})`,
+            prog
+          );
+        }
+      }
+    }
+
+    // Ground & jump physics (supports manual pilot jumping + ceiling-aware floor tracking)
+    if (this.behaviorMode === 'pilot' && !headStep) {
+      this.pilotVelY -= 21 * dt;
+      const nextY = this.group.position.y + this.pilotVelY * dt;
+      const floorY = this.findFloorBelow(
+        this.group.position.x,
+        Math.max(this.group.position.y, nextY),
+        this.group.position.z,
+        world
+      );
+      if (this.pilotVelY <= 0 && nextY <= floorY) {
+        this.group.position.y = floorY;
+        this.pilotVelY = 0;
+        this.pilotOnGround = true;
+      } else if (this.collidesAt(this.group.position.x, nextY, this.group.position.z, world)) {
+        if (this.pilotVelY > 0) {
+          this.pilotVelY = 0;
+        } else {
+          this.group.position.y = floorY;
+          this.pilotVelY = 0;
+          this.pilotOnGround = true;
+        }
+      } else {
+        this.group.position.y = Math.max(0.5, nextY);
+        this.pilotOnGround = false;
+      }
+    } else {
+      let targetY = this.findFloorBelow(
+        this.group.position.x,
+        this.group.position.y,
+        this.group.position.z,
+        world
+      );
+      const wx = Math.round(this.group.position.x);
+      const wz = Math.round(this.group.position.z);
+      const footY = Math.round(this.group.position.y + 0.35);
+      if (world.getBlock(wx, footY, wz)?.type === 'water') {
+        targetY = Math.max(targetY, footY - 0.15 + Math.sin(elapsed * 3.4) * 0.08);
+        if (isWalking && this.waterSplashCooldown <= 0) {
+          this.waterSplashCooldown = 0.28;
+          this.onBlockEffect?.(wx, footY + 0.2, wz, '#60a5fa');
+        }
+      }
+      this.group.position.y = THREE.MathUtils.damp(this.group.position.y, targetY, 14, dt);
+    }
+
+    // Base target poses for smooth damped animation
+    let targetLeftLegX = 0;
+    let targetRightLegX = 0;
+    let targetLeftArmX = -Math.sin(elapsed * 2) * 0.04;
+    let targetLeftArmZ = -0.05;
+    let targetRightArmX = Math.sin(elapsed * 2) * 0.04;
+    let targetRightArmZ = 0.05;
+    let targetHeadX = this.behaviorMode === 'roam' && !isWalking ? this.curiousLookPitch : 0;
+    if (this.buildTargetAimY !== null && !this.activeGesture) {
+      const eyeY = this.group.position.y + 1.65;
+      targetHeadX = THREE.MathUtils.clamp((eyeY - this.buildTargetAimY) * 0.18, -0.75, 0.55);
+    }
+    let targetHeadY = this.behaviorMode === 'roam' && !isWalking ? this.curiousLookYaw : 0;
+    let targetBodyY = Math.sin(elapsed * 2.2) * 0.025; // idle breath bob
+
+    if (isWalking) {
+      this.walkPhase += dt * 11.5;
+      const swing = Math.sin(this.walkPhase) * 0.68;
+      targetLeftLegX = swing;
+      targetRightLegX = -swing;
+      targetLeftArmX = -swing * 0.78;
+      targetRightArmX = swing * 0.78;
+      targetBodyY = Math.abs(Math.cos(this.walkPhase)) * 0.06;
+    }
+
+    // Thinking pose overrides idle arms & head
+    if (this.isThinking && !isWalking && !this.activeGesture) {
+      targetRightArmX = -1.35;
+      targetRightArmZ = -0.45;
+      targetHeadX = -0.15 + Math.sin(elapsed * 2.5) * 0.06;
+      targetHeadY = Math.sin(elapsed * 1.4) * 0.16;
+    }
+
+    // Expressive active gesture
+    if (this.activeGesture) {
+      this.activeGesture.timer -= dt;
+      const g = this.activeGesture;
+      const t = g.duration - g.timer;
+      if (g.timer <= 0) {
+        this.activeGesture = null;
+        this.jumpOffset = 0;
+      } else if (g.type === 'wave') {
+        targetRightArmX = -Math.PI * 0.84;
+        targetRightArmZ = 0.35 + Math.sin(t * 13) * 0.38;
+        targetHeadY = Math.sin(t * 4) * 0.12;
+      } else if (g.type === 'nod') {
+        targetHeadX = Math.sin(t * 14) * 0.28;
+      } else if (g.type === 'point') {
+        if (g.targetX !== undefined && g.targetZ !== undefined) {
+          const px = g.targetX - this.group.position.x;
+          const pz = g.targetZ - this.group.position.z;
+          if (Math.hypot(px, pz) > 0.3) {
+            this.group.rotation.y = lerpAngle(
+              this.group.rotation.y,
+              Math.atan2(px, pz),
+              dt * 12
+            );
+          }
+        }
+        targetRightArmX = -Math.PI * 0.52;
+        targetRightArmZ = 0.05;
+        targetHeadX = -0.08;
+      } else if (g.type === 'celebrate') {
+        targetLeftArmX = -Math.PI * 0.86;
+        targetRightArmX = -Math.PI * 0.86;
+        targetLeftArmZ = -0.35 - Math.sin(t * 12) * 0.2;
+        targetRightArmZ = 0.35 + Math.sin(t * 12) * 0.2;
+        this.jumpOffset = Math.abs(Math.sin(t * Math.PI * 2.2)) * 0.55;
+        this.group.rotation.y += dt * 4.5;
+      } else if (g.type === 'jump') {
+        const norm = t / g.duration;
+        this.jumpOffset = Math.sin(norm * Math.PI) * 0.72;
+        targetLeftArmX = -0.7;
+        targetRightArmX = -0.7;
+        targetLeftLegX = 0.35;
+        targetRightLegX = -0.25;
+      }
+    } else {
+      this.jumpOffset = THREE.MathUtils.damp(this.jumpOffset, 0, 14, dt);
+    }
+
+    // Active block-placing swing overrides right arm
+    if (this.swingTimer > 0) {
+      const p = Math.sin((this.swingTimer / 0.16) * Math.PI);
+      targetRightArmX = -0.75 - p * 0.95;
+      targetRightArmZ = 0.18;
+    }
+
+    // Smooth exponential damping across all joints
+    this.leftLegPivot.rotation.x = THREE.MathUtils.damp(
+      this.leftLegPivot.rotation.x,
+      targetLeftLegX,
+      16,
+      dt
+    );
+    this.rightLegPivot.rotation.x = THREE.MathUtils.damp(
+      this.rightLegPivot.rotation.x,
+      targetRightLegX,
+      16,
+      dt
+    );
+    this.leftArmPivot.rotation.x = THREE.MathUtils.damp(
+      this.leftArmPivot.rotation.x,
+      targetLeftArmX,
+      16,
+      dt
+    );
+    this.leftArmPivot.rotation.z = THREE.MathUtils.damp(
+      this.leftArmPivot.rotation.z,
+      targetLeftArmZ,
+      14,
+      dt
+    );
+    this.rightArmPivot.rotation.x = THREE.MathUtils.damp(
+      this.rightArmPivot.rotation.x,
+      targetRightArmX,
+      18,
+      dt
+    );
+    this.rightArmPivot.rotation.z = THREE.MathUtils.damp(
+      this.rightArmPivot.rotation.z,
+      targetRightArmZ,
+      16,
+      dt
+    );
+    this.headPivot.rotation.x = THREE.MathUtils.damp(
+      this.headPivot.rotation.x,
+      targetHeadX,
+      14,
+      dt
+    );
+    this.headPivot.rotation.y = THREE.MathUtils.damp(
+      this.headPivot.rotation.y,
+      targetHeadY,
+      12,
+      dt
+    );
+    this.bodyPivot.position.y = THREE.MathUtils.damp(
+      this.bodyPivot.position.y,
+      targetBodyY + this.jumpOffset,
+      18,
+      dt
+    );
+  }
+
+  public dispose() {
+    this.group.removeFromParent();
+    this.buildCursorMesh.removeFromParent();
+    this.disposables.forEach((d) => d.dispose());
+  }
+}
+
+function lerpAngle(current: number, target: number, t: number): number {
+  let diff = ((target - current + Math.PI) % (Math.PI * 2)) - Math.PI;
+  if (diff < -Math.PI) diff += Math.PI * 2;
+  return current + diff * Math.min(1, t);
+}

@@ -1,0 +1,421 @@
+import * as THREE from 'three';
+import { BLOCK_CATALOG, WORLD_MAX_XZ, WORLD_MAX_Y, WORLD_MIN_XZ, type BlockFacing } from '../types/game';
+import { soundEngine } from './sound';
+import { coordKey, type VoxelEntry, type VoxelWorld } from './voxelWorld';
+
+function facingToVec(facing?: BlockFacing): { dx: number; dz: number } {
+  switch (facing) {
+    case 'e':
+      return { dx: 1, dz: 0 };
+    case 's':
+      return { dx: 0, dz: 1 };
+    case 'w':
+      return { dx: -1, dz: 0 };
+    case 'n':
+    default:
+      return { dx: 0, dz: -1 };
+  }
+}
+
+const CARDINAL_4: Array<[number, number]> = [
+  [1, 0],
+  [-1, 0],
+  [0, 1],
+  [0, -1],
+];
+
+const NEIGHBORS_6: Array<[number, number, number]> = [
+  [1, 0, 0],
+  [-1, 0, 0],
+  [0, 1, 0],
+  [0, -1, 0],
+  [0, 0, 1],
+  [0, 0, -1],
+];
+
+export class RedstoneSystem {
+  private readonly activeLevers = new Set<string>();
+  private readonly buttonTimers = new Map<string, number>();
+  private repeaterPrevPowered = new Set<string>();
+  private readonly extendedPistons = new Map<
+    string,
+    { armX: number; armY: number; armZ: number; fx: number; fz: number }
+  >();
+  private readonly pistonArms = new Set<string>();
+  private tickAccum = 0;
+  private dirty = true;
+
+  public markDirty() {
+    this.dirty = true;
+  }
+
+  public reset() {
+    this.activeLevers.clear();
+    this.buttonTimers.clear();
+    this.repeaterPrevPowered.clear();
+    this.extendedPistons.clear();
+    this.pistonArms.clear();
+    this.tickAccum = 0;
+    this.dirty = true;
+  }
+
+  public interactAt(
+    x: number,
+    y: number,
+    z: number,
+    world: VoxelWorld
+  ): 'lever' | 'button' | 'repeater' | null {
+    const entry = world.getBlock(x, y, z);
+    if (!entry) return null;
+    const key = coordKey(x, y, z);
+
+    if (entry.type === 'redstone_lever') {
+      const next = !this.activeLevers.has(key);
+      if (next) {
+        this.activeLevers.add(key);
+      } else {
+        this.activeLevers.delete(key);
+      }
+      soundEngine.playClick(next);
+      this.dirty = true;
+      return 'lever';
+    }
+
+    if (entry.type === 'redstone_button') {
+      this.buttonTimers.set(key, 1.25);
+      soundEngine.playClick(true);
+      this.dirty = true;
+      return 'button';
+    }
+
+    if (entry.type === 'redstone_repeater') {
+      const order: BlockFacing[] = ['n', 'e', 's', 'w'];
+      const cur = entry.facing ?? 'n';
+      const next = order[(order.indexOf(cur) + 1) % order.length];
+      world.setBlock(x, y, z, 'redstone_repeater', false, undefined, entry.shape, next);
+      soundEngine.playClick(true);
+      this.dirty = true;
+      return 'repeater';
+    }
+
+    return null;
+  }
+
+  public update(
+    dt: number,
+    world: VoxelWorld,
+    actorPositions: THREE.Vector3[],
+    onSpark?: (x: number, y: number, z: number, color: string) => void
+  ) {
+    // Decrement active push buttons
+    if (this.buttonTimers.size > 0) {
+      for (const [k, rem] of this.buttonTimers.entries()) {
+        const next = rem - dt;
+        if (next <= 0) {
+          this.buttonTimers.delete(k);
+          soundEngine.playClick(false);
+          this.dirty = true;
+        } else {
+          this.buttonTimers.set(k, next);
+        }
+      }
+    }
+
+    this.tickAccum += dt;
+    if (!this.dirty && this.tickAccum < 0.1) {
+      return;
+    }
+    this.tickAccum = 0;
+    this.dirty = false;
+
+    const redstoneBlocks = world.getRedstoneEntries();
+    if (redstoneBlocks.length === 0 && this.extendedPistons.size === 0) {
+      return;
+    }
+
+    // Prune deleted levers/repeaters/buttons
+    const existingKeys = new Set<string>();
+    for (const b of redstoneBlocks) {
+      existingKeys.add(coordKey(b.x, b.y, b.z));
+    }
+    for (const k of this.activeLevers) {
+      if (!existingKeys.has(k)) this.activeLevers.delete(k);
+    }
+    for (const k of this.buttonTimers.keys()) {
+      if (!existingKeys.has(k)) this.buttonTimers.delete(k);
+    }
+
+    // Map power levels across the circuit
+    const wirePower = new Map<string, number>();
+    const strongPower = new Set<string>();
+    const weakPower = new Set<string>();
+    const bfsQueue: Array<{ x: number; y: number; z: number; power: number }> = [];
+
+    const addWirePower = (wx: number, wy: number, wz: number, p: number) => {
+      if (p <= 0) return;
+      const k = coordKey(wx, wy, wz);
+      const prev = wirePower.get(k) ?? 0;
+      if (p > prev) {
+        wirePower.set(k, p);
+        bfsQueue.push({ x: wx, y: wy, z: wz, power: p });
+      }
+    };
+
+    const energizeFromSource = (sx: number, sy: number, sz: number) => {
+      const sKey = coordKey(sx, sy, sz);
+      strongPower.add(sKey);
+      for (const [dx, dy, dz] of NEIGHBORS_6) {
+        const nx = sx + dx;
+        const ny = sy + dy;
+        const nz = sz + dz;
+        const nk = coordKey(nx, ny, nz);
+        strongPower.add(nk);
+        const nb = world.getBlock(nx, ny, nz);
+        if (nb?.type === 'redstone_wire') {
+          addWirePower(nx, ny, nz, 15);
+        }
+      }
+    };
+
+    const plateActiveKeys = new Set<string>();
+
+    // 1. Gather active emitters (torch, toggled lever, pressed button, stepped plate, repeater output)
+    for (const b of redstoneBlocks) {
+      const k = coordKey(b.x, b.y, b.z);
+      if (b.type === 'redstone_torch') {
+        energizeFromSource(b.x, b.y, b.z);
+      } else if (b.type === 'redstone_lever' && this.activeLevers.has(k)) {
+        energizeFromSource(b.x, b.y, b.z);
+      } else if (b.type === 'redstone_button' && this.buttonTimers.has(k)) {
+        energizeFromSource(b.x, b.y, b.z);
+      } else if (b.type === 'redstone_plate') {
+        let pressed = false;
+        for (const pos of actorPositions) {
+          if (
+            Math.abs(pos.x - b.x) < 0.72 &&
+            Math.abs(pos.z - b.z) < 0.72 &&
+            Math.abs(pos.y - b.y) < 1.1
+          ) {
+            pressed = true;
+            break;
+          }
+        }
+        if (pressed) {
+          plateActiveKeys.add(k);
+          energizeFromSource(b.x, b.y, b.z);
+        }
+      } else if (b.type === 'redstone_repeater' && this.repeaterPrevPowered.has(k)) {
+        const { dx, dz } = facingToVec(b.facing);
+        const fx = b.x + dx;
+        const fz = b.z + dz;
+        const fk = coordKey(fx, b.y, fz);
+        strongPower.add(fk);
+        const target = world.getBlock(fx, b.y, fz);
+        if (target?.type === 'redstone_wire') {
+          addWirePower(fx, b.y, fz, 15);
+        }
+      }
+    }
+
+    // 1b. Minecraft solid-block conduction: any solid non-lamp block touching a strong emitter powers its 6 neighbors weakly
+    for (const sk of [...strongPower]) {
+      const [sx, sy, sz] = sk.split(',').map(Number);
+      const sb = world.getBlock(sx, sy, sz);
+      if (!sb || !BLOCK_CATALOG[sb.type].solid || sb.type === 'glass') continue;
+      if (sb.type === 'iron_door' || sb.type === 'redstone_piston') continue;
+      for (const [dx, dy, dz] of NEIGHBORS_6) {
+        const nx = sx + dx;
+        const ny = sy + dy;
+        const nz = sz + dz;
+        const nk = coordKey(nx, ny, nz);
+        weakPower.add(nk);
+        const nb = world.getBlock(nx, ny, nz);
+        if (nb?.type === 'redstone_wire') {
+          addWirePower(nx, ny, nz, 15);
+        }
+      }
+    }
+
+    // 2. Propagate Redstone Wire signal (strength 1..15, steps +-1 Y onto stairs/hills)
+    let head = 0;
+    while (head < bfsQueue.length) {
+      const cur = bfsQueue[head++];
+      weakPower.add(coordKey(cur.x, cur.y, cur.z));
+      for (const [dx, dy, dz] of NEIGHBORS_6) {
+        weakPower.add(coordKey(cur.x + dx, cur.y + dy, cur.z + dz));
+      }
+      if (cur.power <= 1) continue;
+      const nextP = cur.power - 1;
+
+      for (const [dx, dz] of CARDINAL_4) {
+        for (let dy = -1; dy <= 1; dy++) {
+          const nx = cur.x + dx;
+          const ny = cur.y + dy;
+          const nz = cur.z + dz;
+          if (ny < 1 || ny > WORLD_MAX_Y) continue;
+          const nb = world.getBlock(nx, ny, nz);
+          if (nb?.type === 'redstone_wire') {
+            addWirePower(nx, ny, nz, nextP);
+          }
+        }
+      }
+    }
+
+    // 3. Apply power to lamps, doors, repeaters, and pistons
+    const nextRepeaterPowered = new Set<string>();
+    const poweredPistons: VoxelEntry[] = [];
+    const activePistonKeys = new Set<string>();
+    let visualChanged = false;
+
+    for (const b of redstoneBlocks) {
+      const k = coordKey(b.x, b.y, b.z);
+      let isPowered = false;
+
+      if (b.type === 'redstone_wire') {
+        isPowered = (wirePower.get(k) ?? 0) > 0;
+      } else if (b.type === 'redstone_torch') {
+        isPowered = true;
+      } else if (b.type === 'redstone_lever') {
+        isPowered = this.activeLevers.has(k);
+      } else if (b.type === 'redstone_button') {
+        isPowered = this.buttonTimers.has(k);
+      } else if (b.type === 'redstone_plate') {
+        isPowered = plateActiveKeys.has(k);
+      } else if (b.type === 'redstone_repeater') {
+        const { dx, dz } = facingToVec(b.facing);
+        const backK = coordKey(b.x - dx, b.y, b.z - dz);
+        const receivingBack =
+          strongPower.has(backK) || (wirePower.get(backK) ?? 0) > 0 || this.repeaterPrevPowered.has(backK);
+        isPowered = receivingBack;
+        if (isPowered) {
+          nextRepeaterPowered.add(k);
+        }
+      } else if (b.type === 'redstone_lamp' || b.type === 'iron_door' || b.type === 'redstone_piston') {
+        isPowered = strongPower.has(k) || weakPower.has(k);
+        // Check block right below/above for doors (2-block tall doors share power!)
+        if (!isPowered && b.type === 'iron_door') {
+          const below = world.getBlock(b.x, b.y - 1, b.z);
+          const above = world.getBlock(b.x, b.y + 1, b.z);
+          if (
+            (below?.type === 'iron_door' && (strongPower.has(coordKey(b.x, b.y - 1, b.z)) || weakPower.has(coordKey(b.x, b.y - 1, b.z)))) ||
+            (above?.type === 'iron_door' && (strongPower.has(coordKey(b.x, b.y + 1, b.z)) || weakPower.has(coordKey(b.x, b.y + 1, b.z))))
+          ) {
+            isPowered = true;
+          }
+        }
+        if (b.type === 'redstone_piston') {
+          activePistonKeys.add(k);
+          if (isPowered) poweredPistons.push(b);
+        }
+      }
+
+      const prevPowered = Boolean(b.powered);
+      if (world.setBlockPowered(b.x, b.y, b.z, isPowered)) {
+        visualChanged = true;
+        if (b.type === 'iron_door') {
+          soundEngine.playClick(isPowered);
+        } else if (b.type === 'redstone_lamp' && isPowered && !prevPowered) {
+          onSpark?.(b.x, b.y + 0.5, b.z, '#fde047');
+        }
+      }
+    }
+
+    // Track repeater state transitions so clock circuits keep ticking smoothly
+    let repeaterChanged = nextRepeaterPowered.size !== this.repeaterPrevPowered.size;
+    if (!repeaterChanged) {
+      for (const rk of nextRepeaterPowered) {
+        if (!this.repeaterPrevPowered.has(rk)) {
+          repeaterChanged = true;
+          break;
+        }
+      }
+    }
+    this.repeaterPrevPowered = nextRepeaterPowered;
+    if (repeaterChanged) {
+      this.dirty = true;
+    }
+
+    // 4. Retract pistons that lost power or were destroyed
+    for (const [pKey, ext] of [...this.extendedPistons.entries()]) {
+      const stillPowered = poweredPistons.some((p) => coordKey(p.x, p.y, p.z) === pKey);
+      if (!activePistonKeys.has(pKey) || !stillPowered) {
+        const armKey = coordKey(ext.armX, ext.armY, ext.armZ);
+        const armBlock = world.getBlock(ext.armX, ext.armY, ext.armZ);
+        if (armBlock && armBlock.type === 'iron' && armBlock.shape === 'pillar') {
+          world.removeBlock(ext.armX, ext.armY, ext.armZ);
+          visualChanged = true;
+        }
+        this.pistonArms.delete(armKey);
+        this.extendedPistons.delete(pKey);
+        soundEngine.playPiston(false);
+        onSpark?.(ext.armX, ext.armY, ext.armZ, '#cbd5e1');
+      }
+    }
+
+    // 5. Extend newly powered pistons (pushes up to 4 movable blocks 1 step forward!)
+    for (const p of poweredPistons) {
+      const pKey = coordKey(p.x, p.y, p.z);
+      if (this.extendedPistons.has(pKey)) continue;
+      const { dx, dz } = facingToVec(p.facing);
+      const armX = p.x + dx;
+      const armY = p.y;
+      const armZ = p.z + dz;
+      if (armX < WORLD_MIN_XZ || armX > WORLD_MAX_XZ || armZ < WORLD_MIN_XZ || armZ > WORLD_MAX_XZ) {
+        continue;
+      }
+
+      const chain: VoxelEntry[] = [];
+      let canPush = false;
+      for (let step = 1; step <= 5; step++) {
+        const cx = p.x + dx * step;
+        const cz = p.z + dz * step;
+        if (cx < WORLD_MIN_XZ || cx > WORLD_MAX_XZ || cz < WORLD_MIN_XZ || cz > WORLD_MAX_XZ) {
+          break;
+        }
+        const blk = world.getBlock(cx, armY, cz);
+        if (!blk) {
+          canPush = true;
+          break;
+        }
+        if (
+          step === 5 ||
+          blk.type === 'obsidian' ||
+          blk.type === 'redstone_piston' ||
+          this.pistonArms.has(coordKey(cx, armY, cz))
+        ) {
+          break;
+        }
+        chain.push(blk);
+      }
+
+      if (!canPush) continue;
+
+      for (let i = chain.length - 1; i >= 0; i--) {
+        const blk = chain[i];
+        world.removeBlock(blk.x, blk.y, blk.z);
+        world.setBlock(
+          blk.x + dx,
+          blk.y,
+          blk.z + dz,
+          blk.type,
+          blk.byAI,
+          undefined,
+          blk.shape,
+          blk.facing
+        );
+      }
+
+      world.setBlock(armX, armY, armZ, 'iron', true, undefined, 'pillar', p.facing ?? 'n');
+      const armKey = coordKey(armX, armY, armZ);
+      this.pistonArms.add(armKey);
+      this.extendedPistons.set(pKey, { armX, armY, armZ, fx: dx, fz: dz });
+      soundEngine.playPiston(true);
+      onSpark?.(armX, armY, armZ, '#f59e0b');
+      visualChanged = true;
+    }
+
+    if (visualChanged) {
+      world.syncMeshes();
+    }
+  }
+}

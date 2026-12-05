@@ -1,0 +1,542 @@
+import {
+  BLOCK_SHAPES,
+  BLOCK_TYPES,
+  WORLD_MAX_XZ,
+  WORLD_MAX_Y,
+  WORLD_MIN_XZ,
+  type BlockFacing,
+  type BlockPlacement,
+  type BlockShape,
+  type BlockType,
+  type BotRole,
+  type CompanionAction,
+  type CompanionBehaviorMode,
+  type GeometricShape,
+  type GestureType,
+  type InventionPart,
+  type InventionPartShape,
+} from '../types/game.ts';
+
+export function clampInt(val: unknown, min: number, max: number, fallback = 0): number {
+  const n = typeof val === 'number' ? val : Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(n)));
+}
+
+export function clampFloat(val: unknown, min: number, max: number, fallback = 0): number {
+  const n = typeof val === 'number' ? val : Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, n));
+}
+
+export function sanitizeBlockType(val: unknown): BlockType {
+  if (typeof val === 'string' && (BLOCK_TYPES as readonly string[]).includes(val)) {
+    return val as BlockType;
+  }
+  return 'cobblestone';
+}
+
+export function sanitizeBlockShape(val: unknown): BlockShape {
+  if (typeof val === 'string' && (BLOCK_SHAPES as readonly string[]).includes(val)) {
+    return val as BlockShape;
+  }
+  return 'cube';
+}
+
+export function sanitizeBlockFacing(val: unknown): BlockFacing {
+  if (val === 'n' || val === 's' || val === 'e' || val === 'w') {
+    return val;
+  }
+  return 'n';
+}
+
+function sanitizeColorHex(val: unknown, fallback = '#cbd5e1'): string {
+  if (typeof val !== 'string') return fallback;
+  const trimmed = val.trim();
+  if (/^#[0-9a-fA-F]{3,8}$/.test(trimmed)) return trimmed;
+  return fallback;
+}
+
+export function parseFunctionCallToActions(
+  name: string | undefined,
+  args: Record<string, unknown> | undefined
+): { actions: CompanionAction[]; summary: string } {
+  if (!name || !args) {
+    return { actions: [], summary: 'Ignored empty tool call.' };
+  }
+
+  switch (name) {
+    case 'move_companion':
+    case 'move': {
+      const x = clampInt(args.x, WORLD_MIN_XZ, WORLD_MAX_XZ, 0);
+      const z = clampInt(args.z, WORLD_MIN_XZ, WORLD_MAX_XZ, 0);
+      const reason = typeof args.reason === 'string' ? args.reason : undefined;
+      return {
+        actions: [{ kind: 'move', x, z, reason }],
+        summary: `Queued walk to (${x}, ${z})`,
+      };
+    }
+
+    case 'fill_box': {
+      const rx1 = clampInt(args.x1, WORLD_MIN_XZ, WORLD_MAX_XZ, 0);
+      const ry1 = clampInt(args.y1, 1, WORLD_MAX_Y, 2);
+      const rz1 = clampInt(args.z1, WORLD_MIN_XZ, WORLD_MAX_XZ, 0);
+      const rx2 = clampInt(args.x2, WORLD_MIN_XZ, WORLD_MAX_XZ, rx1);
+      const ry2 = clampInt(args.y2, 1, WORLD_MAX_Y, ry1);
+      const rz2 = clampInt(args.z2, WORLD_MIN_XZ, WORLD_MAX_XZ, rz1);
+
+      const x1 = Math.min(rx1, rx2);
+      const x2 = Math.max(rx1, rx2);
+      const y1 = Math.min(ry1, ry2);
+      const y2 = Math.max(ry1, ry2);
+      const z1 = Math.min(rz1, rz2);
+      const z2 = Math.max(rz1, rz2);
+
+      const volume = (x2 - x1 + 1) * (y2 - y1 + 1) * (z2 - z1 + 1);
+      if (volume > 24000) {
+        return {
+          actions: [],
+          summary: `Box (${x1},${y1},${z1})-(${x2},${y2},${z2}) too large (${volume} blocks, max 24000).`,
+        };
+      }
+
+      const type = sanitizeBlockType(args.type);
+      const hollow = Boolean(args.hollow);
+      const shape = args.shape !== undefined ? sanitizeBlockShape(args.shape) : undefined;
+      const facing = args.facing !== undefined ? sanitizeBlockFacing(args.facing) : undefined;
+      const description =
+        typeof args.description === 'string' ? args.description : undefined;
+
+      return {
+        actions: [
+          { kind: 'fill_box', x1, y1, z1, x2, y2, z2, type, hollow, shape, facing, description },
+        ],
+        summary: `Filled ${hollow ? 'hollow ' : ''}box (${x1},${y1},${z1}) to (${x2},${y2},${z2}) with ${type}${shape && shape !== 'cube' ? ` (${shape})` : ''}`,
+      };
+    }
+
+    case 'place_blocks': {
+      const rawBlocks = Array.isArray(args.blocks) ? args.blocks : [];
+      const blocks: BlockPlacement[] = [];
+      for (const item of rawBlocks.slice(0, 3000)) {
+        if (!item || typeof item !== 'object') continue;
+        const b = item as Record<string, unknown>;
+        blocks.push({
+          x: clampInt(b.x, WORLD_MIN_XZ, WORLD_MAX_XZ, 0),
+          y: clampInt(b.y, 1, WORLD_MAX_Y, 2),
+          z: clampInt(b.z, WORLD_MIN_XZ, WORLD_MAX_XZ, 0),
+          type: sanitizeBlockType(b.type),
+          ...(b.shape !== undefined ? { shape: sanitizeBlockShape(b.shape) } : {}),
+          ...(b.facing !== undefined ? { facing: sanitizeBlockFacing(b.facing) } : {}),
+        });
+      }
+      if (blocks.length === 0) {
+        return { actions: [], summary: 'No valid blocks provided.' };
+      }
+      const description =
+        typeof args.description === 'string' ? args.description : undefined;
+      return {
+        actions: [{ kind: 'place_blocks', blocks, description }],
+        summary: `Placed ${blocks.length} blocks${description ? ` (${description})` : ''}`,
+      };
+    }
+
+    case 'prepare_site': {
+      const rx1 = clampInt(args.x1, WORLD_MIN_XZ, WORLD_MAX_XZ, 0);
+      const rz1 = clampInt(args.z1, WORLD_MIN_XZ, WORLD_MAX_XZ, 0);
+      const rx2 = clampInt(args.x2, WORLD_MIN_XZ, WORLD_MAX_XZ, rx1);
+      const rz2 = clampInt(args.z2, WORLD_MIN_XZ, WORLD_MAX_XZ, rz1);
+      const x1 = Math.min(rx1, rx2);
+      const x2 = Math.max(rx1, rx2);
+      const z1 = Math.min(rz1, rz2);
+      const z2 = Math.max(rz1, rz2);
+      const span = (x2 - x1 + 1) * (z2 - z1 + 1);
+      if (span > 10000) {
+        return {
+          actions: [],
+          summary: `Site area too large (${span} tiles, max 10000).`,
+        };
+      }
+      const margin = clampInt(args.margin, 1, 8, 2);
+      const baseY =
+        args.baseY !== undefined ? clampInt(args.baseY, 1, WORLD_MAX_Y - 12, 3) : undefined;
+      const surfaceType =
+        args.surfaceType !== undefined ? sanitizeBlockType(args.surfaceType) : undefined;
+      const description =
+        typeof args.description === 'string' ? args.description : undefined;
+      return {
+        actions: [
+          { kind: 'prepare_site', x1, z1, x2, z2, margin, baseY, surfaceType, description },
+        ],
+        summary: `Cleared & leveled site (${x1},${z1})..(${x2},${z2}) +${margin} margin`,
+      };
+    }
+
+    case 'interrupt_task':
+    case 'stop_task':
+    case 'cancel_build': {
+      const reason = typeof args.reason === 'string' ? args.reason : undefined;
+      return {
+        actions: [{ kind: 'interrupt_task', reason }],
+        summary: reason ? `Interrupted previous task (${reason})` : 'Interrupted previous task',
+      };
+    }
+
+    case 'remove_blocks': {
+      const rx1 = clampInt(args.x1, WORLD_MIN_XZ, WORLD_MAX_XZ, 0);
+      const ry1 = clampInt(args.y1, 1, WORLD_MAX_Y, 2);
+      const rz1 = clampInt(args.z1, WORLD_MIN_XZ, WORLD_MAX_XZ, 0);
+      const rx2 = clampInt(args.x2, WORLD_MIN_XZ, WORLD_MAX_XZ, rx1);
+      const ry2 = clampInt(args.y2, 1, WORLD_MAX_Y, ry1);
+      const rz2 = clampInt(args.z2, WORLD_MIN_XZ, WORLD_MAX_XZ, rz1);
+
+      const x1 = Math.min(rx1, rx2);
+      const x2 = Math.max(rx1, rx2);
+      const y1 = Math.min(ry1, ry2);
+      const y2 = Math.max(ry1, ry2);
+      const z1 = Math.min(rz1, rz2);
+      const z2 = Math.max(rz1, rz2);
+
+      const volume = (x2 - x1 + 1) * (y2 - y1 + 1) * (z2 - z1 + 1);
+      if (volume > 24000) {
+        return {
+          actions: [],
+          summary: `Removal box too large (${volume} blocks, max 24000).`,
+        };
+      }
+
+      const description =
+        typeof args.description === 'string' ? args.description : undefined;
+      return {
+        actions: [{ kind: 'remove_blocks', x1, y1, z1, x2, y2, z2, description }],
+        summary: `Cleared blocks in (${x1},${y1},${z1}) to (${x2},${y2},${z2})`,
+      };
+    }
+
+    case 'replace_blocks': {
+      const rx1 = clampInt(args.x1, WORLD_MIN_XZ, WORLD_MAX_XZ, 0);
+      const ry1 = clampInt(args.y1, 1, WORLD_MAX_Y, 2);
+      const rz1 = clampInt(args.z1, WORLD_MIN_XZ, WORLD_MAX_XZ, 0);
+      const rx2 = clampInt(args.x2, WORLD_MIN_XZ, WORLD_MAX_XZ, rx1);
+      const ry2 = clampInt(args.y2, 1, WORLD_MAX_Y, ry1);
+      const rz2 = clampInt(args.z2, WORLD_MIN_XZ, WORLD_MAX_XZ, rz1);
+
+      const x1 = Math.min(rx1, rx2);
+      const x2 = Math.max(rx1, rx2);
+      const y1 = Math.min(ry1, ry2);
+      const y2 = Math.max(ry1, ry2);
+      const z1 = Math.min(rz1, rz2);
+      const z2 = Math.max(rz1, rz2);
+
+      const volume = (x2 - x1 + 1) * (y2 - y1 + 1) * (z2 - z1 + 1);
+      if (volume > 24000) {
+        return {
+          actions: [],
+          summary: `Replace box too large (${volume} blocks, max 24000).`,
+        };
+      }
+
+      const toType = sanitizeBlockType(args.toType);
+      const fromType =
+        typeof args.fromType === 'string' &&
+        (BLOCK_TYPES as readonly string[]).includes(args.fromType)
+          ? (args.fromType as BlockType)
+          : undefined;
+      const shape = args.shape !== undefined ? sanitizeBlockShape(args.shape) : undefined;
+      const description =
+        typeof args.description === 'string' ? args.description : undefined;
+      return {
+        actions: [
+          { kind: 'replace_blocks', x1, y1, z1, x2, y2, z2, toType, fromType, shape, description },
+        ],
+        summary: `Replaced ${fromType ?? 'blocks'} with ${toType}`,
+      };
+    }
+
+    case 'fill_shape': {
+      const cx = clampInt(args.cx, WORLD_MIN_XZ, WORLD_MAX_XZ, 0);
+      const cy = clampInt(args.cy, 1, WORLD_MAX_Y, 3);
+      const cz = clampInt(args.cz, WORLD_MIN_XZ, WORLD_MAX_XZ, 0);
+      const radius = clampInt(args.radius, 1, 36, 4);
+      const height = clampInt(args.height, 1, 44, 5);
+      const type = sanitizeBlockType(args.type);
+      const validShapes: GeometricShape[] = [
+        'cylinder',
+        'hollow_cylinder',
+        'dome',
+        'cone',
+        'sphere',
+      ];
+      const rawShape = typeof args.shape === 'string' ? args.shape : 'cylinder';
+      const shape: GeometricShape = validShapes.includes(rawShape as GeometricShape)
+        ? (rawShape as GeometricShape)
+        : 'cylinder';
+      const description =
+        typeof args.description === 'string' ? args.description : undefined;
+      return {
+        actions: [{ kind: 'fill_shape', cx, cy, cz, radius, height, type, shape, description }],
+        summary: `Built ${shape} (${type}, r=${radius}, h=${height}) at (${cx},${cy},${cz})`,
+      };
+    }
+
+    case 'spawn_invention': {
+      const nameStr =
+        typeof args.name === 'string' && args.name.trim()
+          ? args.name.trim().slice(0, 40)
+          : 'Custom Invention';
+      const x = clampInt(args.x, WORLD_MIN_XZ + 2, WORLD_MAX_XZ - 2, 0);
+      const z = clampInt(args.z, WORLD_MIN_XZ + 2, WORLD_MAX_XZ - 2, 0);
+      const yawDeg =
+        args.yawDeg !== undefined ? clampFloat(args.yawDeg, -360, 360, 0) : undefined;
+      const rawParts = Array.isArray(args.parts) ? args.parts : [];
+      const validPartShapes: InventionPartShape[] = [
+        'box',
+        'cylinder',
+        'cone',
+        'sphere',
+        'wedge',
+        'torus',
+      ];
+      const parts: InventionPart[] = [];
+      for (const item of rawParts.slice(0, 48)) {
+        if (!item || typeof item !== 'object') continue;
+        const p = item as Record<string, unknown>;
+        const rawS = typeof p.shape === 'string' ? p.shape : 'box';
+        const pShape: InventionPartShape = validPartShapes.includes(rawS as InventionPartShape)
+          ? (rawS as InventionPartShape)
+          : 'box';
+        parts.push({
+          shape: pShape,
+          x: clampFloat(p.x, -10, 10, 0),
+          y: clampFloat(p.y, -2, 18, 0.5),
+          z: clampFloat(p.z, -10, 10, 0),
+          sx: clampFloat(p.sx, 0.1, 12, 1),
+          sy: clampFloat(p.sy, 0.1, 12, 1),
+          sz: clampFloat(p.sz, 0.1, 12, 1),
+          ...(p.rx !== undefined ? { rx: clampFloat(p.rx, -360, 360, 0) } : {}),
+          ...(p.ry !== undefined ? { ry: clampFloat(p.ry, -360, 360, 0) } : {}),
+          ...(p.rz !== undefined ? { rz: clampFloat(p.rz, -360, 360, 0) } : {}),
+          color: sanitizeColorHex(p.color, '#cbd5e1'),
+          ...(p.metalness !== undefined ? { metalness: clampFloat(p.metalness, 0, 1, 0.2) } : {}),
+          ...(p.roughness !== undefined ? { roughness: clampFloat(p.roughness, 0, 1, 0.45) } : {}),
+          ...(typeof p.emissive === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(p.emissive.trim())
+            ? { emissive: p.emissive.trim() }
+            : {}),
+          ...(p.spinY !== undefined ? { spinY: clampFloat(p.spinY, -12, 12, 0) } : {}),
+          ...(p.bobY !== undefined ? { bobY: clampFloat(p.bobY, -2, 2, 0) } : {}),
+        });
+      }
+      if (parts.length === 0) {
+        return { actions: [], summary: 'No valid parts for spawn_invention.' };
+      }
+      const description =
+        typeof args.description === 'string' ? args.description : undefined;
+      return {
+        actions: [{ kind: 'spawn_invention', name: nameStr, x, z, yawDeg, parts, description }],
+        summary: `Invented ${nameStr} (${parts.length} parts) at (${x}, ${z})`,
+      };
+    }
+
+    case 'spawn_bot': {
+      const nameStr =
+        typeof args.name === 'string' && args.name.trim()
+          ? args.name.trim().slice(0, 28)
+          : 'Helper Bot';
+      const validRoles: BotRole[] = ['guard', 'builder', 'miner', 'farmer', 'villager'];
+      const rawRole = typeof args.role === 'string' ? args.role : 'villager';
+      const role: BotRole = validRoles.includes(rawRole as BotRole)
+        ? (rawRole as BotRole)
+        : 'villager';
+      const x = clampInt(args.x, WORLD_MIN_XZ + 2, WORLD_MAX_XZ - 2, 0);
+      const z = clampInt(args.z, WORLD_MIN_XZ + 2, WORLD_MAX_XZ - 2, 0);
+      const color =
+        typeof args.color === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(args.color.trim())
+          ? args.color.trim()
+          : undefined;
+      const task = typeof args.task === 'string' ? args.task.slice(0, 60) : undefined;
+      return {
+        actions: [{ kind: 'spawn_bot', name: nameStr, role, x, z, color, task }],
+        summary: `Spawned ${role} bot "${nameStr}" at (${x}, ${z})`,
+      };
+    }
+
+    case 'command_bots': {
+      const validCmds = ['follow', 'patrol', 'work', 'gather', 'remove_all'] as const;
+      const rawCmd = typeof args.command === 'string' ? args.command : 'work';
+      const command = (validCmds as readonly string[]).includes(rawCmd)
+        ? (rawCmd as (typeof validCmds)[number])
+        : 'work';
+      const targetName =
+        typeof args.targetName === 'string' && args.targetName.trim()
+          ? args.targetName.trim().slice(0, 28)
+          : undefined;
+      const x =
+        args.x !== undefined ? clampInt(args.x, WORLD_MIN_XZ + 2, WORLD_MAX_XZ - 2, 0) : undefined;
+      const z =
+        args.z !== undefined ? clampInt(args.z, WORLD_MIN_XZ + 2, WORLD_MAX_XZ - 2, 0) : undefined;
+      return {
+        actions: [{ kind: 'command_bots', command, targetName, x, z }],
+        summary: `Ordered bots: ${command}${targetName ? ` (${targetName})` : ''}`,
+      };
+    }
+
+    case 'set_behavior_mode': {
+      const raw = typeof args.mode === 'string' ? args.mode : 'roam';
+      const validModes: CompanionBehaviorMode[] = ['roam', 'follow', 'stay', 'pilot'];
+      const mode: CompanionBehaviorMode = validModes.includes(raw as CompanionBehaviorMode)
+        ? (raw as CompanionBehaviorMode)
+        : 'roam';
+      return {
+        actions: [{ kind: 'set_behavior_mode', mode }],
+        summary: `Switched mode to ${mode}`,
+      };
+    }
+
+    case 'perform_gesture':
+    case 'gesture': {
+      const raw = typeof args.gesture === 'string' ? args.gesture : 'wave';
+      const validGestures: GestureType[] = ['wave', 'nod', 'celebrate', 'point', 'jump'];
+      const gesture: GestureType = validGestures.includes(raw as GestureType)
+        ? (raw as GestureType)
+        : 'wave';
+      const targetX =
+        args.targetX !== undefined
+          ? clampInt(args.targetX, WORLD_MIN_XZ, WORLD_MAX_XZ, 0)
+          : undefined;
+      const targetZ =
+        args.targetZ !== undefined
+          ? clampInt(args.targetZ, WORLD_MIN_XZ, WORLD_MAX_XZ, 0)
+          : undefined;
+      return {
+        actions: [{ kind: 'gesture', gesture, targetX, targetZ }],
+        summary: `Performed gesture: ${gesture}`,
+      };
+    }
+
+    case 'wave_at_player': {
+      return {
+        actions: [{ kind: 'look_at_player' }, { kind: 'gesture', gesture: 'wave' }],
+        summary: 'Waved at player',
+      };
+    }
+
+    default:
+      return { actions: [], summary: `Unknown tool ${name}` };
+  }
+}
+
+export function parseJsonActionReply(rawText: string): {
+  reply: string;
+  actions: CompanionAction[];
+  actionSummary: string[];
+} | null {
+  const cleaned = rawText
+    .replace(/<(?:think|thought)>[\s\S]*?<\/(?:think|thought)>/gi, '')
+    .trim();
+
+  // Handle <tool_call>...</tool_call> tags emitted by some open-weight / Nemotron models
+  const toolCallMatches = [...cleaned.matchAll(/<tool_call>\s*([\s\S]*?)\s*<\/tool_call>/gi)];
+  if (toolCallMatches.length > 0) {
+    const parsedActions: CompanionAction[] = [];
+    const parsedSummary: string[] = [];
+    for (const m of toolCallMatches) {
+      try {
+        const obj = JSON.parse(m[1]) as {
+          name?: string;
+          tool?: string;
+          arguments?: Record<string, unknown>;
+          args?: Record<string, unknown>;
+        };
+        const tName = obj.name || obj.tool;
+        const tArgs = obj.arguments || obj.args || {};
+        const res = parseFunctionCallToActions(tName, tArgs);
+        parsedActions.push(...res.actions);
+        if (res.actions.length > 0) parsedSummary.push(res.summary);
+      } catch {
+        // ignore malformed block
+      }
+    }
+    const textOnly = cleaned.replace(/<tool_call>[\s\S]*?<\/tool_call>/gi, '').trim();
+    if (parsedActions.length > 0) {
+      return { reply: textOnly, actions: parsedActions, actionSummary: parsedSummary };
+    }
+  }
+
+  const fenceMatch = cleaned.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidate = (fenceMatch ? fenceMatch[1] : cleaned).trim();
+  const start = candidate.indexOf('{');
+  const end = candidate.lastIndexOf('}');
+  if (start === -1 || end <= start) return null;
+
+  try {
+    const obj = JSON.parse(candidate.slice(start, end + 1)) as {
+      reply?: unknown;
+      tool?: unknown;
+      name?: unknown;
+      args?: Record<string, unknown>;
+      arguments?: Record<string, unknown>;
+      actions?: Array<{
+        tool?: string;
+        name?: string;
+        kind?: string;
+        args?: Record<string, unknown>;
+        arguments?: Record<string, unknown>;
+      }>;
+    };
+
+    // Single tool object fallback
+    if (
+      (typeof obj.tool === 'string' || typeof obj.name === 'string') &&
+      !Array.isArray(obj.actions)
+    ) {
+      const tName = (typeof obj.tool === 'string' ? obj.tool : obj.name) as string;
+      const tArgs =
+        (obj.args && typeof obj.args === 'object' ? obj.args : undefined) ||
+        (obj.arguments && typeof obj.arguments === 'object' ? obj.arguments : undefined) ||
+        (obj as unknown as Record<string, unknown>);
+      const res = parseFunctionCallToActions(tName, tArgs);
+      if (res.actions.length > 0) {
+        return {
+          reply: typeof obj.reply === 'string' ? obj.reply.trim() : '',
+          actions: res.actions,
+          actionSummary: [res.summary],
+        };
+      }
+    }
+
+    if (typeof obj.reply !== 'string' && !Array.isArray(obj.actions)) return null;
+
+    const parsedActions: CompanionAction[] = [];
+    const parsedSummary: string[] = [];
+    if (Array.isArray(obj.actions)) {
+      for (const item of obj.actions) {
+        if (!item || typeof item !== 'object') continue;
+        const toolName =
+          typeof item.tool === 'string'
+            ? item.tool
+            : typeof item.name === 'string'
+            ? item.name
+            : item.kind;
+        const args =
+          item.args && typeof item.args === 'object'
+            ? item.args
+            : item.arguments && typeof item.arguments === 'object'
+            ? item.arguments
+            : (item as Record<string, unknown>);
+        const res = parseFunctionCallToActions(toolName, args);
+        parsedActions.push(...res.actions);
+        if (res.actions.length > 0) {
+          parsedSummary.push(res.summary);
+        }
+      }
+    }
+
+    return {
+      reply: typeof obj.reply === 'string' ? obj.reply.trim() : '',
+      actions: parsedActions,
+      actionSummary: parsedSummary,
+    };
+  } catch {
+    return null;
+  }
+}
