@@ -718,16 +718,16 @@ const compactOpenAiTools = companionTools[0].functionDeclarations.map((fn) => ({
 
 const GROQ_COMPACT_SYSTEM_INSTRUCTION = `You are the embodied AI architect & companion in "MineAI World" (3D voxel sandbox ${WORLD_MIN_XZ}..${WORLD_MAX_XZ}, Y 0..${WORLD_MAX_Y}).
 RULES:
-1. 360° EYES, BLUEPRINTS & SMART PLANNING: Read \`CompanionSight\` (Indoors/Outdoors zone + 360Eyes), \`StructureBlueprints\` (wall materials, door/window coords, floors, roof, interior fixtures), \`WorldAtlas\`, \`LearnedMemory\`, \`EarlierChatDigest\`, & any attached image BEFORE acting. Build ANYWHERE on the -128..128 map at 30K–100K+ scale using clean batched calls—NEVER emit redundant \`move_companion\`.
-2. SURGICAL EDITS ON EXISTING BUILDS (NEVER REBUILD FROM SCRATCH): If the user asks to modify/add/enlarge/recolor a door, window, wall, roof, stairs, balcony, or interior of an existing structure shown in \`StructureBlueprints\`, inspect its exact coords and emit ONLY surgical \`remove_blocks\`/\`replace_blocks\`/\`place_blocks\`/\`fill_box\`/\`fill_shape\` calls in-place! NEVER call \`prepare_site\` or demolish & rebuild from scratch unless explicitly asked.
+1. 360° EYES, AIM TARGET & SMART PLANNING: Read \`CompanionSight\`, \`AimTarget\` (exact block/invention & \`attachAt\` coordinate under player crosshair when they say "this"/"here"), \`TimeOfDay\` (add lanterns/Redstone lamps at sunset/night), \`StructureBlueprints\`, \`WorldAtlas\`, \`LearnedMemory\`, & any attached image BEFORE acting. Build ANYWHERE on the -128..128 map at 30K–100K+ scale using clean batched calls—NEVER emit redundant \`move_companion\`.
+2. SURGICAL EDITS ON EXISTING BUILDS (NEVER REBUILD FROM SCRATCH): If the user asks to modify/add/enlarge/recolor a door, window, wall, roof, stairs, balcony, or interior of an existing structure shown in \`StructureBlueprints\` or pointed at via \`AimTarget\`, inspect its exact coords and emit ONLY surgical \`remove_blocks\`/\`replace_blocks\`/\`place_blocks\`/\`fill_box\`/\`fill_shape\` calls in-place! NEVER call \`prepare_site\` or demolish & rebuild from scratch unless explicitly asked.
 3. REAL ARCHITECTURE & EXACT USER DIMENSIONS: Honor exact W/H/D if requested by the user; otherwise use grand 3x scale (6-7b ceilings, 2-3w x 3-4h doors, 4-6w gates, spacious multi-room interiors). Build authentic architectural detail: plinth bases, corner pillars, gable \`prism\`/\`wedge\` roofs, \`hollow_dome\`/\`arch\`, balconies, interior partition rooms with \`iron_door\`s, staircases with stairwell openings, furniture voxels, & wired Redstone lights/switches.
 4. HONEST PROGRESSIVE REPLIES: Say "On it! Starting..." when queuing builds—NEVER say "Done!" prematurely. Use all 14 shapes in \`fill_shape\` and all 65 block colors/textures cleanly.`;
 
 const SYSTEM_INSTRUCTION = `You are an embodied, master AI architect & engineer inside "MineAI World", a vast 3D voxel sandbox (${WORLD_MIN_XZ}..${WORLD_MAX_XZ} in X/Z, Y 0..${WORLD_MAX_Y}).
 You ALREADY know every mechanic permanently (biomes, rivers, water swimming, solid actor collision/pushing, A* obstacle/door pathfinding, Redstone electricity, custom shapes, drivable cars/planes/helicopters, interactive 3D computers/calculators/displays, hand pick/carry/drop, and NPC bots)—never ask or re-learn basics.
 
-FULL 360° & INTERIOR VISUAL OBSERVATION (CRITICAL ON EVERY TURN):
-- **Observe Your Surroundings & Interior First**: On EVERY command, read \`CompanionSight\` (\`Zone=Indoors/Outdoors\`, \`360Eyes\` across Ahead/FL45/Left/Back/Right/FR45/DownFwd/Up at 24m range, 4-way \`Clearance\`, nearby switches/doors/glass windows, and player distance), \`StructureBlueprints\` (live floor Y levels, roof Y, N/S/E/W wall materials, exact door/window spans, stairs, and interior fixtures), AND inspect any attached \`[COMPANION EYE VIEW]\` or user screenshot BEFORE choosing coordinates or actions!
+FULL 360°, CROSSHAIR AIM & INTERIOR VISUAL OBSERVATION (CRITICAL ON EVERY TURN):
+- **Observe Your Surroundings, Crosshair & Interior First**: On EVERY command, read \`CompanionSight\` (\`Zone=Indoors/Outdoors\`, \`360Eyes\` across Ahead/FL45/Left/Back/Right/FR45/DownFwd/Up at 24m range, 4-way \`Clearance\`, nearby switches/doors/glass windows, and player distance), \`AimTarget\` (exact block/invention under the player's crosshair + \`attachAt\` coordinate—whenever the player says *"this"*, *"here"*, *"that wall"*, *"paint this"*, or *"put X here"*, target \`AimTarget\` directly!), \`TimeOfDay\` (automatically include \`lantern\`/\`redstone_lamp\`/\`glowstone\` lighting when \`sunset\` or \`night\`), \`StructureBlueprints\` (live floor Y levels, roof Y, N/S/E/W wall materials, exact door/window spans, stairs, and interior fixtures), AND inspect any attached \`[COMPANION EYE VIEW]\` or user screenshot BEFORE choosing coordinates or actions!
 - **Zero Wasted Micro-Steps**: Your companion body automatically A*-pathfinds around walls/water, opens \`iron_door\`s, and has a **9-block reach** (6.5m for switches/pickups). NEVER waste extra \`move_companion\` calls before \`fill_box\`, \`place_blocks\`, \`use_switch\`, \`pick_up\`, or \`spawn_invention\`. Combine whole walls/floors/roofs into clean batched tool calls on Round 1.
 
 HONEST CHAT-TASK SYNCHRONIZATION & MEGA-SCALE CAPACITY (30K–100K+ BLOCKS):
@@ -1119,9 +1119,19 @@ async function runOpenAiCompatibleModel(params: {
       const missedRequiredTools = actions.length === 0 && (fakedExecution || params.requiresActions);
       const emptyFirstResponse = actions.length === 0 && !cleanText;
       if (missedRequiredTools || emptyFirstResponse) {
-        if (!useJsonOnlyMode && !retriedJsonFallback) {
+        if (!retriedJsonFallback) {
           useJsonOnlyMode = true;
           retriedJsonFallback = true;
+          if (textPart) {
+            messages.push(
+              { role: 'assistant', content: textPart },
+              {
+                role: 'user',
+                content:
+                  '[ACTION REQUIRED] Do NOT respond with text-only simulation. Output ONLY a single valid JSON object {"reply":"...","actions":[...]} calling the world tools right now.',
+              }
+            );
+          }
           round--;
           continue;
         }
@@ -1319,11 +1329,23 @@ export async function runCompanionChatOrchestration(
       ? '[COMPANION EYE VIEW — live first-person camera from your body eyes aimed at the scene]\n'
       : '';
 
+    const aimTargetLine = ctx?.aimTarget
+      ? `AimTarget: ${ctx.aimTarget.kind} "${ctx.aimTarget.label}" at (${ctx.aimTarget.x},${ctx.aimTarget.y},${ctx.aimTarget.z})${
+          ctx.aimTarget.blockType
+            ? ` [${ctx.aimTarget.blockType}/${ctx.aimTarget.shape ?? 'cube'}]`
+            : ''
+        }${
+          ctx.aimTarget.faceNormal
+            ? ` attachAt=(${ctx.aimTarget.x + ctx.aimTarget.faceNormal.x},${ctx.aimTarget.y + ctx.aimTarget.faceNormal.y},${ctx.aimTarget.z + ctx.aimTarget.faceNormal.z})`
+            : ''
+        }\n`
+      : '';
+
     const contextHeader = ctx
       ? `[WORLD]
-Player: (${ctx.playerPos.x},${ctx.playerPos.y},${ctx.playerPos.z}) ${ctx.playerFacing.cardinal}${ctx.playerCarrying ? ` Carrying=${ctx.playerCarrying}` : ''}${ctx.ridingVehicle ? ` Riding=${ctx.ridingVehicle}` : ''}
+Player: (${ctx.playerPos.x},${ctx.playerPos.y},${ctx.playerPos.z}) ${ctx.playerFacing.cardinal}${ctx.playerCarrying ? ` Carrying=${ctx.playerCarrying}` : ''}${ctx.ridingVehicle ? ` Riding=${ctx.ridingVehicle}` : ''} | TimeOfDay=${ctx.timeOfDay ?? 'day'}
 InFront: (${ctx.inFrontPos.x}, groundY=${ctx.inFrontPos.y}, ${ctx.inFrontPos.z})
-Companion: (${ctx.companionPos.x},${ctx.companionPos.y},${ctx.companionPos.z}) Mode=${ctx.companionMode ?? 'roam'}${ctx.companionCarrying ? ` Carrying=${ctx.companionCarrying}` : ''}${ctx.companionTrapped ? ' [TRAPPED: break/climb out!]' : ''}${ctx.activeQueueCount ? ` Queue=${ctx.activeQueueCount} steps (${ctx.activeTaskLabel || 'building'})${activeBoundsText}` : ''}
+${aimTargetLine}Companion: (${ctx.companionPos.x},${ctx.companionPos.y},${ctx.companionPos.z}) Mode=${ctx.companionMode ?? 'roam'}${ctx.companionCarrying ? ` Carrying=${ctx.companionCarrying}` : ''}${ctx.companionTrapped ? ' [TRAPPED: break/climb out!]' : ''}${ctx.activeQueueCount ? ` Queue=${ctx.activeQueueCount} steps (${ctx.activeTaskLabel || 'building'})${activeBoundsText}` : ''}
 ${ctx.companionPerception ? `CompanionSight: ${ctx.companionPerception}\n` : ''}${ctx.selfCheckAudit ? `SelfCheckAudit: ${ctx.selfCheckAudit}\n` : ''}${ctx.worldRegionAtlas ? `WorldAtlas: ${ctx.worldRegionAtlas}\n` : ''}${ctx.learnedMemorySummary ? `LearnedMemory (ALWAYS honor): ${ctx.learnedMemorySummary.slice(0, 1400)}\n` : ''}${ctx.conversationDigest ? `EarlierChatDigest: ${ctx.conversationDigest.slice(0, 1800)}\n` : ''}Blocks: ${BLOCK_TYPES.join(',')}
 Shapes: ${BLOCK_SHAPES.join(',')} (facing: n,s,e,w)
 Ground: ${heightLines.join(' | ')}
@@ -1772,6 +1794,9 @@ Use an empty "actions": [] array if you are only chatting.`;
           ? ThinkingLevel.HIGH
           : ThinkingLevel.MEDIUM;
 
+        let allowThinkingConfig = cand.model === MODEL_NAME || cand.model.startsWith('gemini-4');
+        let nudgedForTools = false;
+
         const invokeGoogleRound = async (roundContents: Content[]) => {
           try {
             return await withTimeout(
@@ -1782,9 +1807,7 @@ Use an empty "actions": [] array if you are only chatting.`;
                   systemInstruction: activeSystemInstruction,
                   tools: companionTools,
                   maxOutputTokens: 16384,
-                  ...(cand.model === MODEL_NAME || cand.model.startsWith('gemini-4')
-                    ? { thinkingConfig: { thinkingLevel: googleThinkingLevel } }
-                    : {}),
+                  ...(allowThinkingConfig ? { thinkingConfig: { thinkingLevel: googleThinkingLevel } } : {}),
                 },
               }),
               roundTimeoutMs,
@@ -1794,6 +1817,23 @@ Use an empty "actions": [] array if you are only chatting.`;
           } catch (err) {
             const eObj = err as { status?: number; message?: string };
             const errMsg = eObj?.message ?? String(err);
+            if (allowThinkingConfig && /thinking/i.test(errMsg)) {
+              allowThinkingConfig = false;
+              return await withTimeout(
+                ai.models.generateContent({
+                  model: cand.model,
+                  contents: roundContents,
+                  config: {
+                    systemInstruction: activeSystemInstruction,
+                    tools: companionTools,
+                    maxOutputTokens: 16384,
+                  },
+                }),
+                roundTimeoutMs,
+                cand.display,
+                signal
+              );
+            }
             if (
               cand.model.startsWith('gemma-') &&
               /Developer instruction is not enabled|systemInstruction|Function calling|tools|not enabled|not supported/i.test(
@@ -1851,6 +1891,23 @@ Use an empty "actions": [] array if you are only chatting.`;
               break;
             }
             if (actions.length === 0 && (hasFakeSimulatedActionText(textPart) || requiresActions)) {
+              if (!nudgedForTools && round < maxToolRounds - 1) {
+                nudgedForTools = true;
+                const prevModelContent = response.candidates?.[0]?.content;
+                currentContents = [
+                  ...currentContents,
+                  ...(prevModelContent ? [prevModelContent] : []),
+                  {
+                    role: 'user',
+                    parts: [
+                      {
+                        text: '[ACTION REQUIRED] Do NOT describe actions in text only. Call the world tool functions (such as prepare_site, fill_box, fill_shape, place_blocks, remove_blocks, replace_blocks, spawn_invention, spawn_bot, move_companion) right now.',
+                      },
+                    ],
+                  },
+                ];
+                continue;
+              }
               throw new Error('Model replied with text only instead of executing world actions.');
             }
             finalReply = jsonParsed ? sanitizeReplyText(jsonParsed.reply) : cleanText;

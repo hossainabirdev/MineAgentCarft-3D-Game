@@ -4,6 +4,7 @@ import {
   Camera,
   CheckCircle2,
   Compass,
+  Cpu,
   Download,
   Eye,
   EyeOff,
@@ -11,7 +12,9 @@ import {
   Gamepad2,
   Globe,
   HelpCircle,
+  Info,
   KeyRound,
+  Layers,
   LayoutGrid,
   Loader2,
   Lock,
@@ -24,6 +27,7 @@ import {
   Settings,
   Sliders,
   Smartphone,
+  Sparkles,
   Square,
   Sun,
   Sunset,
@@ -135,7 +139,7 @@ interface SettingsModalProps {
   onClose: () => void;
 }
 
-export type SettingsTab = 'quick' | 'graphics' | 'controls' | 'ai_audio' | 'api_keys';
+export type SettingsTab = 'quick' | 'graphics' | 'controls' | 'ai_audio' | 'api_keys' | 'about';
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   initialTab = 'quick',
@@ -217,11 +221,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </button>
         </div>
 
-        <div className="mt-3 grid grid-cols-3 sm:grid-cols-5 gap-1 rounded-lg border border-slate-800 bg-slate-900/90 p-1 shrink-0">
+        <div className="mt-3 grid grid-cols-3 sm:grid-cols-6 gap-1 rounded-lg border border-slate-800 bg-slate-900/90 p-1 shrink-0">
           <button
             type="button"
             onClick={() => setTab('quick')}
-            className={`flex min-h-[38px] items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
+            className={`flex min-h-[38px] items-center justify-center gap-1 rounded-md px-1.5 py-1.5 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
               tab === 'quick'
                 ? 'bg-emerald-600 text-white'
                 : 'text-slate-300 hover:text-white'
@@ -233,7 +237,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <button
             type="button"
             onClick={() => setTab('graphics')}
-            className={`flex min-h-[38px] items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
+            className={`flex min-h-[38px] items-center justify-center gap-1 rounded-md px-1.5 py-1.5 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
               tab === 'graphics'
                 ? 'bg-emerald-600 text-white'
                 : 'text-slate-300 hover:text-white'
@@ -245,7 +249,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <button
             type="button"
             onClick={() => setTab('controls')}
-            className={`flex min-h-[38px] items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
+            className={`flex min-h-[38px] items-center justify-center gap-1 rounded-md px-1.5 py-1.5 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
               tab === 'controls'
                 ? 'bg-emerald-600 text-white'
                 : 'text-slate-300 hover:text-white'
@@ -257,19 +261,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <button
             type="button"
             onClick={() => setTab('ai_audio')}
-            className={`flex min-h-[38px] items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
+            className={`flex min-h-[38px] items-center justify-center gap-1 rounded-md px-1.5 py-1.5 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
               tab === 'ai_audio'
                 ? 'bg-emerald-600 text-white'
                 : 'text-slate-300 hover:text-white'
             }`}
           >
             <Bot className="h-3.5 w-3.5 shrink-0" />
-            <span>Audio &amp; AI</span>
+            <span>AI &amp; Audio</span>
           </button>
           <button
             type="button"
             onClick={() => setTab('api_keys')}
-            className={`col-span-2 sm:col-span-1 flex min-h-[38px] items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
+            className={`flex min-h-[38px] items-center justify-center gap-1 rounded-md px-1.5 py-1.5 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
               tab === 'api_keys'
                 ? 'bg-emerald-600 text-white'
                 : hasAnyUserApiKey(userApiKeys)
@@ -279,6 +283,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           >
             <KeyRound className="h-3.5 w-3.5 shrink-0" />
             <span>API Keys</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('about')}
+            className={`flex min-h-[38px] items-center justify-center gap-1 rounded-md px-1.5 py-1.5 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
+              tab === 'about'
+                ? 'bg-emerald-600 text-white'
+                : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            <Info className="h-3.5 w-3.5 shrink-0" />
+            <span>About</span>
           </button>
         </div>
 
@@ -937,6 +953,87 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </button>
               </div>
             </>
+          )}
+
+          {tab === 'about' && (
+            <div className="space-y-3">
+              <div className="rounded-xl border border-emerald-500/35 bg-gradient-to-br from-emerald-950/60 via-slate-900/95 to-slate-950 p-4 space-y-2">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <div className="font-display text-base font-bold tracking-wide text-white">
+                      MineAI World
+                    </div>
+                    <div className="text-[11px] text-emerald-300 font-medium">
+                      3D Voxel Sandbox &amp; Embodied AI Companion
+                    </div>
+                  </div>
+                  <span className="rounded-md border border-emerald-500/40 bg-emerald-950/80 px-2 py-0.5 font-mono-tabular text-[10px] text-emerald-300 shrink-0">
+                    Three.js + WebGL
+                  </span>
+                </div>
+                <p className="text-xs leading-relaxed text-slate-300">
+                  MineAI World is an interactive 3D voxel sandbox where an autonomous, embodied AI
+                  companion explores alongside you, perceives the terrain in 360°, inspects your
+                  crosshair target and screenshots, and constructs houses, domes, Redstone
+                  circuits, drivable vehicles, working MineOS computers, and helper bots in real
+                  time.
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-sky-500/30 bg-slate-900/85 p-3.5 space-y-1.5">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-sky-400">
+                  Creator &amp; Developer
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="font-display text-sm font-bold text-white">
+                      Md Abir Hossain
+                    </div>
+                    <div className="text-[11px] text-slate-400">
+                      Game Architecture · 3D Voxel Engine · Embodied AI Orchestration
+                    </div>
+                  </div>
+                  <Sparkles className="h-5 w-5 text-sky-400 shrink-0" />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div className="rounded-lg border border-slate-800 bg-slate-900/80 p-3 space-y-1">
+                  <div className="flex items-center gap-1.5 font-display text-[11px] font-bold text-emerald-300">
+                    <Layers className="h-3.5 w-3.5" />
+                    <span>World &amp; Physics</span>
+                  </div>
+                  <p className="text-[11px] leading-relaxed text-slate-400">
+                    65 materials, 7 block shapes, 14 procedural geometric builders, Redstone power
+                    networks, swim &amp; fly physics, World Radar teleport, and 4 biome presets.
+                  </p>
+                </div>
+
+                <div className="rounded-lg border border-slate-800 bg-slate-900/80 p-3 space-y-1">
+                  <div className="flex items-center gap-1.5 font-display text-[11px] font-bold text-indigo-300">
+                    <Cpu className="h-3.5 w-3.5" />
+                    <span>Hybrid AI Engine</span>
+                  </div>
+                  <p className="text-[11px] leading-relaxed text-slate-400">
+                    Multi-provider orchestration supporting Google Gemini &amp; Gemma 4, Groq LPU,
+                    OpenRouter free models, and unlimited WebGPU/WASM local browser AI.
+                  </p>
+                </div>
+              </div>
+
+              <div className="rounded-lg border border-slate-800 bg-slate-900/60 px-3 py-2 text-[11px] text-slate-400">
+                Built by <span className="font-semibold text-slate-200">Md Abir Hossain</span> ·
+                Save worlds locally or export JSON anytime, and connect your own API keys in the{' '}
+                <button
+                  type="button"
+                  onClick={() => setTab('api_keys')}
+                  className="text-emerald-300 underline hover:text-emerald-200 cursor-pointer"
+                >
+                  API Keys
+                </button>{' '}
+                tab.
+              </div>
+            </div>
           )}
         </div>
 

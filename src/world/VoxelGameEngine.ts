@@ -6,6 +6,7 @@ import {
   WORLD_MAX_XZ,
   WORLD_MAX_Y,
   WORLD_MIN_XZ,
+  type AimTargetContext,
   type BlockFacing,
   type BlockShape,
   type BlockType,
@@ -21,6 +22,7 @@ import {
   type ToolMode,
   type WorldContextSnapshot,
   type WorldPreset,
+  type WorldRadarSnapshot,
 } from '../types/game';
 import { BotManager } from './botManager';
 import { CompanionActor } from './companionActor';
@@ -68,6 +70,7 @@ export interface EngineCallbacks {
   onPointerLockChange?: (locked: boolean) => void;
   onFlyModeChange?: (flying: boolean) => void;
   onCameraModeChange?: (mode: CameraMode) => void;
+  onBlockSelectChange?: (block: BlockType, shape?: BlockShape) => void;
   onShapeChange?: (shape: BlockShape, facing: BlockFacing) => void;
   onToolModeChange?: (mode: ToolMode) => void;
   onTaskReport?: (report: TaskExecutionReport) => void;
@@ -880,6 +883,21 @@ export class VoxelGameEngine {
     this.callbacks.onFeedbackToast?.('Teleported to spawn');
   }
 
+  public teleportTo(x: number, z: number, label?: string) {
+    if (this.ridingInventionId) {
+      this.exitVehicle();
+    }
+    const tx = THREE.MathUtils.clamp(Math.round(x), WORLD_MIN_XZ + 2, WORLD_MAX_XZ - 2);
+    const tz = THREE.MathUtils.clamp(Math.round(z), WORLD_MIN_XZ + 2, WORLD_MAX_XZ - 2);
+    const ty = this.world.getSurfaceY(tx, tz);
+    this.playerPos.set(tx, Math.min(WORLD_MAX_Y + 4, ty + 0.6), tz);
+    this.playerVel.set(0, 0, 0);
+    this.visualEyeY = this.playerPos.y + 1.62;
+    this.callbacks.onFeedbackToast?.(
+      label ? `Teleported to ${label} (${tx}, ${tz})` : `Teleported to (${tx}, ${tz})`
+    );
+  }
+
   public cycleCameraMode(): CameraMode {
     const order: CameraMode[] = ['first', 'third', 'orbit'];
     const next = order[(order.indexOf(this.cameraMode) + 1) % order.length];
@@ -1162,6 +1180,74 @@ export class VoxelGameEngine {
     return this.world.auditStructureArea(x1, y1, z1, x2, y2, z2);
   }
 
+  public captureViewportScreenshot(): ImageAttachment | null {
+    if (this.disposed) return null;
+    try {
+      this.renderer.render(this.scene, this.camera);
+      const srcCanvas = this.renderer.domElement;
+      const srcW = Math.max(1, srcCanvas.width);
+      const srcH = Math.max(1, srcCanvas.height);
+      const maxEdge = 1024;
+      const scale = Math.min(1, maxEdge / Math.max(srcW, srcH));
+      const w = Math.max(1, Math.round(srcW * scale));
+      const h = Math.max(1, Math.round(srcH * scale));
+      const outCanvas = document.createElement('canvas');
+      outCanvas.width = w;
+      outCanvas.height = h;
+      const ctx = outCanvas.getContext('2d');
+      if (!ctx) return null;
+      ctx.drawImage(srcCanvas, 0, 0, w, h);
+      const dataUrl = outCanvas.toDataURL('image/jpeg', 0.82);
+      const commaIdx = dataUrl.indexOf(',');
+      if (commaIdx < 0) return null;
+      return {
+        mimeType: 'image/jpeg',
+        data: dataUrl.slice(commaIdx + 1),
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  public getRadarSnapshot(): WorldRadarSnapshot {
+    const queue = this.companion.getQueueSummary();
+    return {
+      player: {
+        x: Math.round(this.playerPos.x),
+        y: Math.round(this.playerPos.y),
+        z: Math.round(this.playerPos.z),
+        yaw: this.yaw,
+      },
+      companion: {
+        x: Math.round(this.companion.group.position.x),
+        z: Math.round(this.companion.group.position.z),
+        busy: queue.count > 0,
+      },
+      bots: this.bots.bots.map((b) => ({
+        name: b.name,
+        role: b.role,
+        x: Math.round(b.group.position.x),
+        z: Math.round(b.group.position.z),
+      })),
+      inventions: this.inventions.items.map((inv) => ({
+        name: inv.name,
+        x: Math.round(inv.group.position.x),
+        z: Math.round(inv.group.position.z),
+        vehicleType: inv.vehicleType,
+        deviceKind: inv.deviceKind,
+      })),
+      structures: this.world.structureMemory.map((s) => ({
+        id: s.id,
+        name: s.name,
+        x1: Math.min(s.x1, s.x2),
+        z1: Math.min(s.z1, s.z2),
+        x2: Math.max(s.x1, s.x2),
+        z2: Math.max(s.z1, s.z2),
+      })),
+      timeOfDay: this.timeOfDay,
+    };
+  }
+
   public getWorldContextSnapshot(): WorldContextSnapshot {
     const px = Math.round(this.playerPos.x);
     const py = Math.round(this.playerPos.y);
@@ -1183,6 +1269,40 @@ export class VoxelGameEngine {
     const queueInfo = this.companion.getQueueSummary();
     const blueprints = this.world.getStructureBlueprintsSummary();
 
+    let aimTarget: AimTargetContext | undefined;
+    if (!this.ridingInventionId) {
+      const farLimit = this.cameraMode === 'first' ? 14 : 28;
+      const invHit = this.raycastTargetInvention(farLimit);
+      const blockHit = this.raycastTargetBlock();
+      if (invHit && (!blockHit || invHit.distance <= blockHit.distance + 0.1)) {
+        const invObj = this.inventions.items.find((i) => i.id === invHit.id);
+        if (invObj) {
+          aimTarget = {
+            kind: 'invention',
+            x: Math.round(invObj.group.position.x),
+            y: Math.round(invObj.group.position.y),
+            z: Math.round(invObj.group.position.z),
+            label: invObj.name,
+          };
+        }
+      } else if (blockHit) {
+        aimTarget = {
+          kind: 'block',
+          x: blockHit.block.x,
+          y: blockHit.block.y,
+          z: blockHit.block.z,
+          label: BLOCK_CATALOG[blockHit.block.type]?.label ?? blockHit.block.type,
+          blockType: blockHit.block.type,
+          shape: blockHit.block.shape,
+          faceNormal: {
+            x: Math.round(blockHit.normal.x),
+            y: Math.round(blockHit.normal.y),
+            z: Math.round(blockHit.normal.z),
+          },
+        };
+      }
+    }
+
     return {
       playerPos: { x: px, y: py, z: pz },
       playerFacing: {
@@ -1191,6 +1311,8 @@ export class VoxelGameEngine {
         cardinal,
       },
       inFrontPos: { x: frontX, y: frontY, z: frontZ },
+      timeOfDay: this.timeOfDay,
+      ...(aimTarget ? { aimTarget } : {}),
       companionPos: { x: compX, y: compY, z: compZ },
       companionTrapped: this.companion.isTrapped(this.world),
       companionPerception: this.companion.getPerceptionSummary(this.world, this.playerPos),
@@ -1642,13 +1764,17 @@ export class VoxelGameEngine {
     const canvas = this.renderer.domElement;
     if (e.target !== canvas) return;
 
+    if (e.button === 1) {
+      e.preventDefault();
+    }
+
     this.dragStartX = e.clientX;
     this.dragStartY = e.clientY;
     this.lastPointerX = e.clientX;
     this.lastPointerY = e.clientY;
     this.dragMoved = false;
 
-    if (!this.isPointerLocked()) {
+    if (e.button === 0 && !this.isPointerLocked()) {
       this.isDraggingLook = true;
       this.updatePointerNdc(e);
     }
@@ -1703,6 +1829,24 @@ export class VoxelGameEngine {
     if (e.pointerType === 'touch') {
       this.updatePointerNdc(e);
       this.hasPointerHover = true;
+    }
+
+    if (e.button === 1) {
+      e.preventDefault();
+      this.updatePointerNdc(e);
+      const hit = this.raycastTargetBlock();
+      if (hit) {
+        this.selectedBlock = hit.block.type;
+        this.selectedShape = hit.block.shape;
+        this.syncPlayerHeldVisual();
+        this.callbacks.onBlockSelectChange?.(hit.block.type, hit.block.shape);
+        this.callbacks.onShapeChange?.(this.selectedShape, this.selectedFacing);
+        soundEngine.playPlace(0.15);
+        this.callbacks.onFeedbackToast?.(
+          `Picked ${BLOCK_CATALOG[hit.block.type]?.label ?? hit.block.type} (${hit.block.shape})`
+        );
+      }
+      return;
     }
 
     if (e.button === 0) {

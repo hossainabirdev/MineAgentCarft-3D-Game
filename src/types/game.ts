@@ -518,10 +518,45 @@ export type CompanionAction =
   | { kind: 'gesture'; gesture: GestureType; targetX?: number; targetZ?: number }
   | { kind: 'wave' };
 
+export interface AimTargetContext {
+  kind: 'block' | 'invention';
+  x: number;
+  y: number;
+  z: number;
+  label: string;
+  blockType?: BlockType;
+  shape?: BlockShape;
+  faceNormal?: { x: number; y: number; z: number };
+}
+
+export interface WorldRadarSnapshot {
+  player: { x: number; y: number; z: number; yaw: number };
+  companion: { x: number; z: number; busy: boolean };
+  bots: Array<{ name: string; role: BotRole; x: number; z: number }>;
+  inventions: Array<{
+    name: string;
+    x: number;
+    z: number;
+    vehicleType: InventionVehicleType;
+    deviceKind: InventionDeviceKind;
+  }>;
+  structures: Array<{
+    id: string;
+    name: string;
+    x1: number;
+    z1: number;
+    x2: number;
+    z2: number;
+  }>;
+  timeOfDay: 'day' | 'sunset' | 'night';
+}
+
 export interface WorldContextSnapshot {
   playerPos: { x: number; y: number; z: number };
   playerFacing: { dx: number; dz: number; cardinal: string };
   inFrontPos: { x: number; y: number; z: number };
+  timeOfDay?: 'day' | 'sunset' | 'night';
+  aimTarget?: AimTargetContext;
   companionPos: { x: number; y: number; z: number };
   companionTrapped?: boolean;
   companionPerception?: string;

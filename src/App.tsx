@@ -8,6 +8,7 @@ import {
   GripVertical,
   HelpCircle,
   Lock,
+  Map as MapIcon,
   Moon,
   Orbit,
   Plane,
@@ -41,6 +42,7 @@ import {
 } from './components/GameModals';
 import { HotbarDock } from './components/HotbarDock';
 import { MobileTouchControls } from './components/MobileTouchControls';
+import { WorldRadar } from './components/WorldRadar';
 import {
   BLOCK_CATALOG,
   DEFAULT_GAME_SETTINGS,
@@ -166,6 +168,14 @@ function formatNow(): string {
   return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
+function buildUserKeyHeaders(keys: UserApiKeys): Record<string, string> {
+  const headers: Record<string, string> = {};
+  if (keys.geminiKey?.trim()) headers['x-gemini-key'] = keys.geminiKey.trim();
+  if (keys.groqKey?.trim()) headers['x-groq-key'] = keys.groqKey.trim();
+  if (keys.openRouterKey?.trim()) headers['x-openrouter-key'] = keys.openRouterKey.trim();
+  return headers;
+}
+
 const CAMERA_MODE_LABEL: Record<CameraMode, string> = {
   first: '1st Person',
   third: '3rd Person',
@@ -194,6 +204,7 @@ export default function App() {
   const [showSettings, setShowSettings] = useState(false);
   const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>('quick');
   const [showWorlds, setShowWorlds] = useState(false);
+  const [showRadar, setShowRadar] = useState(false);
   const [worldSlots, setWorldSlots] = useState<WorldSaveSlotMeta[]>(() => loadWorldSlots());
   const [activeWorldId, setActiveWorldId] = useState<string>(() => `world-${Date.now()}`);
   const [activeWorldName, setActiveWorldName] = useState<string>('Classic World');
@@ -390,15 +401,18 @@ export default function App() {
   const executeCloudTurnHybrid = useCallback(
     async (req: CompanionChatRequest, signal?: AbortSignal): Promise<CompanionChatResponse> => {
       const keys = userApiKeysRef.current;
-      const useBrowserDirect = hasAnyUserApiKey(keys) || !(await detectBackendAvailable());
+      const backendUp = await detectBackendAvailable();
 
-      if (useBrowserDirect) {
+      if (!backendUp) {
         return runCompanionChatOrchestration(req, keys, { isBrowser: true, signal });
       }
 
       const res = await fetch('/api/companion/chat', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...buildUserKeyHeaders(keys),
+        },
         body: JSON.stringify(req),
         signal,
       });
@@ -565,6 +579,10 @@ export default function App() {
       onPointerLockChange: (locked) => setPointerLocked(locked),
       onFlyModeChange: (flying) => setFlyMode(flying),
       onCameraModeChange: (mode) => setCameraMode(mode),
+      onBlockSelectChange: (block, shape) => {
+        setSelectedBlock(block);
+        if (shape) setSelectedShape(shape);
+      },
       onShapeChange: (shape, facing) => {
         setSelectedShape(shape);
         setSelectedFacing(facing);
@@ -653,9 +671,11 @@ export default function App() {
       if (forceRefresh || hasUserKeys) setIsRefreshingModels(true);
       try {
         let data: ModelsApiResponse | null = null;
-        if (!hasUserKeys && (await detectBackendAvailable())) {
+        if (await detectBackendAvailable()) {
           try {
-            const res = await fetch(`/api/models${forceRefresh ? '?refresh=1' : ''}`);
+            const res = await fetch(`/api/models${forceRefresh ? '?refresh=1' : ''}`, {
+              headers: buildUserKeyHeaders(keys),
+            });
             const ct = res.headers.get('content-type') || '';
             if (res.ok && ct.includes('application/json')) {
               data = (await res.json()) as ModelsApiResponse;
@@ -921,10 +941,14 @@ export default function App() {
         setTimeOfDay(nextTod);
         engineRef.current?.setTimeOfDay(nextTod);
         pushToast(`Time of day: ${nextTod}`);
+      } else if (e.code === 'KeyU') {
+        e.preventDefault();
+        setShowRadar((prev) => !prev);
       } else if (e.key === 'Escape') {
         setShowControls(false);
         setShowSettings(false);
         setShowWorlds(false);
+        setShowRadar(false);
         setActiveDevice(null);
       }
     };
@@ -1568,6 +1592,20 @@ export default function App() {
               <span className="hidden lg:inline">Undo</span>
             </button>
 
+            <button
+              type="button"
+              onClick={() => setShowRadar((prev) => !prev)}
+              className={`flex h-8 items-center gap-1.5 rounded-lg border px-2 sm:px-2.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                showRadar
+                  ? 'border-emerald-500/60 bg-emerald-950/90 text-emerald-200'
+                  : 'border-slate-800 bg-slate-900/90 text-slate-200 hover:border-slate-600'
+              }`}
+              title="Toggle World Radar & Teleport Map (U)"
+            >
+              <MapIcon className="h-3.5 w-3.5" />
+              <span className="hidden lg:inline">Radar</span>
+            </button>
+
             {(companionStatus.busy || isSending) && (
               <button
                 type="button"
@@ -1819,6 +1857,10 @@ export default function App() {
                 <kbd className="font-mono-tabular text-slate-100">L / R-Click</kbd>
               </div>
               <div className="flex justify-between gap-2">
+                <span className="text-slate-300">Eyedropper Pick Block</span>
+                <kbd className="font-mono-tabular text-slate-100">Mid-Click</kbd>
+              </div>
+              <div className="flex justify-between gap-2">
                 <span className="text-slate-300">Cycle Tool Mode</span>
                 <kbd className="font-mono-tabular text-slate-100">Q</kbd>
               </div>
@@ -1857,8 +1899,8 @@ export default function App() {
                 <kbd className="font-mono-tabular text-slate-100">Z / X</kbd>
               </div>
               <div className="flex justify-between gap-2">
-                <span className="text-slate-300">Controls Guide</span>
-                <kbd className="font-mono-tabular text-slate-100">H</kbd>
+                <span className="text-slate-300">World Radar / Controls</span>
+                <kbd className="font-mono-tabular text-slate-100">U / H</kbd>
               </div>
             </div>
           </div>
@@ -1922,6 +1964,14 @@ export default function App() {
         resetSignal={layoutResetSeq}
         inputRef={chatInputRef}
       />
+
+      {showRadar && (
+        <WorldRadar
+          getRadarSnapshot={() => engineRef.current?.getRadarSnapshot() ?? null}
+          onTeleport={(x, z, label) => engineRef.current?.teleportTo(x, z, label)}
+          onClose={() => setShowRadar(false)}
+        />
+      )}
 
       {(feedbackToast || targetHint) && (
         <div

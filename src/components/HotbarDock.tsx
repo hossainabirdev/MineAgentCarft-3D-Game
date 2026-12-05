@@ -9,6 +9,8 @@ import {
   PackageOpen,
   Pickaxe,
   RotateCw,
+  Search,
+  X,
 } from 'lucide-react';
 import {
   BLOCK_CATALOG,
@@ -651,20 +653,46 @@ const PalettePopover: React.FC<{
   onClose: () => void;
 }> = ({ selectedBlock, onSelectBlock, previews, onClose }) => {
   const [activeTab, setActiveTab] = useState<'all' | BlockCategory>('all');
-  const visibleBlocks = BLOCK_TYPES.filter((t) =>
-    activeTab === 'all' ? true : BLOCK_CATALOG[t].category === activeTab
-  );
+  const [searchQuery, setSearchQuery] = useState('');
+  const q = searchQuery.trim().toLowerCase();
+  const visibleBlocks = BLOCK_TYPES.filter((t) => {
+    if (activeTab !== 'all' && BLOCK_CATALOG[t].category !== activeTab) return false;
+    if (!q) return true;
+    const label = BLOCK_CATALOG[t].label.toLowerCase();
+    return label.includes(q) || t.toLowerCase().includes(q);
+  });
 
   return (
-    <div className="rounded-xl border border-slate-700 bg-slate-950/95 p-3 shadow-2xl w-[min(640px,92vw)] max-h-[52vh] flex flex-col gap-2.5">
-      <div className="flex items-center justify-between text-xs text-slate-300 shrink-0">
+    <div className="rounded-xl border border-slate-700 bg-slate-950/95 p-3 shadow-2xl w-[min(640px,92vw)] max-h-[56vh] flex flex-col gap-2">
+      <div className="flex items-center justify-between gap-2 text-xs text-slate-300 shrink-0">
         <span className="font-display font-semibold">
           All Materials ({visibleBlocks.length}/{BLOCK_TYPES.length})
         </span>
+        <div className="relative flex-1 max-w-[220px]">
+          <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-slate-400" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search blocks..."
+            aria-label="Search block materials"
+            className="w-full rounded-md border border-slate-700 bg-slate-900 py-1 pl-6 pr-6 text-[11px] text-slate-100 placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              className="absolute right-1.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white cursor-pointer"
+              aria-label="Clear search"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          )}
+        </div>
         <button
           type="button"
           onClick={onClose}
-          className="text-slate-400 hover:text-slate-100 cursor-pointer"
+          className="text-slate-400 hover:text-slate-100 cursor-pointer shrink-0"
         >
           Close
         </button>
@@ -685,47 +713,53 @@ const PalettePopover: React.FC<{
           </button>
         ))}
       </div>
-      <div className="overflow-y-auto pr-0.5 grid grid-cols-5 sm:grid-cols-7 gap-1.5">
-        {visibleBlocks.map((type) => {
-          const meta = BLOCK_CATALOG[type];
-          const active = selectedBlock === type;
-          const isRed = Boolean(meta.redstone);
-          return (
-            <button
-              key={type}
-              type="button"
-              onClick={() => {
-                onSelectBlock(type);
-                onClose();
-              }}
-              title={meta.label}
-              className={`flex flex-col items-center gap-1 rounded-lg border p-1.5 text-[11px] transition-colors cursor-pointer ${
-                active
-                  ? isRed
-                    ? 'border-rose-400 bg-rose-950/60 text-white'
-                    : 'border-emerald-400 bg-emerald-950/60 text-white'
-                  : isRed
-                  ? 'border-slate-800 bg-slate-900 text-slate-300 hover:border-rose-500/50'
-                  : 'border-slate-800 bg-slate-900 text-slate-300 hover:border-slate-600'
-              }`}
-            >
-              {previews[type] ? (
-                <img
-                  src={previews[type]}
-                  alt={meta.label}
-                  className="h-7 w-7 rounded-sm border border-black/40 object-cover"
-                />
-              ) : (
-                <span
-                  className="h-7 w-7 rounded-sm border border-black/40"
-                  style={{ backgroundColor: meta.color }}
-                />
-              )}
-              <span className="w-full truncate text-center">{meta.label}</span>
-            </button>
-          );
-        })}
-      </div>
+      {visibleBlocks.length === 0 ? (
+        <div className="py-6 text-center text-xs text-slate-400">
+          No blocks match &ldquo;{searchQuery}&rdquo;.
+        </div>
+      ) : (
+        <div className="overflow-y-auto pr-0.5 grid grid-cols-5 sm:grid-cols-7 gap-1.5">
+          {visibleBlocks.map((type) => {
+            const meta = BLOCK_CATALOG[type];
+            const active = selectedBlock === type;
+            const isRed = Boolean(meta.redstone);
+            return (
+              <button
+                key={type}
+                type="button"
+                onClick={() => {
+                  onSelectBlock(type);
+                  onClose();
+                }}
+                title={meta.label}
+                className={`flex flex-col items-center gap-1 rounded-lg border p-1.5 text-[11px] transition-colors cursor-pointer ${
+                  active
+                    ? isRed
+                      ? 'border-rose-400 bg-rose-950/60 text-white'
+                      : 'border-emerald-400 bg-emerald-950/60 text-white'
+                    : isRed
+                    ? 'border-slate-800 bg-slate-900 text-slate-300 hover:border-rose-500/50'
+                    : 'border-slate-800 bg-slate-900 text-slate-300 hover:border-slate-600'
+                }`}
+              >
+                {previews[type] ? (
+                  <img
+                    src={previews[type]}
+                    alt={meta.label}
+                    className="h-7 w-7 rounded-sm border border-black/40 object-cover"
+                  />
+                ) : (
+                  <span
+                    className="h-7 w-7 rounded-sm border border-black/40"
+                    style={{ backgroundColor: meta.color }}
+                  />
+                )}
+                <span className="w-full truncate text-center">{meta.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 };
