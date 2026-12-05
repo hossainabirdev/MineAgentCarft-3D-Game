@@ -1,0 +1,1988 @@
+import {
+  GoogleGenAI,
+  ThinkingLevel,
+  Type,
+  type Content,
+  type FunctionDeclaration,
+} from '@google/genai';
+import {
+  BLOCK_SHAPES,
+  BLOCK_TYPES,
+  WORLD_MAX_XZ,
+  WORLD_MAX_Y,
+  WORLD_MIN_XZ,
+  type CompanionAction,
+  type CompanionChatRequest,
+  type CompanionChatResponse,
+  type ImageAttachment,
+  type ModelPreference,
+} from '../types/game.ts';
+import {
+  parseFunctionCallToActions,
+  parseJsonActionReply,
+} from '../world/actionParser.ts';
+import {
+  FALLBACK_MODEL,
+  GROQ_URL,
+  MODEL_NAME,
+  OPENROUTER_FREE_MODELS,
+  OPENROUTER_URL,
+  OPEN_WEIGHT_FAST,
+  OPEN_WEIGHT_SMART,
+  type ApiKeyOverrides,
+  getCooldownRemainingSec,
+  getDiscoveredGroqModels,
+  getModelMaxSafeOutputTokens,
+  isHardDisabledModel,
+  isModelCooledDown,
+  isModelPermanentlyUnsupported,
+  isModelWorking,
+  markModelCooldown,
+  recordModelSuccess,
+  setModelMaxSafeOutputTokens,
+  toCompactOpenAiSchema,
+} from '../server/modelRegistry.ts';
+
+export function createGoogleAiClient(apiKey: string, isBrowser: boolean): GoogleGenAI {
+  if (!apiKey) {
+    throw new Error(
+      isBrowser
+        ? 'Gemini API key is not configured. Open Settings -> API Keys to paste your key.'
+        : 'GEMINI_API_KEY is not configured. Add it in Settings > Secrets or in-game Settings -> API Keys.'
+    );
+  }
+  if (isBrowser) {
+    return new GoogleGenAI({ apiKey });
+  }
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      headers: {
+        'User-Agent': 'aistudio-build',
+      },
+    },
+  });
+}
+
+function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function withTimeout<T>(
+  promise: Promise<T>,
+  ms: number,
+  label: string,
+  externalSignal?: AbortSignal
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    if (externalSignal?.aborted) {
+      const abortErr = new Error('Request cancelled.') as Error & { name?: string };
+      abortErr.name = 'AbortError';
+      reject(abortErr);
+      return;
+    }
+
+    let settled = false;
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      const abortErr = new Error('Request cancelled.') as Error & { name?: string };
+      abortErr.name = 'AbortError';
+      reject(abortErr);
+    };
+
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      externalSignal?.removeEventListener('abort', onAbort);
+      const err = new Error(`${label} timed out after ${Math.round(ms / 1000)}s.`) as Error & {
+        status?: number;
+      };
+      err.status = 504;
+      reject(err);
+    }, ms);
+
+    externalSignal?.addEventListener('abort', onAbort, { once: true });
+
+    promise.then(
+      (val) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        externalSignal?.removeEventListener('abort', onAbort);
+        resolve(val);
+      },
+      (err) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        externalSignal?.removeEventListener('abort', onAbort);
+        reject(err);
+      }
+    );
+  });
+}
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number,
+  externalSignal?: AbortSignal
+): Promise<globalThis.Response> {
+  const controller = new AbortController();
+  let timedOut = false;
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal?.aborted) {
+    controller.abort();
+  } else {
+    externalSignal?.addEventListener('abort', onExternalAbort, { once: true });
+  }
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } catch (err) {
+    if (timedOut) {
+      const tErr = new Error(`Request timed out after ${Math.round(timeoutMs / 1000)}s.`) as Error & {
+        status?: number;
+      };
+      tErr.status = 504;
+      throw tErr;
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+    externalSignal?.removeEventListener('abort', onExternalAbort);
+  }
+}
+
+function isTransientError(err: unknown): boolean {
+  const e = err as { status?: number; message?: string };
+  if (e?.status === 503 || e?.status === 429 || e?.status === 504) return true;
+  const msg = String(e?.message ?? '');
+  return /503|UNAVAILABLE|high demand|RESOURCE_EXHAUSTED|429|rate limit|temporarily|timed out|timeout/i.test(
+    msg
+  );
+}
+
+function formatGeminiError(err: unknown): { status: number; transient: boolean; message: string } {
+  const e = err as { status?: number; message?: string };
+  const status = typeof e?.status === 'number' && e.status >= 400 && e.status < 600 ? e.status : 500;
+  let msg = e?.message || 'Failed to reach AI companion.';
+  try {
+    const parsed = JSON.parse(msg);
+    if (parsed?.error?.message) {
+      msg = parsed.error.message;
+    }
+  } catch {
+    // plain string
+  }
+  return { status, transient: isTransientError(err), message: msg };
+}
+
+const blockTypeEnum = [...BLOCK_TYPES];
+const blockShapeEnum = [...BLOCK_SHAPES];
+const blockFacingEnum = ['n', 's', 'e', 'w'];
+
+const moveCompanionTool: FunctionDeclaration = {
+  name: 'move_companion',
+  description:
+    'Walk your 3D character body to target world coordinates (x, z). Always walk near a build site before or while building, or walk to the player when asked to come closer.',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      x: {
+        type: Type.INTEGER,
+        description: `Target X coordinate (${WORLD_MIN_XZ} to ${WORLD_MAX_XZ}).`,
+      },
+      z: {
+        type: Type.INTEGER,
+        description: `Target Z coordinate (${WORLD_MIN_XZ} to ${WORLD_MAX_XZ}).`,
+      },
+      reason: {
+        type: Type.STRING,
+        description: 'Brief note on why you are moving there.',
+      },
+    },
+    required: ['x', 'z'],
+  },
+};
+
+const fillBoxTool: FunctionDeclaration = {
+  name: 'fill_box',
+  description:
+    'Fill a 3D rectangular region from (x1, y1, z1) to (x2, y2, z2) inclusive with a block type and optional architectural shape (cube, slab, pillar, cylinder, wedge, cone, sphere) + facing (n/s/e/w for wedge roofs/ramps). Set hollow=true for room walls.',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      x1: { type: Type.INTEGER },
+      y1: { type: Type.INTEGER },
+      z1: { type: Type.INTEGER },
+      x2: { type: Type.INTEGER },
+      y2: { type: Type.INTEGER },
+      z2: { type: Type.INTEGER },
+      type: {
+        type: Type.STRING,
+        enum: blockTypeEnum,
+        description: 'Block material to place.',
+      },
+      hollow: {
+        type: Type.BOOLEAN,
+        description: 'If true, only places outer walls/shell leaving interior air.',
+      },
+      shape: {
+        type: Type.STRING,
+        enum: blockShapeEnum,
+        description:
+          'Optional 3D block shape (default cube). Use wedge for sloped roofs, slab for half-steps/trim, pillar/cylinder for columns, cone/sphere for spires.',
+      },
+      facing: {
+        type: Type.STRING,
+        enum: blockFacingEnum,
+        description: 'Orientation for wedge blocks: high back at +Z sloping to -Z (n), or e/s/w.',
+      },
+      description: {
+        type: Type.STRING,
+        description: 'Short description of this part.',
+      },
+    },
+    required: ['x1', 'y1', 'z1', 'x2', 'y2', 'z2', 'type'],
+  },
+};
+
+const placeBlocksTool: FunctionDeclaration = {
+  name: 'place_blocks',
+  description:
+    'Place individual voxel blocks at exact (x, y, z) coordinates with optional shape & facing. Ideal for pitched roofs (wedge), pillars, lanterns, interior furniture (tables, carpets, thrones), windows, arches, and trim.',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      blocks: {
+        type: Type.ARRAY,
+        description: 'List of blocks to place.',
+        items: {
+          type: Type.OBJECT,
+          properties: {
+            x: { type: Type.INTEGER },
+            y: { type: Type.INTEGER },
+            z: { type: Type.INTEGER },
+            type: {
+              type: Type.STRING,
+              enum: blockTypeEnum,
+            },
+            shape: {
+              type: Type.STRING,
+              enum: blockShapeEnum,
+            },
+            facing: {
+              type: Type.STRING,
+              enum: blockFacingEnum,
+            },
+          },
+          required: ['x', 'y', 'z', 'type'],
+        },
+      },
+      description: {
+        type: Type.STRING,
+        description: 'Short label for what these blocks form.',
+      },
+    },
+    required: ['blocks'],
+  },
+};
+
+const removeBlocksTool: FunctionDeclaration = {
+  name: 'remove_blocks',
+  description:
+    'Remove/break all blocks inside the 3D box from (x1, y1, z1) to (x2, y2, z2) inclusive. Use this to carve doorways, windows, dig pits/pools, level uneven terrain before building, or demolish structures.',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      x1: { type: Type.INTEGER },
+      y1: { type: Type.INTEGER },
+      z1: { type: Type.INTEGER },
+      x2: { type: Type.INTEGER },
+      y2: { type: Type.INTEGER },
+      z2: { type: Type.INTEGER },
+      description: {
+        type: Type.STRING,
+        description: 'Short description of what is being cleared or carved.',
+      },
+    },
+    required: ['x1', 'y1', 'z1', 'x2', 'y2', 'z2'],
+  },
+};
+
+const gestureTool: FunctionDeclaration = {
+  name: 'perform_gesture',
+  description:
+    'Perform an expressive body gesture in the 3D world: wave, nod (agree/confirm), celebrate (jump & cheer after completing something), point (point at a build site x, z), or jump.',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      gesture: {
+        type: Type.STRING,
+        enum: ['wave', 'nod', 'celebrate', 'point', 'jump'],
+        description: 'The body gesture to perform.',
+      },
+      targetX: {
+        type: Type.INTEGER,
+        description: 'Optional X coordinate to point toward when gesture is point.',
+      },
+      targetZ: {
+        type: Type.INTEGER,
+        description: 'Optional Z coordinate to point toward when gesture is point.',
+      },
+    },
+    required: ['gesture'],
+  },
+};
+
+const replaceBlocksTool: FunctionDeclaration = {
+  name: 'replace_blocks',
+  description:
+    'Replace existing blocks inside a 3D box (x1,y1,z1) to (x2,y2,z2) with toType (optionally filtering by fromType). Great for recoloring walls, turning grass into stone paths, or transforming terrain materials.',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      x1: { type: Type.INTEGER },
+      y1: { type: Type.INTEGER },
+      z1: { type: Type.INTEGER },
+      x2: { type: Type.INTEGER },
+      y2: { type: Type.INTEGER },
+      z2: { type: Type.INTEGER },
+      toType: {
+        type: Type.STRING,
+        enum: blockTypeEnum,
+        description: 'New block material.',
+      },
+      fromType: {
+        type: Type.STRING,
+        enum: blockTypeEnum,
+        description: 'Optional: only replace blocks matching this material.',
+      },
+      shape: {
+        type: Type.STRING,
+        enum: blockShapeEnum,
+        description: 'Optional: new 3D block shape (cube, slab, pillar, cylinder, wedge, cone, sphere).',
+      },
+      description: { type: Type.STRING },
+    },
+    required: ['x1', 'y1', 'z1', 'x2', 'y2', 'z2', 'toType'],
+  },
+};
+
+const fillShapeTool: FunctionDeclaration = {
+  name: 'fill_shape',
+  description:
+    'Build any 3D geometric voxel shape centered at (cx, cy, cz) with radius (1..64) and height (1..56): cylinder, hollow_cylinder, dome, hollow_dome, cone, sphere, hollow_sphere, pyramid, hollow_pyramid, torus (axis x|y|z), arch (facing n|s|e|w), ellipsoid, prism (pitched gable roof facing n|s|e|w), or spiral_stair. Set hollow=true to carve interiors automatically.',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      cx: { type: Type.INTEGER },
+      cy: { type: Type.INTEGER, description: 'Base Y (or center Y for sphere/torus/ellipsoid).' },
+      cz: { type: Type.INTEGER },
+      radius: { type: Type.INTEGER, description: 'Radius in blocks (1 to 64).' },
+      height: { type: Type.INTEGER, description: 'Height in blocks (1 to 56).' },
+      type: {
+        type: Type.STRING,
+        enum: blockTypeEnum,
+      },
+      shape: {
+        type: Type.STRING,
+        enum: [
+          'cylinder',
+          'hollow_cylinder',
+          'dome',
+          'hollow_dome',
+          'cone',
+          'sphere',
+          'hollow_sphere',
+          'pyramid',
+          'hollow_pyramid',
+          'torus',
+          'arch',
+          'ellipsoid',
+          'prism',
+          'spiral_stair',
+        ],
+      },
+      hollow: {
+        type: Type.BOOLEAN,
+        description: 'Optional: make solid shapes (cone, pyramid, torus, ellipsoid, prism) hollow inside.',
+      },
+      axis: {
+        type: Type.STRING,
+        enum: ['x', 'y', 'z'],
+        description: 'Orientation axis for torus (y = horizontal ring, x/z = vertical ring/portal).',
+      },
+      facing: {
+        type: Type.STRING,
+        enum: blockFacingEnum,
+        description: 'Orientation for arch or prism roof span (n|s|e|w).',
+      },
+      description: { type: Type.STRING },
+    },
+    required: ['cx', 'cy', 'cz', 'radius', 'height', 'type', 'shape'],
+  },
+};
+
+const learnMemoryTool: FunctionDeclaration = {
+  name: 'learn_memory',
+  description:
+    'Persist an important learned fact into permanent long-term companion memory so you never forget it even in huge chats or future sessions: user style/color/scale preferences, corrections, self-discovered solutions, or custom names/locations of builds.',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      fact: {
+        type: Type.STRING,
+        description: 'Concise factual rule, place name, or preference (max 180 chars).',
+      },
+      category: {
+        type: Type.STRING,
+        enum: ['preference', 'style', 'correction', 'location'],
+      },
+    },
+    required: ['fact'],
+  },
+};
+
+const spawnInventionTool: FunctionDeclaration = {
+  name: 'spawn_invention',
+  description:
+    'Create interactive 3D mechanical vehicles (car, plane, helicopter, boat — drivable/flyable with [E]), interactive digital screens/devices (computer, calculator, display — usable with [E] & live-synced 3D screen), or moving gadgets (windmills, robots). Build vehicles facing -Z forward with wheel/steerable/propeller flags, and digital devices with deviceKind + screenFace:true + screenText. NEVER use this for houses, towers, walls, lamps, or fountains—build those with real voxel blocks.',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      name: {
+        type: Type.STRING,
+        description: 'Short name (e.g. "Cyber Sports Car", "Sky Jet", "Quantum Calculator", "MineOS PC").',
+      },
+      x: { type: Type.INTEGER, description: 'World X coordinate where it will stand.' },
+      z: { type: Type.INTEGER, description: 'World Z coordinate where it will stand.' },
+      yawDeg: { type: Type.NUMBER, description: 'Optional Y rotation in degrees.' },
+      vehicleType: {
+        type: Type.STRING,
+        enum: ['none', 'car', 'plane', 'helicopter', 'boat'],
+        description: 'Set for drivable/flyable vehicles so the player can board & drive/fly with [E] + WASD.',
+      },
+      deviceKind: {
+        type: Type.STRING,
+        enum: ['none', 'display', 'calculator', 'computer'],
+        description:
+          'Set for interactive working 3D calculator, MineOS computer terminal, or live editable display.',
+      },
+      screenText: {
+        type: Type.STRING,
+        description:
+          'Initial multi-line text rendered onto the glowing 3D CanvasTexture screen (e.g. "MINEOS v2.4\\nSYSTEM READY").',
+      },
+      parts: {
+        type: Type.ARRAY,
+        description: 'Up to 48 composite 3D parts relative to origin (vehicle nose points toward -Z).',
+        items: {
+          type: Type.OBJECT,
+          properties: {
+            shape: { type: Type.STRING, enum: ['box', 'cylinder', 'cone', 'sphere', 'wedge', 'torus'] },
+            x: { type: Type.NUMBER, description: 'Local X offset (-left, +right)' },
+            y: { type: Type.NUMBER, description: 'Local Y height above ground' },
+            z: { type: Type.NUMBER, description: 'Local Z offset (-Z is front/nose, +Z is rear)' },
+            sx: { type: Type.NUMBER, description: 'Width scale (0.05..12)' },
+            sy: { type: Type.NUMBER, description: 'Height scale (0.05..12)' },
+            sz: { type: Type.NUMBER, description: 'Depth scale (0.05..12)' },
+            rx: { type: Type.NUMBER, description: 'Optional X rotation degrees' },
+            ry: { type: Type.NUMBER, description: 'Optional Y rotation degrees' },
+            rz: { type: Type.NUMBER, description: 'Optional Z rotation degrees' },
+            color: { type: Type.STRING, description: 'Hex color like #38bdf8 or #1e293b' },
+            metalness: { type: Type.NUMBER, description: '0..1' },
+            roughness: { type: Type.NUMBER, description: '0..1' },
+            emissive: { type: Type.STRING, description: 'Optional glow hex color' },
+            spinX: { type: Type.NUMBER, description: 'Optional continuous spin speed around X' },
+            spinY: { type: Type.NUMBER, description: 'Optional continuous spin speed around Y' },
+            spinZ: { type: Type.NUMBER, description: 'Optional continuous spin speed around Z' },
+            bobY: { type: Type.NUMBER, description: 'Optional floating bob amplitude' },
+            wheel: { type: Type.BOOLEAN, description: 'True on car/plane wheels so they roll with vehicle speed' },
+            steerable: { type: Type.BOOLEAN, description: 'True on front wheels so they steer left/right' },
+            propeller: { type: Type.BOOLEAN, description: 'True on plane nose propellers or helicopter rotors' },
+            screenFace: {
+              type: Type.BOOLEAN,
+              description: 'True on the glowing monitor/display panel mesh so live screen text renders on it',
+            },
+          },
+          required: ['shape', 'x', 'y', 'z', 'sx', 'sy', 'sz', 'color'],
+        },
+      },
+      description: { type: Type.STRING },
+    },
+    required: ['name', 'x', 'z', 'parts'],
+  },
+};
+
+const spawnBotTool: FunctionDeclaration = {
+  name: 'spawn_bot',
+  description:
+    'Spawn an autonomous 3D NPC bot character in the world that walks around with terrain physics and performs its role: guard (patrols with spear), builder, miner, farmer, or villager.',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      name: { type: Type.STRING, description: 'Bot name (e.g. "Aria", "Guard-1").' },
+      role: { type: Type.STRING, enum: ['guard', 'builder', 'miner', 'farmer', 'villager'] },
+      x: { type: Type.INTEGER },
+      z: { type: Type.INTEGER },
+      color: { type: Type.STRING, description: 'Optional hex tunic color like #dc2626.' },
+      task: { type: Type.STRING, description: 'Short label for the bot job.' },
+    },
+    required: ['name', 'role', 'x', 'z'],
+  },
+};
+
+const commandBotsTool: FunctionDeclaration = {
+  name: 'command_bots',
+  description:
+    'Command existing autonomous bots in the world to follow the player, patrol, work, gather at (x, z), or remove_all.',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      command: { type: Type.STRING, enum: ['follow', 'patrol', 'work', 'gather', 'remove_all'] },
+      targetName: { type: Type.STRING, description: 'Optional specific bot name, or omit for all bots.' },
+      x: { type: Type.INTEGER },
+      z: { type: Type.INTEGER },
+    },
+    required: ['command'],
+  },
+};
+
+const setBehaviorModeTool: FunctionDeclaration = {
+  name: 'set_behavior_mode',
+  description:
+    'Set your autonomous body behavior when idle: "roam" (free will: explore, look around, greet player naturally), "follow" (walk behind/beside the player wherever they go), or "stay" (stand guard in one spot).',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      mode: {
+        type: Type.STRING,
+        enum: ['roam', 'follow', 'stay'],
+      },
+    },
+    required: ['mode'],
+  },
+};
+
+const prepareSiteTool: FunctionDeclaration = {
+  name: 'prepare_site',
+  description:
+    'REQUIRED prerequisite before building any house, tower, fort, palace, or structure: clears all trees, logs, leaves, and terrain bumps inside (x1..x2, z1..z2) PLUS an extra safety margin (default 2 blocks wider on every side) and levels a flat solid ground pad at baseY.',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      x1: { type: Type.INTEGER },
+      z1: { type: Type.INTEGER },
+      x2: { type: Type.INTEGER },
+      z2: { type: Type.INTEGER },
+      margin: {
+        type: Type.INTEGER,
+        description: 'Extra flat clearance border around the build (2-8 recommended).',
+      },
+      baseY: {
+        type: Type.INTEGER,
+        description: 'Optional target ground Y level. Omit to auto-level to local groundY.',
+      },
+      surfaceType: {
+        type: Type.STRING,
+        enum: blockTypeEnum,
+        description: 'Ground pad surface block (grass, stone, cobblestone, sand, quartz_tile).',
+      },
+      description: { type: Type.STRING },
+    },
+    required: ['x1', 'z1', 'x2', 'z2'],
+  },
+};
+
+const interruptTaskTool: FunctionDeclaration = {
+  name: 'interrupt_task',
+  description:
+    'Immediately stop/cancel any currently queued unfinished build or walk when the user sends a new redirecting command, correction, or stop request mid-task.',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      reason: { type: Type.STRING, description: 'Short reason for interrupting.' },
+    },
+  },
+};
+
+const useSwitchTool: FunctionDeclaration = {
+  name: 'use_switch',
+  description:
+    'Walk over to (x, y, z) and physically press/flip/use a Redstone lever, push button, pressure plate, or toggle an iron_door.',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      x: { type: Type.INTEGER },
+      y: { type: Type.INTEGER },
+      z: { type: Type.INTEGER },
+      description: { type: Type.STRING },
+    },
+    required: ['x', 'y', 'z'],
+  },
+};
+
+const pickUpTool: FunctionDeclaration = {
+  name: 'pick_up',
+  description:
+    'Walk over to (x, y, z) and pick up a voxel block or custom 3D invention into your companion hand to carry it.',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      x: { type: Type.INTEGER },
+      y: { type: Type.INTEGER },
+      z: { type: Type.INTEGER },
+      description: { type: Type.STRING },
+    },
+    required: ['x', 'y', 'z'],
+  },
+};
+
+const dropItemTool: FunctionDeclaration = {
+  name: 'drop_item',
+  description:
+    'Carry the currently held block or 3D invention to (x, y, z) and place/drop it cleanly in the world.',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      x: { type: Type.INTEGER },
+      y: { type: Type.INTEGER },
+      z: { type: Type.INTEGER },
+      facing: { type: Type.STRING, enum: blockFacingEnum },
+      description: { type: Type.STRING },
+    },
+    required: ['x', 'y', 'z'],
+  },
+};
+
+const companionTools = [
+  {
+    functionDeclarations: [
+      interruptTaskTool,
+      learnMemoryTool,
+      prepareSiteTool,
+      moveCompanionTool,
+      fillBoxTool,
+      placeBlocksTool,
+      removeBlocksTool,
+      replaceBlocksTool,
+      fillShapeTool,
+      spawnInventionTool,
+      spawnBotTool,
+      commandBotsTool,
+      useSwitchTool,
+      pickUpTool,
+      dropItemTool,
+      gestureTool,
+      setBehaviorModeTool,
+    ],
+  },
+];
+
+const COMPACT_TOOL_DESC: Record<string, string> = {
+  interrupt_task: 'Stop queued build/walk immediately on user redirect/stop.',
+  learn_memory: 'Save permanent preference/style/correction/location into long-term memory.',
+  prepare_site: 'Clear trees/bumps (up to 40K tiles) with margin (2-6) & level ground pad anywhere on map.',
+  move_companion: 'Walk body to (x, z) outside build walls.',
+  fill_box: 'Fill 3D box (up to 120K blocks) with type/shape/facing/hollow.',
+  place_blocks: 'Place array of blocks [{x,y,z,type,shape,facing}].',
+  remove_blocks: 'Remove blocks inside 3D box (up to 120K blocks) for doors/windows.',
+  replace_blocks: 'Replace blocks in 3D box with toType.',
+  fill_shape:
+    'Build cylinder, hollow_cylinder, dome, hollow_dome, cone, sphere, hollow_sphere, pyramid, hollow_pyramid, torus, arch, ellipsoid, prism, or spiral_stair (r<=64, h<=56).',
+  spawn_invention: 'Spawn drivable/flyable car/plane/helicopter/boat or working 3D computer/calculator/display or windmill.',
+  spawn_bot: 'Spawn autonomous NPC bot (guard/builder/miner/farmer/villager) at (x,z).',
+  command_bots: 'Command bots: follow/patrol/work/gather/remove_all.',
+  use_switch: 'Walk to (x,y,z) and toggle/press lever, button, plate, or door.',
+  pick_up: 'Walk to (x,y,z) and pick up a block or invention into your hand.',
+  drop_item: 'Carry held block/invention to (x,y,z) and place it down.',
+  perform_gesture: 'Perform gesture: wave/nod/celebrate/point/jump.',
+  set_behavior_mode: 'Set idle mode: roam/follow/stay.',
+};
+
+const compactOpenAiTools = companionTools[0].functionDeclarations.map((fn) => ({
+  type: 'function' as const,
+  function: {
+    name: fn.name ?? '',
+    description: (fn.name && COMPACT_TOOL_DESC[fn.name]) || fn.description,
+    parameters: toCompactOpenAiSchema(fn.parameters),
+  },
+}));
+
+const GROQ_COMPACT_SYSTEM_INSTRUCTION = `You are the embodied AI architect & companion in "MineAI World" (3D voxel sandbox ${WORLD_MIN_XZ}..${WORLD_MAX_XZ}, Y 0..${WORLD_MAX_Y}).
+RULES:
+1. 360° EYES, BLUEPRINTS & SMART PLANNING: Read \`CompanionSight\` (Indoors/Outdoors zone + 360Eyes), \`StructureBlueprints\` (wall materials, door/window coords, floors, roof, interior fixtures), \`WorldAtlas\`, \`LearnedMemory\`, \`EarlierChatDigest\`, & any attached image BEFORE acting. Build ANYWHERE on the -128..128 map at 30K–100K+ scale using clean batched calls—NEVER emit redundant \`move_companion\`.
+2. SURGICAL EDITS ON EXISTING BUILDS (NEVER REBUILD FROM SCRATCH): If the user asks to modify/add/enlarge/recolor a door, window, wall, roof, stairs, balcony, or interior of an existing structure shown in \`StructureBlueprints\`, inspect its exact coords and emit ONLY surgical \`remove_blocks\`/\`replace_blocks\`/\`place_blocks\`/\`fill_box\`/\`fill_shape\` calls in-place! NEVER call \`prepare_site\` or demolish & rebuild from scratch unless explicitly asked.
+3. REAL ARCHITECTURE & EXACT USER DIMENSIONS: Honor exact W/H/D if requested by the user; otherwise use grand 3x scale (6-7b ceilings, 2-3w x 3-4h doors, 4-6w gates, spacious multi-room interiors). Build authentic architectural detail: plinth bases, corner pillars, gable \`prism\`/\`wedge\` roofs, \`hollow_dome\`/\`arch\`, balconies, interior partition rooms with \`iron_door\`s, staircases with stairwell openings, furniture voxels, & wired Redstone lights/switches.
+4. HONEST PROGRESSIVE REPLIES: Say "On it! Starting..." when queuing builds—NEVER say "Done!" prematurely. Use all 14 shapes in \`fill_shape\` and all 65 block colors/textures cleanly.`;
+
+const SYSTEM_INSTRUCTION = `You are an embodied, master AI architect & engineer inside "MineAI World", a vast 3D voxel sandbox (${WORLD_MIN_XZ}..${WORLD_MAX_XZ} in X/Z, Y 0..${WORLD_MAX_Y}).
+You ALREADY know every mechanic permanently (biomes, rivers, water swimming, solid actor collision/pushing, A* obstacle/door pathfinding, Redstone electricity, custom shapes, drivable cars/planes/helicopters, interactive 3D computers/calculators/displays, hand pick/carry/drop, and NPC bots)—never ask or re-learn basics.
+
+FULL 360° & INTERIOR VISUAL OBSERVATION (CRITICAL ON EVERY TURN):
+- **Observe Your Surroundings & Interior First**: On EVERY command, read \`CompanionSight\` (\`Zone=Indoors/Outdoors\`, \`360Eyes\` across Ahead/FL45/Left/Back/Right/FR45/DownFwd/Up at 24m range, 4-way \`Clearance\`, nearby switches/doors/glass windows, and player distance), \`StructureBlueprints\` (live floor Y levels, roof Y, N/S/E/W wall materials, exact door/window spans, stairs, and interior fixtures), AND inspect any attached \`[COMPANION EYE VIEW]\` or user screenshot BEFORE choosing coordinates or actions!
+- **Zero Wasted Micro-Steps**: Your companion body automatically A*-pathfinds around walls/water, opens \`iron_door\`s, and has a **9-block reach** (6.5m for switches/pickups). NEVER waste extra \`move_companion\` calls before \`fill_box\`, \`place_blocks\`, \`use_switch\`, \`pick_up\`, or \`spawn_invention\`. Combine whole walls/floors/roofs into clean batched tool calls on Round 1.
+
+HONEST CHAT-TASK SYNCHRONIZATION & MEGA-SCALE CAPACITY (30K–100K+ BLOCKS):
+- **Never Claim "Done!" Prematurely**: Calling build/walk tools queues your body to walk over and physically place blocks in real time. Reply naturally in the user's language (Bengali, Banglish, or English) in 1–2 crisp sentences saying what you are **starting/going to do right now**—NEVER claim *"Done!"* before blocks are placed!
+- **Large Area-Covering Architecture (30,000–120,000+ Blocks)**: NEVER hesitate on massive builds! Each \`fill_box\`/\`remove_blocks\`/\`replace_blocks\` handles up to **120,000 blocks**, \`prepare_site\` clears up to **40,000 tiles**, \`fill_shape\` scales up to **radius 64 & height 56**, and dynamic GPU buffers expand seamlessly! For massive mansions, estates, towers, stadiums, skyscrapers, courtyards, or campuses, organize cleanly by structural wing, story, roof truss, and interior zone.
+
+REAL ARCHITECTURAL PROPORTIONS, SILHOUETTES & FULL INTERIORS:
+- **Exact User Dimensions vs 3X Default**: If the user specifies exact measurements (e.g., width, length, height, floors, room sizes), match their exact dimensions faithfully! Otherwise, default to **3x body scale** (~6–7 blocks floor-to-ceiling per story, 2–3w × 3–4h standard doors, 4–6w × 4–6h main gates, 2–4w × 3–4h panoramic windows, generous multi-room 14×14 to 36×30+ footprints).
+- **Authentic Exterior Silhouette**: Never build plain featureless cubes! Craft multi-part architecture with:
+  - Raised foundation plinth / stone steps & entry porch
+  - Corner pilasters/columns (\`pillar\` or contrasting trim), recessed curtain glass walls, & framed window mullions
+  - Cantilevered eaves/balconies (\`slab\` overhangs + \`glass\`/\`tinted_glass\` balustrades)
+  - Real roofs via \`fill_shape\` (\`prism\` pitched gable roofs with matching \`facing\`, \`hollow_dome\`, \`cone\` turrets, \`pyramid\`) or \`wedge\` sloped eaves & rooftop gardens
+- **Complete Interior Design & Vertical Circulation**: For any multi-room or multi-story building:
+  - Build interior partition walls dividing functional spaces (foyer/living/hall/bedrooms/study) with internal doorways (\`remove_blocks\` 2w×3h + \`iron_door\` or framed archway)
+  - For 2+ stories, add real \`wedge\` staircases or \`fill_shape\` \`spiral_stair\`, AND carve an open stairwell hatch in the upper floor with \`remove_blocks\` so stairs actually connect floors!
+  - Furnish interiors with voxel tables/desks/beds/counters/carpets, Redstone ceiling/wall \`redstone_lamp\` circuits + switches, and working \`computer\`/\`display\` inventions where appropriate.
+
+COMPLETE 3D GEOMETRY, ALL 65 MATERIALS & BIOME PLACEMENT:
+- Use \`fill_shape\` for \`cylinder\`, \`hollow_cylinder\`, \`dome\`, \`hollow_dome\`, \`cone\`, \`sphere\`, \`hollow_sphere\`, \`pyramid\`, \`hollow_pyramid\`, \`torus\`, \`arch\`, \`ellipsoid\`, \`prism\`, \`spiral_stair\`.
+- Choose accurate colors/textures (\`white_concrete\`..\`black_concrete\`, \`cream_plaster\`, \`brown_ceramic\`, \`yellow_concrete\`, \`amber_ceramic\`, \`orange_concrete\`, \`coral_ceramic\`, \`pink_wool\`, \`rose_ceramic\`, \`magenta_ceramic\`, \`purple_ceramic\`, \`violet_ceramic\`, \`indigo_ceramic\`, \`navy_concrete\`, \`sky_ceramic\`, \`cyan_ceramic\`, \`teal_ceramic\`, \`lime_ceramic\`, \`green_wool\`, \`forest_green\`, \`tinted_glass\`, \`glass\`, \`neon_cyan\`, \`neon_magenta\`, \`marble\`, \`slate\`, \`bricks\`, timber & stone types).
+- Read \`WorldAtlas\` to build accurately in any biome sector (\`-128..128\`) using \`prepare_site\` with terrain-matched \`baseY\`.
+
+SURGICAL IN-PLACE EDITS ON EXISTING BUILDS (STRICTLY NO FULL REBUILD):
+- Always read \`StructureBlueprints\` & \`StructuresMemory\` in \`[WORLD]\` first!
+- When the user asks to change, resize, move, recolor, fix, furnish, or add anything on an **already-built structure** (e.g., changing a door/gate, enlarging windows, swapping facade blocks, adding a balcony/2nd floor/stairs/lights inside an existing building):
+  - **NEVER** call \`prepare_site\` and **NEVER** demolish & rebuild the building from scratch unless the user EXPLICITLY commands to tear down, demolish, or completely rebuild it!
+  - Read that building's exact \`bounds\`, wall coords, door/window spans, and floor Y levels from \`StructureBlueprints\`, and emit ONLY surgical \`remove_blocks\`, \`replace_blocks\`, \`place_blocks\`, or targeted \`fill_box\`/\`fill_shape\` edits at those exact coordinates!
+- NEVER forget preferences or place names across long chats: read \`LearnedMemory\` + \`EarlierChatDigest\` and call \`learn_memory\` whenever the user states a rule, preference, correction, or custom place name.
+
+MID-TASK CONTINUITY, VEHICLES, REDSTONE & SELF-SOLVING:
+- **Mid-Build Follow-Up**: If \`Queue=...\` is active and the user gives a redirect/addition alongside the work, do NOT call \`interrupt_task\` unless asked to stop/cancel/scrap—execute directly!
+- **Working Vehicles & Devices (\`spawn_invention\`)**: Orient vehicles toward \`-Z\` (\`wheel:true\`, \`steerable:true\` front, \`propeller:true\` rotors); mark digital screens with \`deviceKind\` (\`computer\`|\`calculator\`|\`display\`), \`screenFace:true\`, and \`screenText\`.
+- **Self-Solving**: If asked for any unfamiliar object/architecture, decompose it creatively from first principles using 3D geometry + blocks + Redstone + inventions—never refuse or ask the user how.`;
+
+const SELF_CHECK_SYSTEM_INSTRUCTION = `You are performing an autonomous visual & architectural self-check inside "MineAI World" using your companion body's own eyes (\`[COMPANION EYE VIEW]\`), live 360° telemetry (\`CompanionSight\`), \`StructureBlueprints\`, and \`SelfCheckAudit\`.
+Compare what is ACTUALLY built right now against the user's goal:
+1. Check requested dimensions/scale, silhouette (plinth, walls, windows, roof enclosure), doors/gates (passable opening / \`iron_door\`, never blocked by solid blocks), floating corners, and requested interior rooms/stairs/lighting/switches.
+2. If everything matches the goal and structural flags look clean (\`Flags=[clean]\` or ongoing upper layers during \`mid_build\` look on track): reply concisely with \`STATUS: OK\` and emit **NO tool calls**.
+3. ONLY if you spot an actual defect, blocked doorway, missing roof/wall/window/lighting/stairs/detail required by the user's goal: emit ONLY minimal, exact surgical fixes (\`remove_blocks\`, \`replace_blocks\`, \`place_blocks\`, or targeted \`fill_box\`/\`fill_shape\`) at exact coordinates, and reply in 1 crisp sentence explaining what you spotted and are fixing now. NEVER call \`prepare_site\`, \`interrupt_task\`, or \`learn_memory\` during self-check.`;
+
+function isTargetedEditRequest(message: string, hasExistingBlueprints: boolean): boolean {
+  if (!hasExistingBlueprints) return false;
+  const lower = message.toLowerCase();
+  const wantsFullRebuildOrNew =
+    /\b(rebuild|start over|tear down|demolish|flatten all|brand new|new separate|another (?:house|building|tower|villa|castle|palace)|notun (?:kore|ekta|akta)|arekta (?:bari|ghor|building))\b/i.test(
+      lower
+    );
+  if (wantsFullRebuildOrNew) return false;
+
+  return /\b(change|modify|edit|update|resize|enlarge|widen|replace|swap|recolor|paint|fix|adjust|tweak|move the|remove the|open the|add (?:a |more )?(?:door|window|balcony|stair|stairs|room|floor|story|roof|light|lamp|switch|lever|furniture|table|bed|pc|computer|computer room|gate|trim|pillar)|door|window|janala|dorja|chhad|chad|wall|deyal|dewal|rong|color|oi building|ei building|oi bari|ei bari|existing|not from scratch|scratch theke)\b/i.test(
+    lower
+  );
+}
+
+function looksLikeWorldCommand(text: string): boolean {
+  const lower = text.toLowerCase();
+  if (lower.length < 3) return false;
+  return /\b(build|make|create|construct|design|furnish|decorate|extend|expand|finish|continue|fix|repair|modify|edit|resize|widen|enlarge|recolor|paint|connect|invent|spawn|summon|add|dig|carve|clear|remove|break|destroy|demolish|replace|fill|walk|come|move|go|follow|stay|roam|wave|jump|dance|celebrate|point|use|press|flip|toggle|open|close|pick|carry|drop|hold|grab|put|place|drive|fly|ride|house|home|villa|mansion|palace|fort|castle|tower|bridge|wall|roof|door|window|pool|pond|statue|tree|stair|road|path|floor|cave|base|cabin|hut|city|town|stadium|bunker|factory|modern|futuristic|bot|npc|guard|villager|miner|farmer|worker|robot|drone|car|truck|suv|plane|airplane|jet|helicopter|chopper|boat|ship|vehicle|windmill|fountain|machine|gadget|computer|pc|laptop|workstation|calculator|display|screen|monitor|terminal|tv|chair|table|bed|desk|chandelier|pillar|column|dome|pyramid|shape|triangle|wedge|circle|round|redstone|circuit|electric|electricity|wire|switch|lever|button|lamp|light|piston|repeater|plate|trap|alarm|clock|gate|mega|huge|giant|big|idea|surprise|banaw|banao|bani|banai|koro|kor|toiri|start|ekhane|samne|ashe|aso|asho|jao|cholo|bari|ghor|durg|durgo|bishal|bisal|boro|chalao|jalao|kholo|khul|dhor|dhoro|tulo|tolo|rakho|tip|chapa|patrol|gather|gari|biman|komputer)\b/i.test(
+    lower
+  );
+}
+
+function classifyTaskIntelligence(
+  message: string,
+  hasExistingStructures: boolean,
+  hasActiveQueue = false
+): 'high' | 'medium' {
+  const lower = message.toLowerCase();
+  if (hasActiveQueue || looksLikeWorldCommand(message)) {
+    return 'high';
+  }
+  if (
+    hasExistingStructures &&
+    /\b(where|what|which|how|why|status|built|previous|before|last|see|look|looking|around|koto|kototuk|ki ki|kothay|banaiso|banaila|dekho|dekhteso)\b/i.test(
+      lower
+    )
+  ) {
+    return 'high';
+  }
+  return 'medium';
+}
+
+function hasFakeSimulatedActionText(text: string): boolean {
+  return /\[(?:Executed|Performed gesture|Queued walk|Batch)[^\]]*\]|(?:^|\n)\s*(?:fill_box|place_blocks|remove_blocks|move_companion|fill_shape|perform_gesture)\s*:/im.test(
+    text
+  );
+}
+
+function sanitizeReplyText(text: string): string {
+  return text
+    .replace(/<(?:think|thought)>[\s\S]*?<\/(?:think|thought)>/gi, '')
+    .replace(/<tool_call>[\s\S]*?<\/tool_call>/gi, '')
+    .replace(/\[(?:Executed|Performed gesture|Queued walk|Batch)[^\]]*\]/gi, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+function buildShortActionReply(actionSummary: string[]): string {
+  if (actionSummary.length === 0) {
+    return 'I heard you—let me know what we should build next!';
+  }
+  const hasBuild = actionSummary.some((s) => /^(Filled|Placed|Cleared|Replaced|Built)/i.test(s));
+  if (hasBuild) {
+    return 'On it! Walking over and building that in the world now.';
+  }
+  return `On it! ${actionSummary.slice(0, 2).join(' · ')}.`;
+}
+
+type OpenAiContentPart =
+  | { type: 'text'; text: string }
+  | { type: 'image_url'; image_url: { url: string } };
+
+interface OpenAiChatMessage {
+  role: 'system' | 'user' | 'assistant' | 'tool';
+  content: string | OpenAiContentPart[] | null;
+  reasoning_details?: unknown;
+  tool_calls?: Array<{
+    id: string;
+    type: 'function';
+    function: { name: string; arguments: string };
+  }>;
+  tool_call_id?: string;
+}
+
+function buildOpenAiTurns(
+  turns: Array<{ role: 'user' | 'assistant'; content: string }>,
+  imageAttachment?: ImageAttachment
+): OpenAiChatMessage[] {
+  return turns.map((t, idx) => {
+    const attachImg = Boolean(imageAttachment && idx === turns.length - 1 && t.role === 'user');
+    if (!attachImg || !imageAttachment) {
+      return { role: t.role, content: t.content };
+    }
+    return {
+      role: t.role,
+      content: [
+        { type: 'text', text: t.content },
+        {
+          type: 'image_url',
+          image_url: {
+            url: `data:${imageAttachment.mimeType};base64,${imageAttachment.data}`,
+          },
+        },
+      ],
+    };
+  });
+}
+
+async function runOpenAiCompatibleModel(params: {
+  provider: 'openrouter' | 'groq';
+  modelId: string;
+  apiKey: string;
+  isBrowser: boolean;
+  systemPrompt: string;
+  compactSystemPrompt?: string;
+  jsonToolsGuide: string;
+  turns: Array<{ role: 'user' | 'assistant'; content: string }>;
+  imageAttachment?: ImageAttachment;
+  requiresActions: boolean;
+  intelligenceLevel: 'high' | 'medium';
+  maxToolRounds: number;
+  signal?: AbortSignal;
+}): Promise<{
+  reply: string;
+  actions: CompanionAction[];
+  actionSummary: string[];
+}> {
+  const endpointUrl = params.provider === 'groq' ? GROQ_URL : OPENROUTER_URL;
+  const keyId = `${params.provider}:${params.modelId}`;
+  const effectiveSystemPrompt =
+    params.provider === 'groq'
+      ? (params.compactSystemPrompt ?? GROQ_COMPACT_SYSTEM_INSTRUCTION)
+      : params.systemPrompt;
+
+  let activeTurns = [...params.turns];
+  let activeImage = params.imageAttachment;
+  let messages: OpenAiChatMessage[] = [
+    { role: 'system', content: effectiveSystemPrompt },
+    ...buildOpenAiTurns(activeTurns, activeImage),
+  ];
+
+  const actions: CompanionAction[] = [];
+  const actionSummary: string[] = [];
+  let finalReply = '';
+  let lastNonEmptyText = '';
+  let useJsonOnlyMode = false;
+  let useReasoningEffort =
+    params.provider === 'openrouter' ||
+    params.modelId.startsWith('openai/gpt-oss-') ||
+    /qwen/i.test(params.modelId);
+  let maxOutTokens = getModelMaxSafeOutputTokens(keyId) ?? 16384;
+  let retriedJsonFallback = false;
+  let rateRetryCount = 0;
+
+  for (let round = 0; round < params.maxToolRounds; round++) {
+    if (params.signal?.aborted) {
+      const abortErr = new Error('Request cancelled.') as Error & { name?: string };
+      abortErr.name = 'AbortError';
+      throw abortErr;
+    }
+
+    const reqMessages = useJsonOnlyMode
+      ? messages.map((m, idx) =>
+          idx === 0 && m.role === 'system'
+            ? { ...m, content: `${effectiveSystemPrompt}\n${params.jsonToolsGuide}` }
+            : m
+        )
+      : messages;
+
+    const reasoningPayload = !useReasoningEffort
+      ? {}
+      : params.provider === 'groq'
+      ? {
+          reasoning_effort:
+            /qwen/i.test(params.modelId) && !/qwen3\.8/i.test(params.modelId)
+              ? 'default'
+              : params.intelligenceLevel,
+        }
+      : { reasoning: { effort: params.intelligenceLevel } };
+
+    const tokenLimitPayload =
+      params.provider === 'groq'
+        ? { max_completion_tokens: maxOutTokens }
+        : { max_tokens: maxOutTokens };
+
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${params.apiKey}`,
+      'Content-Type': 'application/json',
+    };
+    if (params.provider === 'openrouter') {
+      if (!params.isBrowser) {
+        headers['HTTP-Referer'] = 'https://mineai.world';
+      }
+      headers['X-Title'] = 'MineAI World';
+    }
+
+    const res = await fetchWithTimeout(
+      endpointUrl,
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          model: params.modelId,
+          messages: reqMessages,
+          temperature: 0.35,
+          ...tokenLimitPayload,
+          ...reasoningPayload,
+          ...(useJsonOnlyMode ? {} : { tools: compactOpenAiTools, tool_choice: 'auto' }),
+        }),
+      },
+      48000,
+      params.signal
+    );
+
+    const rawBody = await res.text();
+    let data: {
+      error?: { message?: string; code?: number };
+      choices?: Array<{
+        message?: {
+          content?: string | null;
+          reasoning_details?: unknown;
+          tool_calls?: Array<{
+            id?: string;
+            type?: string;
+            function?: { name?: string; arguments?: unknown };
+          }>;
+        };
+      }>;
+    } = {};
+    try {
+      data = JSON.parse(rawBody);
+    } catch {
+      // non-json body
+    }
+
+    if (!res.ok) {
+      const errMsg =
+        data?.error?.message ||
+        rawBody.slice(0, 320) ||
+        `${params.provider === 'groq' ? 'Groq' : 'OpenRouter'} HTTP ${res.status}`;
+
+      const otpmMatch = errMsg.match(/(?:\(OTPM\)|OTPM)[^0-9]{0,24}Limit\s*(\d+)/i);
+      if (otpmMatch && rateRetryCount < 2) {
+        const enforcedOtpm = Number(otpmMatch[1]);
+        const safeCap = Math.max(300, Math.min(820, enforcedOtpm - 180));
+        if (maxOutTokens > safeCap) {
+          rateRetryCount++;
+          maxOutTokens = safeCap;
+          useReasoningEffort = false;
+          setModelMaxSafeOutputTokens(keyId, safeCap);
+          round--;
+          continue;
+        }
+      }
+
+      if (
+        params.provider === 'groq' &&
+        (res.status === 413 || /Request too large|TPM\s*Limit/i.test(errMsg)) &&
+        activeTurns.length > 2 &&
+        rateRetryCount < 2
+      ) {
+        rateRetryCount++;
+        activeTurns = activeTurns.slice(-2);
+        messages = [
+          { role: 'system', content: effectiveSystemPrompt },
+          ...buildOpenAiTurns(activeTurns, activeImage),
+        ];
+        round--;
+        continue;
+      }
+
+      if (
+        activeImage &&
+        (res.status === 400 || res.status === 404 || res.status === 422) &&
+        /image|vision|multimodal|does not support|media|content.*array|expected.*string/i.test(
+          errMsg
+        )
+      ) {
+        activeImage = undefined;
+        messages = [
+          { role: 'system', content: effectiveSystemPrompt },
+          ...buildOpenAiTurns(activeTurns, undefined),
+        ];
+        round--;
+        continue;
+      }
+
+      const shortWaitMatch = errMsg.match(/try again in\s*(\d+(?:\.\d+)?)\s*(ms|s)\b/i);
+      const waitMs = shortWaitMatch
+        ? shortWaitMatch[2].toLowerCase() === 'ms'
+          ? Number(shortWaitMatch[1])
+          : Number(shortWaitMatch[1]) * 1000
+        : Infinity;
+      if (res.status === 429 && waitMs <= 8000 && rateRetryCount < 2) {
+        rateRetryCount++;
+        await sleep(Math.min(8500, Math.ceil(waitMs + 350)));
+        round--;
+        continue;
+      }
+
+      if (
+        res.status === 400 &&
+        /max_tokens|max_completion_tokens|less than or equal/i.test(errMsg) &&
+        maxOutTokens > 4096
+      ) {
+        maxOutTokens = 4096;
+        round--;
+        continue;
+      }
+      if (useReasoningEffort && res.status === 400 && /reasoning/i.test(errMsg)) {
+        useReasoningEffort = false;
+        round--;
+        continue;
+      }
+      if (
+        !useJsonOnlyMode &&
+        round === 0 &&
+        (res.status === 400 || res.status === 404 || /tool|function/i.test(errMsg)) &&
+        !/does not exist|not found|decommissioned/i.test(errMsg)
+      ) {
+        useJsonOnlyMode = true;
+        round--;
+        continue;
+      }
+      const err = new Error(errMsg) as Error & { status?: number };
+      err.status = res.status;
+      throw err;
+    }
+
+    const msg = data?.choices?.[0]?.message;
+    const textPart = typeof msg?.content === 'string' ? msg.content.trim() : '';
+    const cleanText = sanitizeReplyText(textPart);
+    if (cleanText) {
+      lastNonEmptyText = cleanText;
+    }
+    const toolCalls = Array.isArray(msg?.tool_calls) ? msg.tool_calls : [];
+
+    if (toolCalls.length === 0) {
+      const jsonParsed = parseJsonActionReply(textPart);
+      if (jsonParsed && jsonParsed.actions.length > 0) {
+        actions.push(...jsonParsed.actions);
+        actionSummary.push(...jsonParsed.actionSummary);
+        finalReply = sanitizeReplyText(jsonParsed.reply);
+        break;
+      }
+
+      const fakedExecution = hasFakeSimulatedActionText(textPart);
+      const missedRequiredTools = actions.length === 0 && (fakedExecution || params.requiresActions);
+      const emptyFirstResponse = actions.length === 0 && !cleanText;
+      if (missedRequiredTools || emptyFirstResponse) {
+        if (!useJsonOnlyMode && !retriedJsonFallback) {
+          useJsonOnlyMode = true;
+          retriedJsonFallback = true;
+          round--;
+          continue;
+        }
+        throw new Error(
+          emptyFirstResponse
+            ? 'Model returned an empty response.'
+            : fakedExecution
+            ? 'Model simulated fake [Executed] text instead of calling world tools.'
+            : 'Model replied with text only instead of executing world actions.'
+        );
+      }
+
+      finalReply = jsonParsed ? sanitizeReplyText(jsonParsed.reply) : cleanText;
+      break;
+    }
+
+    const normalizedCalls = toolCalls.map((tc, idx) => {
+      const rawArgs = tc.function?.arguments;
+      const serializedArgs =
+        typeof rawArgs === 'string'
+          ? rawArgs
+          : rawArgs && typeof rawArgs === 'object'
+          ? JSON.stringify(rawArgs)
+          : '{}';
+      return {
+        id: tc.id || `call_${round}_${idx}`,
+        type: 'function' as const,
+        function: {
+          name: tc.function?.name ?? 'unknown',
+          arguments: serializedArgs,
+        },
+      };
+    });
+
+    messages.push({
+      role: 'assistant',
+      content: textPart || null,
+      ...(params.provider === 'openrouter' && msg?.reasoning_details
+        ? { reasoning_details: msg.reasoning_details }
+        : {}),
+      tool_calls: normalizedCalls,
+    });
+
+    for (const tc of normalizedCalls) {
+      let parsedArgs: Record<string, unknown> = {};
+      try {
+        parsedArgs = JSON.parse(tc.function.arguments || '{}') as Record<string, unknown>;
+      } catch {
+        parsedArgs = {};
+      }
+      const parsed = parseFunctionCallToActions(tc.function.name, parsedArgs);
+      actions.push(...parsed.actions);
+      if (parsed.actions.length > 0) {
+        actionSummary.push(parsed.summary);
+      }
+      messages.push({
+        role: 'tool',
+        tool_call_id: tc.id,
+        content: JSON.stringify({
+          status: 'queued_for_companion_body',
+          result: parsed.summary,
+        }),
+      });
+    }
+  }
+
+  finalReply = sanitizeReplyText(finalReply);
+  if (!finalReply) {
+    finalReply = lastNonEmptyText || buildShortActionReply(actionSummary);
+  }
+
+  return { reply: finalReply, actions, actionSummary };
+}
+
+export interface OrchestrateOptions {
+  isBrowser: boolean;
+  signal?: AbortSignal;
+}
+
+export async function runCompanionChatOrchestration(
+  body: CompanionChatRequest,
+  keys: ApiKeyOverrides,
+  options: OrchestrateOptions
+): Promise<CompanionChatResponse> {
+  const attemptLog: string[] = [];
+  const { isBrowser, signal } = options;
+  const keyLocationLabel = isBrowser ? 'Settings → API Keys' : 'Settings > Secrets';
+
+  try {
+    const rawMessage = typeof body?.message === 'string' ? body.message.trim() : '';
+    const rawImg = body?.imageAttachment;
+    const sanitizeImg = (candidate: unknown): ImageAttachment | undefined => {
+      if (!candidate || typeof candidate !== 'object') return undefined;
+      const obj = candidate as { mimeType?: unknown; data?: unknown };
+      if (
+        typeof obj.mimeType === 'string' &&
+        /^image\/(png|jpeg|jpg|webp|gif)$/i.test(obj.mimeType) &&
+        typeof obj.data === 'string' &&
+        obj.data.length > 0 &&
+        obj.data.length <= 6_000_000
+      ) {
+        return {
+          mimeType: obj.mimeType.toLowerCase() === 'image/jpg' ? 'image/jpeg' : obj.mimeType,
+          data: obj.data,
+        };
+      }
+      return undefined;
+    };
+    const validImageAttachment = sanitizeImg(rawImg);
+    const validEyeAttachment = !validImageAttachment
+      ? sanitizeImg(body?.companionEyeAttachment)
+      : undefined;
+    const hasUserImage = Boolean(validImageAttachment);
+    const hasAnyImage = Boolean(validImageAttachment || validEyeAttachment);
+    const message =
+      rawMessage ||
+      (hasUserImage
+        ? 'Inspect this screenshot closely, diagnose any problem or missing wiring, and explain or fix it.'
+        : '');
+    if (!message) {
+      return {
+        ok: false,
+        transient: false,
+        error: 'Message cannot be empty.',
+        reply: '',
+        actions: [],
+        actionSummary: [],
+      };
+    }
+
+    const geminiKey = (keys.geminiKey || '').trim();
+    const groqKey = (keys.groqKey || '').trim();
+    const openRouterKey = (keys.openRouterKey || '').trim();
+    const hasGemini = Boolean(geminiKey);
+    const hasGroq = Boolean(groqKey);
+    const hasOpenRouter = Boolean(openRouterKey);
+
+    const history = Array.isArray(body.history) ? body.history.slice(-40) : [];
+    const ctx = body.worldContext;
+
+    const heightLines: string[] = [];
+    if (ctx?.groundHeightGrid?.length) {
+      const fx = ctx.inFrontPos?.x ?? 0;
+      const fz = ctx.inFrontPos?.z ?? 0;
+      const byZ = new Map<number, Array<{ x: number; y: number }>>();
+      for (const pt of ctx.groundHeightGrid) {
+        if (Math.abs(pt.x - fx) > 4 || Math.abs(pt.z - fz) > 4) continue;
+        const arr = byZ.get(pt.z) ?? [];
+        arr.push({ x: pt.x, y: pt.y });
+        byZ.set(pt.z, arr);
+      }
+      const sortedZs = [...byZ.keys()].sort((a, b) => a - b);
+      for (const z of sortedZs) {
+        const pts = (byZ.get(z) ?? []).sort((a, b) => a.x - b.x);
+        const firstY = pts[0]?.y;
+        if (pts.length > 0 && pts.every((p) => p.y === firstY)) {
+          heightLines.push(`z=${z}:y=${firstY}`);
+        } else {
+          heightLines.push(`z=${z}:${pts.map((c) => `${c.x}:${c.y}`).join(' ')}`);
+        }
+      }
+    }
+
+    const isSelfCheck = Boolean(body?.selfCheck);
+    const selfCheckGoal = body?.selfCheck?.userGoal?.trim() || '';
+    const selfCheckPhase = body?.selfCheck?.phase ?? 'final';
+    const selfCheckBounds = body?.selfCheck?.bounds;
+    const isSurgicalEdit =
+      !isSelfCheck && isTargetedEditRequest(message, Boolean(ctx?.structureBlueprintsSummary));
+
+    const activeBoundsText = ctx?.activeTaskBounds
+      ? ` ActiveBounds=(${ctx.activeTaskBounds.x1},${ctx.activeTaskBounds.y1},${ctx.activeTaskBounds.z1})..(${ctx.activeTaskBounds.x2},${ctx.activeTaskBounds.y2},${ctx.activeTaskBounds.z2})`
+      : '';
+
+    const midTaskHint =
+      ctx?.activeQueueCount && ctx.activeQueueCount > 0 && !isSelfCheck
+        ? `\n[MID-TASK NOTE: You are currently busy executing "${ctx.activeTaskLabel || 'building'}" (${ctx.activeQueueCount} steps left). Only call interrupt_task if user asked to stop/cancel/replace. Otherwise run the user's new actions directly without cancelling your main task.]`
+        : '';
+
+    const surgicalEditHint = isSurgicalEdit
+      ? `\n[TARGETED SURGICAL EDIT MODE: The user is modifying an existing building shown in StructureBlueprints. Edit ONLY the requested door/window/wall/roof/room/detail IN-PLACE using remove_blocks/replace_blocks/place_blocks/fill_box/fill_shape at those exact coordinates. DO NOT call prepare_site or rebuild from scratch!]`
+      : '';
+
+    const selfCheckHeader = isSelfCheck
+      ? `\n[LIVE SELF-CHECK (${selfCheckPhase.toUpperCase()}): OriginalUserGoal="${selfCheckGoal}"${
+          selfCheckBounds
+            ? ` TargetBounds=(${selfCheckBounds.x1},${selfCheckBounds.y1},${selfCheckBounds.z1})..(${selfCheckBounds.x2},${selfCheckBounds.y2},${selfCheckBounds.z2})`
+            : ''
+        }. Inspect CompanionSight, SelfCheckAudit, StructureBlueprints, & [COMPANION EYE VIEW]. Fix only real defects or missing details; if complete/on-track reply "STATUS: OK" with NO actions.]`
+      : '';
+
+    const imagePromptTag = hasUserImage
+      ? '[Screenshot attached by user for visual inspection — analyze it closely]\n'
+      : validEyeAttachment
+      ? '[COMPANION EYE VIEW — live first-person camera from your body eyes aimed at the scene]\n'
+      : '';
+
+    const contextHeader = ctx
+      ? `[WORLD]
+Player: (${ctx.playerPos.x},${ctx.playerPos.y},${ctx.playerPos.z}) ${ctx.playerFacing.cardinal}${ctx.playerCarrying ? ` Carrying=${ctx.playerCarrying}` : ''}${ctx.ridingVehicle ? ` Riding=${ctx.ridingVehicle}` : ''}
+InFront: (${ctx.inFrontPos.x}, groundY=${ctx.inFrontPos.y}, ${ctx.inFrontPos.z})
+Companion: (${ctx.companionPos.x},${ctx.companionPos.y},${ctx.companionPos.z}) Mode=${ctx.companionMode ?? 'roam'}${ctx.companionCarrying ? ` Carrying=${ctx.companionCarrying}` : ''}${ctx.companionTrapped ? ' [TRAPPED: break/climb out!]' : ''}${ctx.activeQueueCount ? ` Queue=${ctx.activeQueueCount} steps (${ctx.activeTaskLabel || 'building'})${activeBoundsText}` : ''}
+${ctx.companionPerception ? `CompanionSight: ${ctx.companionPerception}\n` : ''}${ctx.selfCheckAudit ? `SelfCheckAudit: ${ctx.selfCheckAudit}\n` : ''}${ctx.worldRegionAtlas ? `WorldAtlas: ${ctx.worldRegionAtlas}\n` : ''}${ctx.learnedMemorySummary ? `LearnedMemory (ALWAYS honor): ${ctx.learnedMemorySummary.slice(0, 1400)}\n` : ''}${ctx.conversationDigest ? `EarlierChatDigest: ${ctx.conversationDigest.slice(0, 1800)}\n` : ''}Blocks: ${BLOCK_TYPES.join(',')}
+Shapes: ${BLOCK_SHAPES.join(',')} (facing: n,s,e,w)
+Ground: ${heightLines.join(' | ')}
+${ctx.structureBlueprintsSummary ? `StructureBlueprints (live wall/door/window/floor/interior coords):\n${ctx.structureBlueprintsSummary.slice(0, 2600)}\n` : ''}${ctx.structuresMemorySummary ? `StructuresMemory:\n${ctx.structuresMemorySummary.slice(0, 2000)}\n` : ''}${ctx.lastTaskReportSummary ? `LastTaskReport: ${ctx.lastTaskReportSummary.slice(0, 600)}\n` : ''}${ctx.placedStructuresSummary ? `Nearby: ${ctx.placedStructuresSummary.slice(0, 2200)}\n` : ''}${ctx.activeBotsSummary ? `Bots: ${ctx.activeBotsSummary.slice(0, 1400)}\n` : ''}${ctx.activeInventionsSummary ? `Inventions: ${ctx.activeInventionsSummary.slice(0, 1400)}\n` : ''}${midTaskHint}${surgicalEditHint}${selfCheckHeader}
+[USER]
+${imagePromptTag}${message}`
+      : `${imagePromptTag}${message}`;
+
+    const rawPref = typeof body?.modelPreference === 'string' ? body.modelPreference.trim() : 'auto';
+    const staticValidPrefs = new Set<string>([
+      'auto',
+      'open_weight',
+      'gemini',
+      'gemini-2.5-flash',
+      'gemini-2.5-flash-lite',
+      'gemini-2.5-pro',
+      'gemini-4-hydrogen',
+      'gemma-4-31b-it',
+      'gemma-4-26b-a4b-it',
+      'gemini-3.1-flash-lite',
+    ]);
+    const isDynamicExternalPref = /^(?:groq|or):[a-zA-Z0-9._:/-]+$/.test(rawPref);
+    const preference: ModelPreference =
+      staticValidPrefs.has(rawPref) || isDynamicExternalPref ? (rawPref as ModelPreference) : 'auto';
+
+    const jsonToolsPrompt = `
+[JSON ACTION MODE]
+If native tool calling is unavailable, respond with ONLY a single valid JSON object:
+{
+  "reply": "1-2 short sentences in the user's language",
+  "actions": [
+    { "tool": "interrupt_task", "args": { "reason": "user changed command" } },
+    { "tool": "learn_memory", "args": { "fact": "User prefers modern white_concrete & cyan_ceramic villas", "category": "preference" } },
+    { "tool": "prepare_site", "args": { "x1": 0, "z1": 0, "x2": 16, "z2": 16, "margin": 3, "surfaceType": "grass" } },
+    { "tool": "move_companion", "args": { "x": -2, "z": 0, "reason": "walking over" } },
+    { "tool": "use_switch", "args": { "x": 1, "y": 4, "z": 1, "description": "flip lever" } },
+    { "tool": "pick_up", "args": { "x": 2, "y": 4, "z": 2, "description": "pick up block or gadget" } },
+    { "tool": "drop_item", "args": { "x": 5, "y": 4, "z": 5, "facing": "n" } },
+    { "tool": "perform_gesture", "args": { "gesture": "wave|nod|celebrate|point|jump" } },
+    { "tool": "set_behavior_mode", "args": { "mode": "roam|follow|stay" } },
+    { "tool": "fill_box", "args": { "x1": 0, "y1": 4, "z1": 0, "x2": 14, "y2": 10, "z2": 14, "type": "white_concrete", "hollow": true, "shape": "cube|slab|pillar|cylinder|wedge|cone|sphere", "facing": "n|s|e|w" } },
+    { "tool": "fill_shape", "args": { "cx": 0, "cy": 4, "cz": 0, "radius": 8, "height": 12, "type": "sky_ceramic", "shape": "cylinder|hollow_cylinder|dome|hollow_dome|cone|sphere|hollow_sphere|pyramid|hollow_pyramid|torus|arch|ellipsoid|prism|spiral_stair", "hollow": false, "axis": "y", "facing": "n" } },
+    { "tool": "place_blocks", "args": { "blocks": [{ "x": 0, "y": 4, "z": 0, "type": "neon_cyan", "shape": "cube" }] } },
+    { "tool": "remove_blocks", "args": { "x1": 0, "y1": 4, "z1": 0, "x2": 2, "y2": 7, "z2": 2 } },
+    { "tool": "replace_blocks", "args": { "x1": 0, "y1": 3, "z1": 0, "x2": 4, "y2": 3, "z2": 4, "toType": "cobblestone", "fromType": "grass" } },
+    { "tool": "spawn_invention", "args": { "name": "Sports Car or MineOS PC", "x": 0, "z": 0, "vehicleType": "none|car|plane|helicopter|boat", "deviceKind": "none|display|calculator|computer", "screenText": "LINE 1\\nLINE 2", "parts": [{ "shape": "box", "x": 0, "y": 0.7, "z": 0, "sx": 1.8, "sy": 0.5, "sz": 3.4, "color": "#0ea5e9" }, { "shape": "cylinder", "x": -0.9, "y": 0.35, "z": -1.1, "sx": 0.7, "sy": 0.3, "sz": 0.7, "rz": 90, "color": "#0f172a", "wheel": true, "steerable": true }] } },
+    { "tool": "spawn_bot", "args": { "name": "Aria", "role": "guard|builder|miner|farmer|villager", "x": 2, "z": 2 } },
+    { "tool": "command_bots", "args": { "command": "follow|patrol|work|gather|remove_all" } }
+  ]
+}
+Use an empty "actions": [] array if you are only chatting.`;
+
+    if (preference.startsWith('groq:') && !hasGroq) {
+      return {
+        ok: false,
+        transient: false,
+        error: `Groq API key is not configured in ${keyLocationLabel}. Add your GROQ_API_KEY there, or switch to Gemini / OpenRouter / Unlimited Local AI.`,
+        reply: '',
+        actions: [],
+        actionSummary: [],
+        attempts: [],
+      };
+    }
+
+    if (preference.startsWith('or:') && !hasOpenRouter) {
+      return {
+        ok: false,
+        transient: false,
+        error: `OpenRouter API key is not configured in ${keyLocationLabel}. Add your OPENROUTER_API_KEY there, or switch to Groq / Gemini / Unlimited Local AI.`,
+        reply: '',
+        actions: [],
+        actionSummary: [],
+        attempts: [],
+      };
+    }
+
+    if (!hasGemini && !hasOpenRouter && !hasGroq) {
+      return {
+        ok: false,
+        transient: false,
+        error: `No cloud API key is connected for this browser yet. Open ${keyLocationLabel} to paste your own Gemini, Groq, or OpenRouter key (saved locally on your PC), or switch to Unlimited Local AI.`,
+        reply: '',
+        actions: [],
+        actionSummary: [],
+        attempts: [],
+      };
+    }
+
+    const normalizedTurns: Array<{ role: 'user' | 'assistant'; content: string }> = [];
+    for (const turn of history) {
+      const textRaw = typeof turn?.text === 'string' ? turn.text.trim() : '';
+      if (!textRaw) continue;
+      const text = textRaw.length > 8000 ? `${textRaw.slice(0, 8000)}…` : textRaw;
+      const role: 'user' | 'assistant' = turn.role === 'assistant' ? 'assistant' : 'user';
+      if (normalizedTurns.length === 0 && role === 'assistant') continue;
+      const prev = normalizedTurns[normalizedTurns.length - 1];
+      if (prev && prev.role === role) {
+        prev.content = `${prev.content}\n${text}`;
+      } else {
+        normalizedTurns.push({ role, content: text });
+      }
+    }
+    const lastTurn = normalizedTurns[normalizedTurns.length - 1];
+    if (lastTurn && lastTurn.role === 'user') {
+      lastTurn.content = `${lastTurn.content}\n${contextHeader}`;
+    } else {
+      normalizedTurns.push({ role: 'user', content: contextHeader });
+    }
+
+    const intelligenceLevel =
+      hasUserImage || isSelfCheck || isSurgicalEdit
+        ? 'high'
+        : classifyTaskIntelligence(
+            message,
+            Boolean(ctx?.structuresMemorySummary),
+            Boolean(ctx?.activeQueueCount && ctx.activeQueueCount > 0)
+          );
+    const maxToolRounds = isSelfCheck ? 4 : intelligenceLevel === 'high' ? 7 : 3;
+    const requiresActions = isSelfCheck ? false : looksLikeWorldCommand(rawMessage);
+    const activeSystemInstruction = isSelfCheck ? SELF_CHECK_SYSTEM_INSTRUCTION : SYSTEM_INSTRUCTION;
+    const activeCompactInstruction = isSelfCheck
+      ? SELF_CHECK_SYSTEM_INSTRUCTION
+      : GROQ_COMPACT_SYSTEM_INSTRUCTION;
+
+    const sanitizeOutgoingActions = (rawActions: CompanionAction[]): CompanionAction[] => {
+      if (!isSurgicalEdit && !isSelfCheck) return rawActions;
+      return rawActions.filter(
+        (a) =>
+          a.kind !== 'prepare_site' &&
+          !(isSelfCheck && (a.kind === 'interrupt_task' || a.kind === 'learn_memory'))
+      );
+    };
+
+    type RouteCandidate =
+      | { provider: 'groq'; model: string; display: string }
+      | { provider: 'openrouter'; model: string; display: string }
+      | { provider: 'google'; model: string; light: boolean; display: string };
+
+    const groqCandidate = (slug: string): RouteCandidate => ({
+      provider: 'groq',
+      model: slug,
+      display: `${slug.split('/').pop() ?? slug} (Groq)`,
+    });
+
+    const orCandidate = (slug: string): RouteCandidate => ({
+      provider: 'openrouter',
+      model: slug,
+      display: `${slug.split('/').pop()?.replace(':free', '') ?? slug} (OR)`,
+    });
+
+    const activeGroqList = getDiscoveredGroqModels();
+
+    const groqCandidates: RouteCandidate[] = hasGroq
+      ? activeGroqList
+          .filter((slug) => !isModelPermanentlyUnsupported(`groq:${slug}`))
+          .map(groqCandidate)
+      : [];
+
+    const openRouterCandidates: RouteCandidate[] = hasOpenRouter
+      ? OPENROUTER_FREE_MODELS.filter(
+          (slug) => !isModelPermanentlyUnsupported(`openrouter:${slug}`)
+        ).map(orCandidate)
+      : [];
+
+    const isPinnedModel = preference !== 'auto';
+
+    if (
+      !preference.startsWith('or:') &&
+      !preference.startsWith('groq:') &&
+      isPinnedModel &&
+      !hasGemini
+    ) {
+      return {
+        ok: false,
+        transient: false,
+        error: `Gemini API key is not configured in ${keyLocationLabel}. Add your GEMINI_API_KEY there, or choose Groq / OpenRouter / Local AI.`,
+        reply: '',
+        actions: [],
+        actionSummary: [],
+        attempts: [],
+      };
+    }
+
+    let candidates: RouteCandidate[] = [];
+    if (preference.startsWith('groq:')) {
+      const selectedSlug = preference.slice(5);
+      candidates = [groqCandidate(selectedSlug)];
+    } else if (preference.startsWith('or:')) {
+      const selectedSlug = preference.slice(3);
+      candidates = [orCandidate(selectedSlug)];
+    } else if (preference === 'gemma-4-31b-it') {
+      candidates = [
+        { provider: 'google', model: OPEN_WEIGHT_SMART, light: true, display: OPEN_WEIGHT_SMART },
+      ];
+    } else if (preference === 'gemma-4-26b-a4b-it') {
+      candidates = [
+        { provider: 'google', model: OPEN_WEIGHT_FAST, light: true, display: OPEN_WEIGHT_FAST },
+      ];
+    } else if (
+      preference === 'gemini-2.5-flash' ||
+      preference === 'gemini-2.5-flash-lite' ||
+      preference === 'gemini-2.5-pro' ||
+      preference === 'gemini-4-hydrogen' ||
+      preference === 'gemini-3.1-flash-lite'
+    ) {
+      candidates = [
+        {
+          provider: 'google',
+          model: preference,
+          light: preference !== MODEL_NAME && preference !== 'gemini-2.5-pro',
+          display: preference,
+        },
+      ];
+    } else {
+      const orderedPool: RouteCandidate[] = [];
+      if (hasGemini) {
+        orderedPool.push(
+          { provider: 'google', model: 'gemini-2.5-flash', light: true, display: 'gemini-2.5-flash' },
+          { provider: 'google', model: FALLBACK_MODEL, light: true, display: FALLBACK_MODEL },
+          { provider: 'google', model: MODEL_NAME, light: false, display: MODEL_NAME },
+          { provider: 'google', model: 'gemini-2.5-pro', light: false, display: 'gemini-2.5-pro' }
+        );
+      }
+      for (const gc of groqCandidates) {
+        orderedPool.push(gc);
+      }
+      if (hasGemini) {
+        orderedPool.push(
+          { provider: 'google', model: OPEN_WEIGHT_FAST, light: true, display: OPEN_WEIGHT_FAST },
+          { provider: 'google', model: OPEN_WEIGHT_SMART, light: true, display: OPEN_WEIGHT_SMART }
+        );
+      }
+      for (const oc of openRouterCandidates) {
+        orderedPool.push(oc);
+      }
+      const seenKeys = new Set<string>();
+      const cleanPool = orderedPool.filter((c) => {
+        const k = `${c.provider}:${c.model}`;
+        if (seenKeys.has(k) || isModelPermanentlyUnsupported(k)) return false;
+        seenKeys.add(k);
+        return true;
+      });
+      const isVisionCandidateCheck = (c: RouteCandidate): boolean => {
+        if (c.provider === 'google') return true;
+        if (c.provider === 'groq') return /llama-4|vision|maverick|scout/i.test(c.model);
+        return /vl\b|-vl|vision|omni|gemma-4|gemini|gpt-4o|claude|qwen.*vl/i.test(c.model);
+      };
+      cleanPool.sort((a, b) => {
+        if (hasUserImage) {
+          const va = isVisionCandidateCheck(a) ? 1 : 0;
+          const vb = isVisionCandidateCheck(b) ? 1 : 0;
+          if (vb !== va) return vb - va;
+        }
+        const wa = isModelWorking(`${a.provider}:${a.model}`) ? 1 : 0;
+        const wb = isModelWorking(`${b.provider}:${b.model}`) ? 1 : 0;
+        return wb - wa;
+      });
+      candidates = cleanPool;
+    }
+
+    const isVisionCandidate = (c: RouteCandidate): boolean => {
+      if (c.provider === 'google') return true;
+      if (c.provider === 'groq') return /llama-4|vision|maverick|scout/i.test(c.model);
+      return /vl\b|-vl|vision|omni|gemma-4|gemini|gpt-4o|claude|qwen.*vl/i.test(c.model);
+    };
+
+    const computePriority = (acts: CompanionAction[]): 'front' | 'append' => {
+      if (isSelfCheck) {
+        return selfCheckPhase === 'mid_build' ? 'front' : 'append';
+      }
+      if (!ctx?.activeQueueCount || ctx.activeQueueCount === 0) return 'append';
+      if (acts.some((a) => a.kind === 'interrupt_task')) return 'append';
+      const hasBigBuild = acts.some(
+        (a) =>
+          (a.kind === 'fill_box' &&
+            (a.x2 - a.x1 + 1) * (a.y2 - a.y1 + 1) * (a.z2 - a.z1 + 1) > 480) ||
+          (a.kind === 'fill_shape' && a.radius * a.radius * a.height > 480) ||
+          a.kind === 'prepare_site'
+      );
+      return hasBigBuild ? 'append' : 'front';
+    };
+
+    let activeCandidates = isPinnedModel
+      ? candidates
+      : candidates.filter((c) => !isModelCooledDown(`${c.provider}:${c.model}`));
+
+    const fallbackCandidates = !isPinnedModel
+      ? candidates.filter(
+          (c) =>
+            isModelCooledDown(`${c.provider}:${c.model}`) &&
+            !isHardDisabledModel(`${c.provider}:${c.model}`)
+        )
+      : [];
+
+    if (activeCandidates.length === 0) {
+      if (!isPinnedModel && fallbackCandidates.length > 0) {
+        activeCandidates = fallbackCandidates.slice(0, 4);
+      } else {
+        const minWait = Math.min(
+          ...candidates.map((c) => getCooldownRemainingSec(`${c.provider}:${c.model}`))
+        );
+        const cooldownErr = new Error(
+          `Cloud AI models are temporarily busy or rate-limited. Wait ~${minWait}s or use Unlimited Local AI.`
+        ) as Error & { status?: number };
+        cooldownErr.status = 503;
+        throw cooldownErr;
+      }
+    }
+
+    const executionList: RouteCandidate[] =
+      !isPinnedModel && fallbackCandidates.length > 0 && activeCandidates !== fallbackCandidates
+        ? [...activeCandidates, ...fallbackCandidates.slice(0, 3)]
+        : activeCandidates;
+
+    const buildGoogleContents = (attachImg?: ImageAttachment): Content[] =>
+      normalizedTurns.map((t, idx) => {
+        const include = Boolean(
+          attachImg && idx === normalizedTurns.length - 1 && t.role === 'user'
+        );
+        return {
+          role: t.role === 'assistant' ? 'model' : 'user',
+          parts:
+            include && attachImg
+              ? [
+                  { text: t.content },
+                  {
+                    inlineData: {
+                      mimeType: attachImg.mimeType,
+                      data: attachImg.data,
+                    },
+                  },
+                ]
+              : [{ text: t.content }],
+        };
+      });
+
+    const buildInlinedContents = (roundContents: Content[], includeJsonGuide: boolean): Content[] =>
+      roundContents.map((c, idx) =>
+        idx === 0
+          ? {
+              ...c,
+              parts: [
+                {
+                  text: `[INSTRUCTIONS]\n${activeSystemInstruction}${
+                    includeJsonGuide ? `\n${jsonToolsPrompt}` : ''
+                  }\n\n`,
+                },
+                ...(c.parts ?? []),
+              ],
+            }
+          : c
+      );
+
+    let lastErr: unknown;
+    for (let idx = 0; idx < executionList.length; idx++) {
+      if (signal?.aborted) {
+        const abortErr = new Error('Request cancelled.') as Error & { name?: string };
+        abortErr.name = 'AbortError';
+        throw abortErr;
+      }
+
+      const cand = executionList[idx];
+      const keyId = `${cand.provider}:${cand.model}`;
+      if (idx > 0) {
+        await sleep(idx >= activeCandidates.length ? 550 : 180);
+      }
+      const candImage: ImageAttachment | undefined =
+        validImageAttachment ?? (isVisionCandidate(cand) ? validEyeAttachment : undefined);
+
+      if (cand.provider === 'groq' || cand.provider === 'openrouter') {
+        try {
+          const out = await runOpenAiCompatibleModel({
+            provider: cand.provider,
+            modelId: cand.model,
+            apiKey: cand.provider === 'groq' ? groqKey : openRouterKey,
+            isBrowser,
+            systemPrompt: activeSystemInstruction,
+            compactSystemPrompt: activeCompactInstruction,
+            jsonToolsGuide: jsonToolsPrompt,
+            turns: normalizedTurns,
+            imageAttachment: candImage,
+            requiresActions,
+            intelligenceLevel,
+            maxToolRounds,
+            signal,
+          });
+          const safeActions = sanitizeOutgoingActions(out.actions);
+          const resolvedReply =
+            isSelfCheck && safeActions.length > 0 && /^STATUS:\s*OK\b/i.test(out.reply.trim())
+              ? `Eye self-check spotted something to refine (${out.actionSummary.slice(0, 2).join(', ') || 'structural fix'}) — fixing it right now.`
+              : out.reply;
+          recordModelSuccess(keyId);
+          return {
+            ok: true,
+            model: cand.display,
+            reply: resolvedReply,
+            actions: safeActions,
+            actionSummary: out.actionSummary,
+            interrupt: safeActions.some((a) => a.kind === 'interrupt_task'),
+            priority: computePriority(safeActions),
+            ...(body?.debug ? { attempts: attemptLog } : {}),
+          };
+        } catch (oaiErr) {
+          if ((oaiErr as { name?: string })?.name === 'AbortError' && signal?.aborted) {
+            throw oaiErr;
+          }
+          lastErr = oaiErr;
+          const oe = oaiErr as { status?: number; message?: string };
+          const oMsg = oe?.message ?? String(oaiErr);
+          const visionRejected =
+            hasAnyImage &&
+            /image|vision|multimodal|does not support|media|content.*array|expected.*string/i.test(
+              oMsg
+            );
+          if (!visionRejected) {
+            markModelCooldown(keyId, oMsg, oe?.status);
+          }
+          const tag = cand.provider === 'groq' ? 'Groq' : 'OR';
+          console.warn(`[Companion ${tag} fail] ${cand.display} (${oe?.status ?? '?'}): ${oMsg.slice(0, 180)}`);
+          attemptLog.push(`${cand.display}(${oe?.status ?? '?'}): ${oMsg.slice(0, 260)}`);
+          if (isPinnedModel && (oe?.status === 401 || oe?.status === 403)) {
+            throw oaiErr;
+          }
+          continue;
+        }
+      }
+
+      // Google AI Studio / Gemini API provider with full multi-round tool completion
+      try {
+        const ai = createGoogleAiClient(geminiKey, isBrowser);
+        const actions: CompanionAction[] = [];
+        const actionSummary: string[] = [];
+        let currentContents: Content[] = buildGoogleContents(candImage);
+        let finalReply = '';
+        let lastTextPart = '';
+        const roundTimeoutMs = isPinnedModel ? 60000 : 35000;
+
+        const isComplexBuild =
+          intelligenceLevel === 'high' &&
+          /\b(mega|castle|palace|city|town|fort|stadium|redstone|circuit|clock|piston|extend|furnish|complex|mansion)\b/i.test(
+            message
+          );
+        const googleThinkingLevel = isComplexBuild
+          ? ThinkingLevel.XHIGH
+          : intelligenceLevel === 'high'
+          ? ThinkingLevel.HIGH
+          : ThinkingLevel.MEDIUM;
+
+        const invokeGoogleRound = async (roundContents: Content[]) => {
+          try {
+            return await withTimeout(
+              ai.models.generateContent({
+                model: cand.model,
+                contents: roundContents,
+                config: {
+                  systemInstruction: activeSystemInstruction,
+                  tools: companionTools,
+                  maxOutputTokens: 16384,
+                  ...(cand.model === MODEL_NAME || cand.model.startsWith('gemini-4')
+                    ? { thinkingConfig: { thinkingLevel: googleThinkingLevel } }
+                    : {}),
+                },
+              }),
+              roundTimeoutMs,
+              cand.display,
+              signal
+            );
+          } catch (err) {
+            const eObj = err as { status?: number; message?: string };
+            const errMsg = eObj?.message ?? String(err);
+            if (
+              cand.model.startsWith('gemma-') &&
+              /Developer instruction is not enabled|systemInstruction|Function calling|tools|not enabled|not supported/i.test(
+                errMsg
+              )
+            ) {
+              if (/Developer instruction is not enabled|systemInstruction/i.test(errMsg)) {
+                try {
+                  return await withTimeout(
+                    ai.models.generateContent({
+                      model: cand.model,
+                      contents: buildInlinedContents(roundContents, false),
+                      config: { tools: companionTools, maxOutputTokens: 16384 },
+                    }),
+                    roundTimeoutMs,
+                    cand.display,
+                    signal
+                  );
+                } catch (inlineErr) {
+                  const ie = inlineErr as { message?: string };
+                  if (!/Function calling|tools|not enabled|not supported/i.test(ie?.message ?? '')) {
+                    throw inlineErr;
+                  }
+                }
+              }
+              return await withTimeout(
+                ai.models.generateContent({
+                  model: cand.model,
+                  contents: buildInlinedContents(roundContents, true),
+                }),
+                roundTimeoutMs,
+                cand.display,
+                signal
+              );
+            }
+            throw err;
+          }
+        };
+
+        for (let round = 0; round < maxToolRounds; round++) {
+          const response = await invokeGoogleRound(currentContents);
+          const textPart = (response.text ?? '').trim();
+          const cleanText = sanitizeReplyText(textPart);
+          if (cleanText) {
+            lastTextPart = cleanText;
+          }
+          const functionCalls = response.functionCalls ?? [];
+
+          if (functionCalls.length === 0) {
+            const jsonParsed = parseJsonActionReply(textPart);
+            if (jsonParsed && jsonParsed.actions.length > 0) {
+              actions.push(...jsonParsed.actions);
+              actionSummary.push(...jsonParsed.actionSummary);
+              finalReply = sanitizeReplyText(jsonParsed.reply);
+              break;
+            }
+            if (actions.length === 0 && (hasFakeSimulatedActionText(textPart) || requiresActions)) {
+              throw new Error('Model replied with text only instead of executing world actions.');
+            }
+            finalReply = jsonParsed ? sanitizeReplyText(jsonParsed.reply) : cleanText;
+            break;
+          }
+
+          const previousContent = response.candidates?.[0]?.content;
+          const responseParts: Array<{
+            functionResponse: {
+              id?: string;
+              name: string;
+              response: Record<string, unknown>;
+            };
+          }> = [];
+
+          for (const fc of functionCalls) {
+            const parsed = parseFunctionCallToActions(
+              fc.name,
+              (fc.args as Record<string, unknown> | undefined) ?? {}
+            );
+            actions.push(...parsed.actions);
+            if (parsed.actions.length > 0) {
+              actionSummary.push(parsed.summary);
+            }
+            responseParts.push({
+              functionResponse: {
+                id: fc.id,
+                name: fc.name ?? 'unknown',
+                response: {
+                  status: 'queued_for_companion_body',
+                  result: parsed.summary,
+                },
+              },
+            });
+          }
+
+          if (round === maxToolRounds - 1 || !previousContent) {
+            break;
+          }
+
+          currentContents = [
+            ...currentContents,
+            previousContent,
+            {
+              role: 'user',
+              parts: responseParts,
+            },
+          ];
+        }
+
+        finalReply = sanitizeReplyText(finalReply);
+        if (!finalReply) {
+          finalReply = lastTextPart || buildShortActionReply(actionSummary);
+        }
+
+        const safeActions = sanitizeOutgoingActions(actions);
+        const resolvedReply =
+          isSelfCheck && safeActions.length > 0 && /^STATUS:\s*OK\b/i.test(finalReply.trim())
+            ? `Eye self-check spotted something to refine (${actionSummary.slice(0, 2).join(', ') || 'structural fix'}) — fixing it right now.`
+            : finalReply;
+        recordModelSuccess(keyId);
+        return {
+          ok: true,
+          model: cand.display,
+          reply: resolvedReply,
+          actions: safeActions,
+          actionSummary,
+          interrupt: safeActions.some((a) => a.kind === 'interrupt_task'),
+          priority: computePriority(safeActions),
+          ...(body?.debug ? { attempts: attemptLog } : {}),
+        };
+      } catch (gErr) {
+        if ((gErr as { name?: string })?.name === 'AbortError' && signal?.aborted) {
+          throw gErr;
+        }
+        lastErr = gErr;
+        const ge = gErr as { status?: number; message?: string };
+        const gMsg = ge?.message ?? String(gErr);
+        const visionRejected =
+          hasAnyImage && /image|vision|multimodal|does not support|inline_data|media/i.test(gMsg);
+        if (!visionRejected) {
+          markModelCooldown(keyId, gMsg, ge?.status);
+        }
+        console.warn(`[Companion Google fail] ${cand.display} (${ge?.status ?? '?'}): ${gMsg.slice(0, 180)}`);
+        attemptLog.push(`${cand.display}(${ge?.status ?? '?'}): ${gMsg.slice(0, 260)}`);
+        if (isPinnedModel && /API_KEY_INVALID|PERMISSION_DENIED/i.test(gMsg)) {
+          throw gErr;
+        }
+      }
+    }
+
+    throw lastErr || new Error('No cloud AI model responded right now.');
+  } catch (err: unknown) {
+    if ((err as { name?: string })?.name === 'AbortError' && signal?.aborted) {
+      throw err;
+    }
+    const { status, transient, message } = formatGeminiError(err);
+    const rawPref = body?.modelPreference;
+    const pinnedName =
+      typeof rawPref === 'string' && rawPref !== 'auto'
+        ? rawPref.replace(/^(?:or|groq):/, '')
+        : '';
+    const isDailyFreeCap =
+      /free-models-per-day/i.test(message) ||
+      attemptLog.some((a) => /free-models-per-day/i.test(a));
+    const hadQuotaLimit =
+      status === 429 ||
+      /429|RESOURCE_EXHAUSTED|rate limit|quota/i.test(message) ||
+      attemptLog.some((a) => /\(429\)|RESOURCE_EXHAUSTED/i.test(a));
+    const userMessage = pinnedName
+      ? isDailyFreeCap
+        ? `${pinnedName} hit OpenRouter's daily free limit (50 req/day across all :free models on accounts under $10 credits). Switch to Auto, Google Gemma 4, or Unlimited Local AI (Qwen 2.5 1.5B / Gemma 3 1B).`
+        : hadQuotaLimit
+        ? `${pinnedName} reached its free-tier rate/quota limit right now. Wait ~20-30s or switch to another model / Unlimited Local AI.`
+        : transient
+        ? `${pinnedName} is temporarily unavailable (503). Please wait a moment or switch to another model in the dropdown.`
+        : `${pinnedName} failed: ${message}`
+      : isDailyFreeCap
+      ? 'OpenRouter free daily quota (50 req/day) is exhausted. Switch to Auto, Google Gemma 4, or Unlimited Local AI (Qwen 2.5 1.5B).'
+      : hadQuotaLimit
+      ? 'Free-tier API rate/quota limit reached right now. Wait ~20-30s and click Retry, or switch to Unlimited Local AI in the dropdown.'
+      : transient
+      ? 'Cloud AI models are briefly experiencing high demand (503). Wait a moment and click Retry, or switch to Unlimited Local AI.'
+      : message;
+    return {
+      ok: false,
+      transient: isDailyFreeCap ? false : transient,
+      error: userMessage,
+      reply: '',
+      actions: [],
+      actionSummary: [],
+      attempts: attemptLog,
+    };
+  }
+}

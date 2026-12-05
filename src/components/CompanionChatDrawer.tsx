@@ -8,6 +8,7 @@ import {
   GripHorizontal,
   Hand,
   ImagePlus,
+  KeyRound,
   Loader2,
   MessageSquare,
   MessageSquarePlus,
@@ -74,6 +75,7 @@ interface CompanionChatDrawerProps {
   onStopBuild: () => void;
   onCallCompanion: () => void;
   onClearChat?: () => void;
+  onOpenApiKeysSettings?: () => void;
   resetSignal?: number;
   inputRef: React.RefObject<HTMLTextAreaElement | null>;
 }
@@ -210,6 +212,7 @@ export const CompanionChatDrawer: React.FC<CompanionChatDrawerProps> = ({
   onStopBuild,
   onCallCompanion,
   onClearChat,
+  onOpenApiKeysSettings,
   resetSignal,
   inputRef,
 }) => {
@@ -806,7 +809,8 @@ export const CompanionChatDrawer: React.FC<CompanionChatDrawerProps> = ({
                   Screenshot inspected &amp; auto-removed
                 </div>
               )}
-              {msg.role === 'error' && (msg.retryPrompt || onSwitchToLocalAi) && (
+              {msg.role === 'error' &&
+                (msg.retryPrompt || onSwitchToLocalAi || onOpenApiKeysSettings) && (
                 <div className="mt-2 flex flex-wrap items-center gap-1.5">
                   {msg.retryPrompt && onRetry && (
                     <button
@@ -818,9 +822,22 @@ export const CompanionChatDrawer: React.FC<CompanionChatDrawerProps> = ({
                       <span>Retry</span>
                     </button>
                   )}
+                  {onOpenApiKeysSettings &&
+                    /key|not configured|connected|quota|limit|429|401|403|exhausted|unavailable/i.test(
+                      msg.text
+                    ) && (
+                      <button
+                        type="button"
+                        onClick={onOpenApiKeysSettings}
+                        className="inline-flex items-center gap-1.5 rounded-md border border-sky-400/50 bg-sky-900/70 px-2.5 py-1 text-xs font-medium text-sky-100 hover:bg-sky-800/80 transition-colors cursor-pointer"
+                      >
+                        <KeyRound className="h-3 w-3" />
+                        <span>Connect API Key</span>
+                      </button>
+                    )}
                   {onSwitchToLocalAi &&
                     !modelPreference.startsWith('hf:') &&
-                    /limit|quota|429|free-models-per-day|key|not configured|exhausted|unavailable/i.test(
+                    /limit|quota|429|free-models-per-day|key|not configured|connected|exhausted|unavailable/i.test(
                       msg.text
                     ) && (
                       <button
@@ -1012,6 +1029,17 @@ export const CompanionChatDrawer: React.FC<CompanionChatDrawerProps> = ({
               })()}
               <ChevronDown className="pointer-events-none absolute right-1.5 h-3 w-3 text-slate-400" />
             </label>
+            {onOpenApiKeysSettings && (
+              <button
+                type="button"
+                onClick={onOpenApiKeysSettings}
+                title="Connect your own Gemini / Groq / OpenRouter API Keys (saved in browser)"
+                className="flex h-5 w-5 shrink-0 items-center justify-center rounded border border-slate-700/80 bg-slate-950 text-slate-300 hover:border-sky-500/60 hover:text-sky-300 transition-colors cursor-pointer"
+                aria-label="Connect API Keys"
+              >
+                <KeyRound className="h-3 w-3" />
+              </button>
+            )}
             {onRefreshModels && (
               <button
                 type="button"

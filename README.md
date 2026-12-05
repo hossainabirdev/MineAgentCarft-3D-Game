@@ -75,16 +75,18 @@
 ## Architecture Overview
 
 ```text
-├── server.ts                         # Express API + Vite dev middleware + multimodal vision & cloud AI orchestration
+├── server.ts                         # Optional Express server + Vite dev middleware + server-side API routing
 ├── src/
-│   ├── App.tsx                       # HUD, modals, ephemeral screenshot lifecycle, engine & device UI wiring
+│   ├── App.tsx                       # HUD, modals, hybrid browser/server routing, engine & device UI wiring
 │   ├── types/game.ts                 # Block catalog, shapes, tool actions, image payloads, save & memory types
 │   ├── components/
 │   │   ├── CompanionChatDrawer.tsx   # Floating/resizable AI chat, ephemeral screenshot paste/drop, body modes & model picker
 │   │   ├── HotbarDock.tsx            # Resizable dock: Auto/Mine/Place/Use/Pick tools, 9-slot hotbar, shapes & materials
 │   │   ├── DeviceModal.tsx           # Interactive MineOS Terminal, Calculator & 3D Display Editor UI
-│   │   └── GameModals.tsx            # Settings modal & World Save/Load/Import/New World manager
+│   │   └── GameModals.tsx            # Settings modal (incl. browser-only API Keys tab) & World Save/Load/Import/New World manager
 │   ├── ai/
+│   │   ├── companionOrchestrator.ts  # Shared browser- & server-compatible Gemini / Groq / OpenRouter AI orchestrator
+│   │   ├── userApiKeys.ts            # Per-PC browser localStorage manager for player-supplied BYOK API keys
 │   │   ├── localHfClient.ts          # In-browser Transformers.js prompt builder & Web Worker bridge
 │   │   └── localHfWorker.ts          # WebGPU/WASM inference Web Worker
 │   ├── server/
@@ -103,9 +105,28 @@
 
 ---
 
-## Environment Variables (`.env`)
+## Deploy to Cloudflare Pages from GitHub (No Local Install Required)
 
-Copy `.env.example` to `.env` (or configure in **Settings > Secrets**) to enable cloud models:
+You can host **MineAI World** directly on **Cloudflare Pages** so anyone can open the live URL and play immediately without downloading a ZIP or running `npm run dev`:
+
+1. Push this repository to **GitHub**.
+2. Open **Cloudflare Dashboard → Workers & Pages → Create → Pages → Connect to Git** and pick your repository.
+3. Configure the build settings:
+   - **Framework preset**: `Vite` (or `None`)
+   - **Build command**: `npm run build`
+   - **Build output directory**: `dist`
+4. Leave Cloudflare environment variables **empty**—you do **not** need to put your private API keys on the server.
+5. **How each player connects their own API key**:
+   - Inside the game, click **Settings → API Keys** (or the key icon next to the model selector in Companion Chat).
+   - Paste a **Google Gemini**, **Groq**, or **OpenRouter** API key and click **Save Keys & Connect**.
+   - Each visitor's key is saved strictly inside **their own PC's browser (`localStorage`)** and talks directly to the AI provider over HTTPS—never shared with the site host or other players.
+   - Anyone without a cloud API key can still play right away using the built-in **Free Browser Local AI** (`Gemma 3 1B` / `Qwen 2.5 1.5B`).
+
+---
+
+## Local Development & Optional Server Environment Variables (`.env`)
+
+If running locally with Express (`npm run dev`), you may optionally copy `.env.example` to `.env`:
 
 ```env
 GEMINI_API_KEY=
@@ -113,4 +134,4 @@ GROQ_API_KEY=
 OPENROUTER_API_KEY=
 ```
 
-Even without any cloud API keys, the **Local Browser AI** models work directly in your browser.
+Browser-saved keys in **Settings → API Keys** always stay local to that player's browser. Even without any cloud API keys, the **Local Browser AI** models work directly in your browser.

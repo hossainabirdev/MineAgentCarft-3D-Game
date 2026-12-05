@@ -2,14 +2,18 @@ import React, { useRef, useState } from 'react';
 import {
   Bot,
   Camera,
+  CheckCircle2,
   Compass,
   Download,
   Eye,
+  EyeOff,
   Feather,
   Gamepad2,
   Globe,
   HelpCircle,
+  KeyRound,
   LayoutGrid,
+  Loader2,
   Lock,
   MapPin,
   Moon,
@@ -42,6 +46,12 @@ import {
 } from '../types/game';
 import type { CameraMode, TimeOfDay } from '../world/VoxelGameEngine';
 import { soundEngine } from '../world/sound';
+import {
+  EMPTY_USER_API_KEYS,
+  hasAnyUserApiKey,
+  maskApiKey,
+  type UserApiKeys,
+} from '../ai/userApiKeys';
 
 const SLOTS_KEY = 'mineai_world_slots_v1';
 const DATA_PREFIX = 'mineai_world_data_v1_';
@@ -91,6 +101,7 @@ export function deleteWorldFromStorage(id: string): WorldSaveSlotMeta[] {
 }
 
 interface SettingsModalProps {
+  initialTab?: SettingsTab;
   settings: GameSettings;
   onChange: (next: GameSettings) => void;
   timeOfDay: TimeOfDay;
@@ -112,15 +123,22 @@ interface SettingsModalProps {
   onResetLayout: () => void;
   learnedMemoryCount?: number;
   onClearLearnedMemory?: () => void;
+  userApiKeys: UserApiKeys;
+  onSaveUserApiKeys: (next: UserApiKeys) => Promise<void> | void;
+  onClearUserApiKeys: () => Promise<void> | void;
+  connectedCloudCount?: number;
+  modelsNote?: string | null;
+  isRefreshingModels?: boolean;
   onOpenWorlds: () => void;
   onOpenControls: () => void;
   onResetWorld: () => void;
   onClose: () => void;
 }
 
-type SettingsTab = 'quick' | 'graphics' | 'controls' | 'ai_audio';
+export type SettingsTab = 'quick' | 'graphics' | 'controls' | 'ai_audio' | 'api_keys';
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
+  initialTab = 'quick',
   settings,
   onChange,
   timeOfDay,
@@ -142,13 +160,34 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onResetLayout,
   learnedMemoryCount = 0,
   onClearLearnedMemory,
+  userApiKeys,
+  onSaveUserApiKeys,
+  onClearUserApiKeys,
+  connectedCloudCount = 0,
+  modelsNote,
+  isRefreshingModels = false,
   onOpenWorlds,
   onOpenControls,
   onResetWorld,
   onClose,
 }) => {
-  const [tab, setTab] = useState<SettingsTab>('quick');
+  const [tab, setTab] = useState<SettingsTab>(initialTab);
   const [confirmResetTerrain, setConfirmResetTerrain] = useState(false);
+  const [draftKeys, setDraftKeys] = useState<UserApiKeys>(() => ({ ...userApiKeys }));
+  const [revealKeys, setRevealKeys] = useState<{
+    gemini: boolean;
+    groq: boolean;
+    openrouter: boolean;
+  }>({ gemini: false, groq: false, openrouter: false });
+  const [keyStatusMsg, setKeyStatusMsg] = useState<string | null>(null);
+
+  React.useEffect(() => {
+    setTab(initialTab);
+  }, [initialTab]);
+
+  React.useEffect(() => {
+    setDraftKeys({ ...userApiKeys });
+  }, [userApiKeys]);
 
   const update = <K extends keyof GameSettings>(key: K, val: GameSettings[K]) => {
     onChange({ ...settings, [key]: val });
@@ -160,7 +199,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       role="dialog"
       aria-label="Game Settings"
     >
-      <div className="flex w-[min(560px,calc(100vw-24px))] max-h-[88vh] flex-col rounded-xl border border-white/10 bg-slate-950/95 p-4 text-slate-100 shadow-2xl">
+      <div className="flex w-[min(600px,calc(100vw-24px))] max-h-[88vh] flex-col rounded-xl border border-white/10 bg-slate-950/95 p-4 text-slate-100 shadow-2xl">
         <div className="flex items-center justify-between border-b border-slate-800 pb-3 shrink-0">
           <div className="flex items-center gap-2">
             <Settings className="h-4 w-4 text-emerald-400" />
@@ -178,7 +217,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </button>
         </div>
 
-        <div className="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-1 rounded-lg border border-slate-800 bg-slate-900/90 p-1 shrink-0">
+        <div className="mt-3 grid grid-cols-3 sm:grid-cols-5 gap-1 rounded-lg border border-slate-800 bg-slate-900/90 p-1 shrink-0">
           <button
             type="button"
             onClick={() => setTab('quick')}
@@ -189,7 +228,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             }`}
           >
             <Compass className="h-3.5 w-3.5 shrink-0" />
-            <span>World &amp; Quick</span>
+            <span>Quick</span>
           </button>
           <button
             type="button"
@@ -226,6 +265,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           >
             <Bot className="h-3.5 w-3.5 shrink-0" />
             <span>Audio &amp; AI</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('api_keys')}
+            className={`col-span-2 sm:col-span-1 flex min-h-[38px] items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
+              tab === 'api_keys'
+                ? 'bg-emerald-600 text-white'
+                : hasAnyUserApiKey(userApiKeys)
+                ? 'text-emerald-300 hover:text-white'
+                : 'text-amber-300 hover:text-white'
+            }`}
+          >
+            <KeyRound className="h-3.5 w-3.5 shrink-0" />
+            <span>API Keys</span>
           </button>
         </div>
 
@@ -714,6 +767,175 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </button>
                 </div>
               )}
+            </>
+          )}
+
+          {tab === 'api_keys' && (
+            <>
+              <div className="rounded-lg border border-emerald-500/30 bg-emerald-950/30 p-3 space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-display text-xs font-bold text-emerald-300">
+                    Connect Your Own API Keys (Browser-Only)
+                  </span>
+                  <span className="font-mono-tabular text-[11px] text-slate-300">
+                    {connectedCloudCount > 0
+                      ? `${connectedCloudCount} cloud models ready`
+                      : 'Local AI ready'}
+                  </span>
+                </div>
+                <p className="text-[11px] leading-relaxed text-slate-300">
+                  Keys you paste here are saved strictly inside{' '}
+                  <span className="font-semibold text-white">this PC / browser only</span>{' '}
+                  (<code className="text-emerald-300">localStorage</code>) and connect straight
+                  from your browser—ideal for playing on public Cloudflare/GitHub hosting with your
+                  own key.
+                </p>
+                {modelsNote && (
+                  <div className="text-[11px] text-slate-400 break-words">{modelsNote}</div>
+                )}
+              </div>
+
+              {(
+                [
+                  {
+                    field: 'geminiKey' as const,
+                    revealKey: 'gemini' as const,
+                    label: 'Google Gemini API Key',
+                    placeholder: 'AIzaSy...',
+                    hint: 'Free key at aistudio.google.com/apikey (supports vision screenshots & Gemini 2.5 / Gemma 4)',
+                  },
+                  {
+                    field: 'groqKey' as const,
+                    revealKey: 'groq' as const,
+                    label: 'Groq API Key',
+                    placeholder: 'gsk_...',
+                    hint: 'Free key at console.groq.com/keys (ultra-fast GPT-OSS 120B, Qwen & Llama)',
+                  },
+                  {
+                    field: 'openRouterKey' as const,
+                    revealKey: 'openrouter' as const,
+                    label: 'OpenRouter API Key',
+                    placeholder: 'sk-or-v1-...',
+                    hint: 'Free key at openrouter.ai/keys (Nemotron Ultra 550B & :free models)',
+                  },
+                ] as const
+              ).map((item) => {
+                const savedVal = userApiKeys[item.field];
+                const draftVal = draftKeys[item.field];
+                const revealed = revealKeys[item.revealKey];
+                return (
+                  <div
+                    key={item.field}
+                    className="rounded-lg border border-slate-800 bg-slate-900/80 p-3 space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <label
+                        htmlFor={`api-key-${item.field}`}
+                        className="font-medium text-slate-100"
+                      >
+                        {item.label}
+                      </label>
+                      <span
+                        className={`font-mono-tabular text-[11px] ${
+                          savedVal ? 'text-emerald-300' : 'text-slate-500'
+                        }`}
+                      >
+                        {savedVal ? `Saved: ${maskApiKey(savedVal)}` : 'Not set'}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        id={`api-key-${item.field}`}
+                        type={revealed ? 'text' : 'password'}
+                        autoComplete="off"
+                        spellCheck={false}
+                        value={draftVal}
+                        onChange={(e) =>
+                          setDraftKeys((prev) => ({ ...prev, [item.field]: e.target.value }))
+                        }
+                        placeholder={item.placeholder}
+                        className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100 placeholder:text-slate-600 focus:border-emerald-500 focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setRevealKeys((prev) => ({
+                            ...prev,
+                            [item.revealKey]: !prev[item.revealKey],
+                          }))
+                        }
+                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-700 bg-slate-950 text-slate-300 hover:border-slate-500 cursor-pointer"
+                        title={revealed ? 'Hide key' : 'Show key'}
+                        aria-label={revealed ? `Hide ${item.label}` : `Show ${item.label}`}
+                      >
+                        {revealed ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                      </button>
+                      {draftVal && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDraftKeys((prev) => ({ ...prev, [item.field]: '' }))
+                          }
+                          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-700 bg-slate-950 text-slate-400 hover:border-rose-500/50 hover:text-rose-300 cursor-pointer"
+                          title="Clear field"
+                          aria-label={`Clear ${item.label}`}
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+                    <div className="text-[11px] text-slate-400">{item.hint}</div>
+                  </div>
+                );
+              })}
+
+              {keyStatusMsg && (
+                <div className="flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-950/60 px-3 py-2 text-xs text-emerald-200">
+                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                  <span>{keyStatusMsg}</span>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={isRefreshingModels}
+                  onClick={async () => {
+                    setDraftKeys({ ...EMPTY_USER_API_KEYS });
+                    setKeyStatusMsg(null);
+                    await onClearUserApiKeys();
+                    setKeyStatusMsg('Cleared browser-saved API keys.');
+                  }}
+                  className="flex min-h-[40px] items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-950/35 px-3 py-1.5 text-xs font-medium text-rose-200 hover:border-rose-400 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>Clear Saved Keys</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={isRefreshingModels}
+                  onClick={async () => {
+                    setKeyStatusMsg(null);
+                    await onSaveUserApiKeys(draftKeys);
+                    setKeyStatusMsg(
+                      hasAnyUserApiKey(draftKeys)
+                        ? 'Keys saved in this browser and models refreshed!'
+                        : 'Saved empty browser keys (using server keys if available, or Local AI).'
+                    );
+                  }}
+                  className="flex min-h-[40px] items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                >
+                  {isRefreshingModels ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Save className="h-3.5 w-3.5" />
+                  )}
+                  <span>
+                    {isRefreshingModels ? 'Connecting & Testing...' : 'Save Keys & Connect'}
+                  </span>
+                </button>
+              </div>
             </>
           )}
         </div>

@@ -559,6 +559,9 @@ export type ModelPreference =
   | 'auto'
   | 'open_weight'
   | 'gemini'
+  | 'gemini-2.5-flash'
+  | 'gemini-2.5-flash-lite'
+  | 'gemini-2.5-pro'
   | 'gemini-4-hydrogen'
   | 'gemma-4-31b-it'
   | 'gemma-4-26b-a4b-it'
@@ -621,6 +624,22 @@ export const MODEL_OPTIONS: ModelOption[] = [
     tier: 'Tier A+',
     group: 'groq',
     description: 'Blazing-fast 20B reasoning + native tool execution on Groq',
+  },
+  {
+    id: 'gemini-2.5-flash',
+    label: 'Gemini 2.5 Flash (Google · Fast & Vision)',
+    shortLabel: 'Gemini 2.5 Flash',
+    tier: 'Tier S',
+    group: 'api_cloud',
+    description: 'Fast public Google Gemini model with multimodal vision & multi-step builds',
+  },
+  {
+    id: 'gemini-2.5-pro',
+    label: 'Gemini 2.5 Pro (Google · Deep Architect)',
+    shortLabel: 'Gemini 2.5 Pro',
+    tier: 'Tier S+',
+    group: 'api_cloud',
+    description: 'High-precision Google Gemini Pro model for massive architecture & spatial logic',
   },
   {
     id: 'gemini-3.1-flash-lite',
@@ -711,6 +730,7 @@ export interface CompanionChatRequest {
   modelPreference?: ModelPreference;
   imageAttachment?: ImageAttachment;
   companionEyeAttachment?: ImageAttachment;
+  debug?: boolean;
   selfCheck?: {
     userGoal: string;
     phase: 'mid_build' | 'final';
@@ -728,4 +748,5 @@ export interface CompanionChatResponse {
   actionSummary: string[];
   interrupt?: boolean;
   priority?: 'front' | 'append';
+  attempts?: string[];
 }

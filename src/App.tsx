@@ -37,6 +37,7 @@ import {
   loadWorldFromStorage,
   loadWorldSlots,
   saveWorldToStorage,
+  type SettingsTab,
 } from './components/GameModals';
 import { HotbarDock } from './components/HotbarDock';
 import { MobileTouchControls } from './components/MobileTouchControls';
@@ -50,6 +51,7 @@ import {
   type BlockType,
   type CarriedItem,
   type CompanionBehaviorMode,
+  type CompanionChatRequest,
   type CompanionChatResponse,
   type GameSettings,
   type ImageAttachment,
@@ -70,6 +72,18 @@ import {
 } from './world/VoxelGameEngine';
 import { soundEngine } from './world/sound';
 import { runLocalHfCompanionTurn } from './ai/localHfClient';
+import {
+  clearUserApiKeys,
+  hasAnyUserApiKey,
+  loadUserApiKeys,
+  saveUserApiKeys,
+  type UserApiKeys,
+} from './ai/userApiKeys';
+import { discoverAndFilterModels, resetModelRegistryCache } from './server/modelRegistry';
+import {
+  createGoogleAiClient,
+  runCompanionChatOrchestration,
+} from './ai/companionOrchestrator';
 import {
   addLearnedFact,
   clearLearnedMemory,
@@ -178,6 +192,7 @@ export default function App() {
   const [timeOfDay, setTimeOfDay] = useState<TimeOfDay>('day');
   const [showControls, setShowControls] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>('quick');
   const [showWorlds, setShowWorlds] = useState(false);
   const [worldSlots, setWorldSlots] = useState<WorldSaveSlotMeta[]>(() => loadWorldSlots());
   const [activeWorldId, setActiveWorldId] = useState<string>(() => `world-${Date.now()}`);
@@ -220,6 +235,10 @@ export default function App() {
     progress: 1,
   });
   const [behaviorMode, setBehaviorMode] = useState<CompanionBehaviorMode>('roam');
+  const [userApiKeys, setUserApiKeys] = useState<UserApiKeys>(() => loadUserApiKeys());
+  const userApiKeysRef = useRef(userApiKeys);
+  userApiKeysRef.current = userApiKeys;
+  const backendAvailableRef = useRef<boolean | null>(null);
   const [availableModels, setAvailableModels] = useState<ModelOption[]>(MODEL_OPTIONS);
   const [isRefreshingModels, setIsRefreshingModels] = useState(false);
   const [modelsNote, setModelsNote] = useState<string | null>(null);
@@ -349,6 +368,70 @@ export default function App() {
     }, 2600);
   }, []);
 
+  const detectBackendAvailable = useCallback(async (): Promise<boolean> => {
+    if (backendAvailableRef.current !== null) return backendAvailableRef.current;
+    try {
+      const res = await fetch('/api/health', { method: 'GET' });
+      const ct = res.headers.get('content-type') || '';
+      if (res.ok && ct.includes('application/json')) {
+        const json = (await res.json()) as { ok?: boolean };
+        if (json?.ok === true) {
+          backendAvailableRef.current = true;
+          return true;
+        }
+      }
+    } catch {
+      // Static web hosting (Cloudflare Pages, GitHub Pages, Vite preview)
+    }
+    backendAvailableRef.current = false;
+    return false;
+  }, []);
+
+  const executeCloudTurnHybrid = useCallback(
+    async (req: CompanionChatRequest, signal?: AbortSignal): Promise<CompanionChatResponse> => {
+      const keys = userApiKeysRef.current;
+      const useBrowserDirect = hasAnyUserApiKey(keys) || !(await detectBackendAvailable());
+
+      if (useBrowserDirect) {
+        return runCompanionChatOrchestration(req, keys, { isBrowser: true, signal });
+      }
+
+      const res = await fetch('/api/companion/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(req),
+        signal,
+      });
+      const rawText = await res.text();
+      let parsed: CompanionChatResponse | null = null;
+      try {
+        parsed = JSON.parse(rawText) as CompanionChatResponse;
+      } catch {
+        const isHtml = rawText.trimStart().startsWith('<');
+        if (isHtml || res.status === 404 || res.status === 405) {
+          backendAvailableRef.current = false;
+          return runCompanionChatOrchestration(req, keys, { isBrowser: true, signal });
+        }
+        throw new Error(
+          `Server returned an unexpected response (${res.status}). Please click Retry.`
+        );
+      }
+
+      if (!res.ok) {
+        return {
+          ok: false,
+          transient: parsed?.transient ?? true,
+          error: parsed?.error || `Server error (${res.status})`,
+          reply: '',
+          actions: [],
+          actionSummary: [],
+        };
+      }
+      return parsed;
+    },
+    [detectBackendAvailable]
+  );
+
   const runCompanionSelfCheck = useCallback(
     async (
       phase: 'mid_build' | 'final',
@@ -410,10 +493,8 @@ export default function App() {
           }))
           .filter((m) => m.text.length > 0);
 
-        const res = await fetch('/api/companion/chat', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
+        const parsed = await executeCloudTurnHybrid(
+          {
             message:
               phase === 'mid_build'
                 ? `Mid-build eye check for "${goalState.goal}". Inspect CompanionSight, SelfCheckAudit, StructureBlueprints & eye view.`
@@ -427,12 +508,10 @@ export default function App() {
               phase,
               ...(b ? { bounds: b } : {}),
             },
-          }),
-          signal: controller.signal,
-        });
+          },
+          controller.signal
+        );
 
-        if (!res.ok) return;
-        const parsed = (await res.json()) as CompanionChatResponse;
         if (!parsed?.ok || activeGoalRef.current?.id !== goalState.id || isSendingRef.current) {
           return;
         }
@@ -472,7 +551,7 @@ export default function App() {
         }
       }
     },
-    [pushToast]
+    [executeCloudTurnHybrid, pushToast]
   );
 
   useEffect(() => {
@@ -567,40 +646,107 @@ export default function App() {
     };
   }, [pushToast, runCompanionSelfCheck]);
 
-  const loadFilteredModels = useCallback(async (forceRefresh = false) => {
-    if (forceRefresh) setIsRefreshingModels(true);
-    try {
-      const res = await fetch(`/api/models${forceRefresh ? '?refresh=1' : ''}`);
-      const data = (await res.json()) as ModelsApiResponse;
-      if (Array.isArray(data?.models) && data.models.length > 0) {
-        setAvailableModels(data.models);
-        const hasWorkingCloud = data.models.some(
-          (m) => m.group !== 'auto' && m.group !== 'local_hf'
-        );
-        if (hasWorkingCloud && !userChangedModelRef.current) {
-          setModelPreference('auto');
-        } else {
-          setModelPreference((prev) =>
-            data.models.some((m) => m.id === prev) ? prev : hasWorkingCloud ? 'auto' : prev
+  const loadFilteredModels = useCallback(
+    async (forceRefresh = false, keysOverride?: UserApiKeys) => {
+      const keys = keysOverride ?? userApiKeysRef.current;
+      const hasUserKeys = hasAnyUserApiKey(keys);
+      if (forceRefresh || hasUserKeys) setIsRefreshingModels(true);
+      try {
+        let data: ModelsApiResponse | null = null;
+        if (!hasUserKeys && (await detectBackendAvailable())) {
+          try {
+            const res = await fetch(`/api/models${forceRefresh ? '?refresh=1' : ''}`);
+            const ct = res.headers.get('content-type') || '';
+            if (res.ok && ct.includes('application/json')) {
+              data = (await res.json()) as ModelsApiResponse;
+            }
+          } catch {
+            backendAvailableRef.current = false;
+          }
+        }
+
+        if (!data) {
+          data = await discoverAndFilterModels(
+            forceRefresh,
+            (overrideKey) => createGoogleAiClient(overrideKey || keys.geminiKey || '', true),
+            keys
           );
         }
-        const notes = [
-          data.providers?.groq?.note ? `Groq: ${data.providers.groq.note}` : '',
-          data.providers?.google?.note ? `Google: ${data.providers.google.note}` : '',
-          data.providers?.openrouter?.note ? `OpenRouter: ${data.providers.openrouter.note}` : '',
-        ].filter(Boolean);
-        setModelsNote(notes.length > 0 ? notes.join(' · ') : null);
+
+        if (Array.isArray(data?.models) && data.models.length > 0) {
+          setAvailableModels(data.models);
+          const hasWorkingCloud = data.models.some(
+            (m) => m.group !== 'auto' && m.group !== 'local_hf'
+          );
+          if (hasWorkingCloud && (!userChangedModelRef.current || Boolean(keysOverride))) {
+            setModelPreference('auto');
+          } else {
+            setModelPreference((prev) => {
+              if (hasWorkingCloud && data!.models.some((m) => m.id === prev)) return prev;
+              if (hasWorkingCloud) return 'auto';
+              return prev.startsWith('hf:') ? prev : 'hf:onnx-community/gemma-3-1b-it-ONNX-GQA';
+            });
+          }
+          const notes = [
+            data.providers?.groq?.note ? `Groq: ${data.providers.groq.note}` : '',
+            data.providers?.google?.note ? `Google: ${data.providers.google.note}` : '',
+            data.providers?.openrouter?.note ? `OpenRouter: ${data.providers.openrouter.note}` : '',
+          ].filter(Boolean);
+          if (notes.length > 0) {
+            setModelsNote(notes.join(' · '));
+          } else if (!hasWorkingCloud && !hasUserKeys && backendAvailableRef.current === false) {
+            setModelsNote(
+              'No browser API key saved yet — open Settings → API Keys to add your key, or use Free Local AI.'
+            );
+          } else {
+            setModelsNote(null);
+          }
+        }
+      } catch {
+        // keep existing fallback models if offline
+      } finally {
+        setIsRefreshingModels(false);
       }
-    } catch {
-      // keep existing fallback models if offline
-    } finally {
-      setIsRefreshingModels(false);
-    }
-  }, []);
+    },
+    [detectBackendAvailable]
+  );
 
   useEffect(() => {
     void loadFilteredModels(false);
   }, [loadFilteredModels]);
+
+  const handleSaveUserApiKeys = useCallback(
+    async (next: UserApiKeys) => {
+      const saved = saveUserApiKeys(next);
+      userApiKeysRef.current = saved;
+      setUserApiKeys(saved);
+      resetModelRegistryCache();
+      await loadFilteredModels(true, saved);
+      pushToast(
+        hasAnyUserApiKey(saved)
+          ? 'API keys saved in this browser'
+          : 'Updated browser API keys'
+      );
+    },
+    [loadFilteredModels, pushToast]
+  );
+
+  const handleClearUserApiKeys = useCallback(async () => {
+    const cleared = clearUserApiKeys();
+    userApiKeysRef.current = cleared;
+    setUserApiKeys(cleared);
+    resetModelRegistryCache();
+    await loadFilteredModels(true, cleared);
+    pushToast('Cleared browser-saved API keys');
+  }, [loadFilteredModels, pushToast]);
+
+  const openApiKeysSettings = useCallback(() => {
+    engineRef.current?.unlockPointer();
+    setShowControls(false);
+    setShowWorlds(false);
+    setSettingsInitialTab('api_keys');
+    setShowSettings(true);
+  }, []);
 
   useEffect(() => {
     try {
@@ -729,6 +875,7 @@ export default function App() {
         setShowControls(false);
         setShowWorlds(false);
         setActiveDevice(null);
+        setSettingsInitialTab('quick');
         setShowSettings((prev) => {
           const next = !prev;
           if (next) engineRef.current?.unlockPointer();
@@ -1067,7 +1214,7 @@ export default function App() {
         } else {
           if (activeModel.startsWith('hf:') && imageAttachment && !hasCloudVision) {
             throw new Error(
-              'Local browser models are text-only. Add a GEMINI_API_KEY, OPENROUTER_API_KEY, or GROQ_API_KEY in Secrets to inspect screenshots.'
+              'Local browser models are text-only. Open Settings → API Keys to connect a Gemini, Groq, or OpenRouter key to inspect screenshots.'
             );
           }
           const resolvedCloudPref: ModelPreference =
@@ -1079,14 +1226,14 @@ export default function App() {
           if (imageAttachment) {
             setSendingLabel('Inspecting screenshot...');
           }
-          const payload = JSON.stringify({
+          const chatReq: CompanionChatRequest = {
             message: effectivePrompt,
             history: historySnapshot,
             worldContext,
             modelPreference: resolvedCloudPref,
             ...(imageAttachment ? { imageAttachment } : {}),
             ...(companionEyeAttachment ? { companionEyeAttachment } : {}),
-          });
+          };
 
           const maxClientRetries = resolvedCloudPref === 'auto' ? 2 : 0;
 
@@ -1101,14 +1248,9 @@ export default function App() {
             const controller = new AbortController();
             activeAbortRef.current = controller;
             const timeoutId = window.setTimeout(() => controller.abort(), 90000);
-            let res: Response;
+            let parsed: CompanionChatResponse;
             try {
-              res = await fetch('/api/companion/chat', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: payload,
-                signal: controller.signal,
-              });
+              parsed = await executeCloudTurnHybrid(chatReq, controller.signal);
             } catch (fetchErr: unknown) {
               if (mySeq !== requestSeqRef.current) return;
               if (fetchErr instanceof Error && fetchErr.name === 'AbortError') {
@@ -1126,26 +1268,19 @@ export default function App() {
 
             if (mySeq !== requestSeqRef.current) return;
 
-            const rawText = await res.text();
-            let parsed: CompanionChatResponse | null = null;
-            try {
-              parsed = JSON.parse(rawText) as CompanionChatResponse;
-            } catch {
-              const isHtml = rawText.trimStart().startsWith('<');
-              if (attempt < maxClientRetries) continue;
-              throw new Error(
-                isHtml
-                  ? 'Server is briefly busy or restarting. Please wait a second and click Retry.'
-                  : `Server returned an unexpected response (${res.status}). Please click Retry.`
+            if (parsed.ok === false) {
+              const isPermanent = /not configured|not connected|invalid key|API_KEY_INVALID/i.test(
+                parsed.error || ''
               );
-            }
-
-            if (!res.ok || parsed.ok === false) {
-              const isPermanent = /not configured|invalid key/i.test(parsed.error || '');
-              if (resolvedCloudPref === 'auto' && !isPermanent && parsed.transient !== false && attempt < maxClientRetries) {
+              if (
+                resolvedCloudPref === 'auto' &&
+                !isPermanent &&
+                parsed.transient !== false &&
+                attempt < maxClientRetries
+              ) {
                 continue;
               }
-              throw new Error(parsed.error || `Server error (${res.status})`);
+              throw new Error(parsed.error || 'Unable to reach AI companion.');
             }
 
             data = parsed;
@@ -1223,7 +1358,7 @@ export default function App() {
         }
       }
     },
-    [modelPreference]
+    [executeCloudTurnHybrid, modelPreference]
   );
 
   const handleSendMessage = useCallback(() => {
@@ -1585,6 +1720,7 @@ export default function App() {
             engineRef.current?.unlockPointer();
             setShowControls(false);
             setShowWorlds(false);
+            setSettingsInitialTab('quick');
             setShowSettings((p) => !p);
           }}
           className={`flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
@@ -1782,6 +1918,7 @@ export default function App() {
           engineRef.current?.callCompanionToPlayer();
         }}
         onClearChat={handleClearChat}
+        onOpenApiKeysSettings={openApiKeysSettings}
         resetSignal={layoutResetSeq}
         inputRef={chatInputRef}
       />
@@ -1859,6 +1996,7 @@ export default function App() {
 
       {showSettings && (
         <SettingsModal
+          initialTab={settingsInitialTab}
           settings={settings}
           onChange={handleUpdateSettings}
           timeOfDay={timeOfDay}
@@ -1894,6 +2032,14 @@ export default function App() {
             setLearnedMemoryCount(0);
             pushToast('Cleared companion learned memory');
           }}
+          userApiKeys={userApiKeys}
+          onSaveUserApiKeys={handleSaveUserApiKeys}
+          onClearUserApiKeys={handleClearUserApiKeys}
+          connectedCloudCount={
+            availableModels.filter((m) => m.group !== 'auto' && m.group !== 'local_hf').length
+          }
+          modelsNote={modelsNote}
+          isRefreshingModels={isRefreshingModels}
           onOpenWorlds={() => {
             setShowSettings(false);
             setShowWorlds(true);

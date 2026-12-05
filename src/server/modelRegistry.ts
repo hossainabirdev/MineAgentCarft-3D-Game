@@ -31,6 +31,12 @@ export const OPENROUTER_FREE_MODELS = [
   'google/gemma-4-26b-a4b-it:free',
 ] as const;
 
+export interface ApiKeyOverrides {
+  geminiKey?: string;
+  groqKey?: string;
+  openRouterKey?: string;
+}
+
 export interface ModelHealthEntry {
   status: 'working' | 'rate_limited' | 'failed';
   reason?: string;
@@ -45,9 +51,50 @@ let openRouterDailyExhaustedUntil = 0;
 let discoveredGroqModels: string[] = [];
 let cachedModelsSnapshot: ModelsApiResponse | null = null;
 let inFlightDiscoveryPromise: Promise<ModelsApiResponse> | null = null;
+let lastKeyFingerprint = '';
 
 function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function safeGetEnv(name: string): string {
+  try {
+    if (typeof process !== 'undefined' && process.env) {
+      return (process.env[name] || '').trim();
+    }
+  } catch {
+    // ignore in strict browser sandboxes
+  }
+  return '';
+}
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number
+): Promise<globalThis.Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function computeKeyFingerprint(g: string, q: string, o: string): string {
+  const tag = (v: string) => (v ? `${v.length}:${v.slice(0, 4)}:${v.slice(-4)}` : '0');
+  return `${tag(g)}|${tag(q)}|${tag(o)}`;
+}
+
+export function resetModelRegistryCache(): void {
+  modelCooldownUntil.clear();
+  modelHealthMap.clear();
+  permanentlyUnsupportedModels.clear();
+  openRouterDailyExhaustedUntil = 0;
+  discoveredGroqModels = [];
+  cachedModelsSnapshot = null;
+  inFlightDiscoveryPromise = null;
 }
 
 export function getDiscoveredGroqModels(): string[] {
@@ -335,26 +382,32 @@ async function probeOpenAiSingleModel(params: {
   provider: 'groq' | 'openrouter';
 }): Promise<{ ok: boolean; status: number; errMsg: string }> {
   try {
+    const isBrowser = typeof window !== 'undefined';
     const headers: Record<string, string> = {
       Authorization: `Bearer ${params.apiKey}`,
       'Content-Type': 'application/json',
     };
     if (params.provider === 'openrouter') {
-      headers['HTTP-Referer'] = 'https://mineai.world';
+      if (!isBrowser) {
+        headers['HTTP-Referer'] = 'https://mineai.world';
+      }
       headers['X-Title'] = 'MineAI World';
     }
     const tokenPayload =
       params.provider === 'groq' ? { max_completion_tokens: 12 } : { max_tokens: 12 };
-    const res = await fetch(params.url, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({
-        model: params.modelId,
-        messages: [{ role: 'user', content: 'ok' }],
-        ...tokenPayload,
-      }),
-      signal: AbortSignal.timeout(9000),
-    });
+    const res = await fetchWithTimeout(
+      params.url,
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          model: params.modelId,
+          messages: [{ role: 'user', content: 'ok' }],
+          ...tokenPayload,
+        }),
+      },
+      9000
+    );
     const raw = await res.text();
     let msg = raw.slice(0, 220);
     try {
@@ -403,24 +456,38 @@ async function probeGoogleSingleModel(
 
 export async function discoverAndFilterModels(
   forceRefresh: boolean,
-  getAiClient: () => GoogleGenAI
+  getAiClient: (overrideKey?: string) => GoogleGenAI,
+  keyOverrides?: ApiKeyOverrides
 ): Promise<ModelsApiResponse> {
+  const groqKey = keyOverrides !== undefined ? (keyOverrides.groqKey || '').trim() : safeGetEnv('GROQ_API_KEY');
+  const geminiKey =
+    keyOverrides !== undefined ? (keyOverrides.geminiKey || '').trim() : safeGetEnv('GEMINI_API_KEY');
+  const openRouterKey =
+    keyOverrides !== undefined
+      ? (keyOverrides.openRouterKey || '').trim()
+      : safeGetEnv('OPENROUTER_API_KEY');
+
+  const keyFp = computeKeyFingerprint(geminiKey, groqKey, openRouterKey);
+  const keysChanged = keyFp !== lastKeyFingerprint;
+  if (keysChanged) {
+    resetModelRegistryCache();
+    lastKeyFingerprint = keyFp;
+  }
+
   const CACHE_TTL_MS = 3 * 60 * 1000;
   if (
     !forceRefresh &&
+    !keysChanged &&
     cachedModelsSnapshot &&
     Date.now() - cachedModelsSnapshot.checkedAt < CACHE_TTL_MS
   ) {
     return cachedModelsSnapshot;
   }
-  if (inFlightDiscoveryPromise && !forceRefresh) {
+  if (inFlightDiscoveryPromise && !forceRefresh && !keysChanged) {
     return inFlightDiscoveryPromise;
   }
 
   const runDiscovery = async (): Promise<ModelsApiResponse> => {
-    const groqKey = process.env.GROQ_API_KEY || '';
-    const geminiKey = process.env.GEMINI_API_KEY || '';
-    const openRouterKey = process.env.OPENROUTER_API_KEY || '';
     const hasGroq = Boolean(groqKey);
     const hasGemini = Boolean(geminiKey);
     const hasOpenRouter = Boolean(openRouterKey);
@@ -448,7 +515,7 @@ export async function discoverAndFilterModels(
     let googleWorking = 0;
     let googleNote: string | undefined;
     if (hasGemini) {
-      const ai = getAiClient();
+      const ai = getAiClient(geminiKey);
       const googleSpecs: Array<{
         id: ModelPreference;
         label: string;
@@ -456,6 +523,13 @@ export async function discoverAndFilterModels(
         tier: string;
         description: string;
       }> = [
+        {
+          id: 'gemini-2.5-flash',
+          label: 'Gemini 2.5 Flash (Google · Fast & Vision)',
+          shortLabel: 'Gemini 2.5 Flash',
+          tier: 'Tier S',
+          description: 'Fast public Google Gemini model with multimodal vision & multi-step builds',
+        },
         {
           id: 'gemini-3.1-flash-lite',
           label: 'Gemini 3.1 Flash Lite (Google · Fast)',
@@ -469,6 +543,13 @@ export async function discoverAndFilterModels(
           shortLabel: 'Gemini 4 Hydrogen',
           tier: 'Tier S+',
           description: 'Flagship Google Gemini reasoning & multi-step builder',
+        },
+        {
+          id: 'gemini-2.5-pro',
+          label: 'Gemini 2.5 Pro (Google · Deep Architect)',
+          shortLabel: 'Gemini 2.5 Pro',
+          tier: 'Tier S+',
+          description: 'High-precision Google Gemini Pro model for massive architecture & spatial logic',
         },
         {
           id: 'gemma-4-31b-it',
@@ -541,10 +622,11 @@ export async function discoverAndFilterModels(
     if (hasGroq) {
       let rawGroqSlugs: string[] = [];
       try {
-        const listRes = await fetch(GROQ_MODELS_URL, {
-          headers: { Authorization: `Bearer ${groqKey}` },
-          signal: AbortSignal.timeout(9000),
-        });
+        const listRes = await fetchWithTimeout(
+          GROQ_MODELS_URL,
+          { headers: { Authorization: `Bearer ${groqKey}` } },
+          9000
+        );
         if (listRes.ok) {
           const listJson = (await listRes.json()) as {
             data?: Array<{ id?: string; active?: boolean }>;
@@ -643,9 +725,7 @@ export async function discoverAndFilterModels(
     if (hasOpenRouter) {
       let liveCatalogSlugs = new Set<string>(OPENROUTER_FREE_MODELS);
       try {
-        const orListRes = await fetch(OPENROUTER_MODELS_URL, {
-          signal: AbortSignal.timeout(8000),
-        });
+        const orListRes = await fetchWithTimeout(OPENROUTER_MODELS_URL, {}, 8000);
         if (orListRes.ok) {
           const orJson = (await orListRes.json()) as { data?: Array<{ id?: string }> };
           const ids = new Set((orJson.data ?? []).map((m) => m.id).filter(Boolean) as string[]);
