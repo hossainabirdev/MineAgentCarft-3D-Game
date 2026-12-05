@@ -20,6 +20,8 @@ import {
   Sparkles,
   Square,
   UserCheck,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import {
@@ -76,6 +78,8 @@ interface CompanionChatDrawerProps {
   onCallCompanion: () => void;
   onClearChat?: () => void;
   onOpenApiKeysSettings?: () => void;
+  voiceEnabled?: boolean;
+  onToggleVoice?: () => void;
   resetSignal?: number;
   inputRef: React.RefObject<HTMLTextAreaElement | null>;
 }
@@ -213,6 +217,8 @@ export const CompanionChatDrawer: React.FC<CompanionChatDrawerProps> = ({
   onCallCompanion,
   onClearChat,
   onOpenApiKeysSettings,
+  voiceEnabled = true,
+  onToggleVoice,
   resetSignal,
   inputRef,
 }) => {
@@ -627,6 +633,21 @@ export const CompanionChatDrawer: React.FC<CompanionChatDrawerProps> = ({
             <SlidersHorizontal className="h-3 w-3" />
             <span>Body</span>
           </button>
+          {onToggleVoice && (
+            <button
+              type="button"
+              onClick={onToggleVoice}
+              className={`rounded-md p-1.5 transition-colors cursor-pointer ${
+                voiceEnabled
+                  ? 'text-emerald-300 hover:bg-slate-800 hover:text-emerald-200'
+                  : 'text-slate-500 hover:bg-slate-800 hover:text-slate-300'
+              }`}
+              title={voiceEnabled ? 'Companion Voice ON (click to mute)' : 'Companion Voice OFF (click to enable)'}
+              aria-label={voiceEnabled ? 'Mute Companion Voice' : 'Enable Companion Voice'}
+            >
+              {voiceEnabled ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
+            </button>
+          )}
           <button
             type="button"
             onClick={onCallCompanion}

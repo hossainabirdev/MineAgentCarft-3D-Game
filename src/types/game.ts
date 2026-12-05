@@ -282,6 +282,13 @@ export interface GameSettings {
   speedMultiplier: number;
   soundEnabled: boolean;
   volume: number;
+  musicEnabled: boolean;
+  musicVolume: number;
+  ambientEnabled: boolean;
+  voiceEnabled: boolean;
+  voiceVolume: number;
+  voiceLanguage: 'auto' | 'en' | 'bn';
+  voiceName: string;
   companionBuildSpeed: number;
   autoReportTasks: boolean;
   autoSelfCheck: boolean;
@@ -301,6 +308,13 @@ export const DEFAULT_GAME_SETTINGS: GameSettings = {
   speedMultiplier: 1.0,
   soundEnabled: true,
   volume: 0.85,
+  musicEnabled: true,
+  musicVolume: 0.45,
+  ambientEnabled: true,
+  voiceEnabled: true,
+  voiceVolume: 0.9,
+  voiceLanguage: 'auto',
+  voiceName: '',
   companionBuildSpeed: 1.0,
   autoReportTasks: true,
   autoSelfCheck: true,

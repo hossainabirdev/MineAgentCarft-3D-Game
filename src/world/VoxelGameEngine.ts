@@ -31,7 +31,7 @@ import { BotManager } from './botManager';
 import { CompanionActor } from './companionActor';
 import { InventionManager, type ActiveInvention } from './customObjects';
 import { RedstoneSystem, type TechTriggerKind } from './redstoneSystem';
-import { soundEngine } from './sound';
+import { soundEngine, type SurfaceSoundType } from './sound';
 import { createBlockMaterials, type BlockMaterialSet } from './textures';
 import { VoxelWorld, type VoxelEntry } from './voxelWorld';
 
@@ -251,6 +251,7 @@ export class VoxelGameEngine {
   private readonly heldBlockViewMesh: THREE.Mesh;
   private viewSwingTimer = 0;
   private walkBobPhase = 0;
+  private lastFootstepHalfCycle = 0;
 
   // Third-person / Orbit player voxel avatar
   private readonly playerAvatar = new THREE.Group();
@@ -1009,8 +1010,13 @@ export class VoxelGameEngine {
       this.particleMesh.count = 0;
     }
 
-    soundEngine.enabled = next.soundEnabled;
-    soundEngine.volume = next.volume;
+    soundEngine.syncSettings({
+      enabled: next.soundEnabled,
+      volume: next.volume,
+      musicEnabled: next.musicEnabled ?? true,
+      musicVolume: next.musicVolume ?? 0.45,
+      ambientEnabled: next.ambientEnabled ?? true,
+    });
 
     this.companion.buildSpeedMultiplier = next.companionBuildSpeed;
     this.companion.movementSpeedMultiplier = next.speedMultiplier;
@@ -3906,7 +3912,45 @@ export class VoxelGameEngine {
     this.wasInWater = inWater;
     if ((this.onGround || inWater) && flatSpeed > 0.6) {
       this.walkBobPhase += dt * (isSprinting ? 13 : inWater ? 6.5 : 9.5);
+      if (flatSpeed > 1.2) {
+        const halfCycle = Math.floor(this.walkBobPhase / Math.PI);
+        if (halfCycle !== this.lastFootstepHalfCycle) {
+          this.lastFootstepHalfCycle = halfCycle;
+          soundEngine.playFootstep(this.getFootSurfaceType(inWater), isSprinting);
+        }
+      }
     }
+  }
+
+  private getFootSurfaceType(inWater: boolean): SurfaceSoundType {
+    if (inWater) return 'water';
+    const bx = Math.round(this.playerPos.x);
+    const by = Math.round(this.playerPos.y - 0.55);
+    const bz = Math.round(this.playerPos.z);
+    const blk = this.world.getBlock(bx, by, bz);
+    if (!blk) return 'grass';
+    const t = blk.type;
+    if (t === 'water') return 'water';
+    if (t === 'sand') return 'sand';
+    if (t === 'oak_planks' || t === 'oak_log' || t === 'birch_planks' || t === 'dark_oak') {
+      return 'wood';
+    }
+    if (
+      t === 'stone' ||
+      t === 'cobblestone' ||
+      t === 'marble' ||
+      t === 'slate' ||
+      t === 'brick' ||
+      t === 'mossy_stone' ||
+      t === 'quartz_tile' ||
+      t === 'iron' ||
+      t === 'obsidian' ||
+      t.includes('concrete') ||
+      t.includes('ceramic')
+    ) {
+      return 'stone';
+    }
+    return 'grass';
   }
 
   private syncCamera(dt: number, bobEnabled = true) {
@@ -4130,6 +4174,18 @@ export class VoxelGameEngine {
     this.syncCamera(dt, this.settings.headBob);
     this.updateParticles(dt);
 
+    const headBlock = this.world.getBlock(
+      Math.round(this.playerPos.x),
+      Math.round(this.playerPos.y + 1.45),
+      Math.round(this.playerPos.z)
+    );
+    soundEngine.setEnvironment({
+      timeOfDay: this.timeOfDay,
+      weather: this.weatherMode,
+      underwater: headBlock?.type === 'water',
+      underground: this.playerPos.y < 26,
+    });
+
     // Subtle lantern warmth flicker
     if (this.timeOfDay !== 'day') {
       this.hearthLight.intensity =
@@ -4312,6 +4368,7 @@ export class VoxelGameEngine {
     (this.particleMesh.material as THREE.Material).dispose();
     this.carriedInvPreviewMat.dispose();
     this.companionEyeTarget.dispose();
+    soundEngine.dispose();
     this.renderer.dispose();
     if (canvas.parentElement === this.container) {
       this.container.removeChild(canvas);

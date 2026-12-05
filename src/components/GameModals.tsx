@@ -22,6 +22,7 @@ import {
   Lock,
   MapPin,
   Moon,
+  Music,
   Orbit,
   Plus,
   RotateCcw,
@@ -54,6 +55,7 @@ import {
 } from '../types/game';
 import type { CameraMode, TimeOfDay } from '../world/VoxelGameEngine';
 import { soundEngine } from '../world/sound';
+import { companionVoice } from '../ai/companionVoice';
 import {
   EMPTY_USER_API_KEYS,
   hasAnyUserApiKey,
@@ -733,6 +735,134 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   onChange={(e) => update('volume', Number(e.target.value))}
                   className="w-full accent-emerald-500 cursor-pointer"
                 />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <ToggleRow
+                  label="Ambient Soundtrack"
+                  checked={settings.musicEnabled}
+                  onToggle={() => update('musicEnabled', !settings.musicEnabled)}
+                  icon={<Music className="h-3.5 w-3.5 text-sky-400" />}
+                />
+                <ToggleRow
+                  label="Weather & World Ambience"
+                  checked={settings.ambientEnabled}
+                  onToggle={() => update('ambientEnabled', !settings.ambientEnabled)}
+                />
+              </div>
+
+              <div>
+                <div className="mb-1 flex justify-between text-slate-300">
+                  <span>Soundtrack Music Volume</span>
+                  <span className="font-mono-tabular text-emerald-300">
+                    {Math.round(settings.musicVolume * 100)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={settings.musicVolume}
+                  onChange={(e) => update('musicVolume', Number(e.target.value))}
+                  className="w-full accent-emerald-500 cursor-pointer"
+                />
+              </div>
+
+              <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-3 space-y-2.5">
+                <div className="flex items-center gap-2">
+                  <div className="flex-1">
+                    <ToggleRow
+                      label="Companion Natural Voice"
+                      checked={settings.voiceEnabled}
+                      onToggle={() => update('voiceEnabled', !settings.voiceEnabled)}
+                      icon={<Bot className="h-3.5 w-3.5 text-emerald-400" />}
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => companionVoice.testVoice()}
+                    disabled={!companionVoice.isSupported()}
+                    className="min-h-[40px] rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-emerald-500/60 disabled:opacity-45 whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    Test Voice
+                  </button>
+                </div>
+
+                <div>
+                  <div className="mb-1 flex justify-between text-slate-300">
+                    <span>Voice Volume</span>
+                    <span className="font-mono-tabular text-emerald-300">
+                      {Math.round(settings.voiceVolume * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    value={settings.voiceVolume}
+                    onChange={(e) => update('voiceVolume', Number(e.target.value))}
+                    className="w-full accent-emerald-500 cursor-pointer"
+                  />
+                </div>
+
+                <div>
+                  <div className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                    Voice Language
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(
+                      [
+                        { id: 'auto', label: 'Auto (EN / BN)' },
+                        { id: 'en', label: 'English' },
+                        { id: 'bn', label: 'Bangla' },
+                      ] as const
+                    ).map((lang) => (
+                      <button
+                        key={lang.id}
+                        type="button"
+                        onClick={() => update('voiceLanguage', lang.id)}
+                        className={`flex min-h-[36px] items-center justify-center rounded-lg border px-2 py-1 text-xs font-medium whitespace-nowrap cursor-pointer ${
+                          settings.voiceLanguage === lang.id
+                            ? 'border-emerald-400 bg-emerald-950/70 text-white'
+                            : 'border-slate-800 bg-slate-950 text-slate-300 hover:border-slate-600'
+                        }`}
+                      >
+                        {lang.label}
+                      </button>
+                    ))}
+                  </div>
+                  {settings.voiceLanguage === 'bn' && !companionVoice.hasBanglaVoice() && (
+                    <div className="mt-1.5 text-[11px] text-amber-300/90">
+                      No Bangla voice found in this browser; task updates will fall back cleanly to English.
+                    </div>
+                  )}
+                </div>
+
+                {companionVoice.getAvailableVoices().length > 0 && (
+                  <div>
+                    <label
+                      htmlFor="companion-voice-select"
+                      className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-slate-400"
+                    >
+                      Voice Profile
+                    </label>
+                    <select
+                      id="companion-voice-select"
+                      value={settings.voiceName}
+                      onChange={(e) => update('voiceName', e.target.value)}
+                      className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-xs text-slate-200 focus:border-emerald-500 focus:outline-none cursor-pointer"
+                    >
+                      <option value="">Auto Best Natural Voice</option>
+                      {companionVoice.getAvailableVoices().map((v) => (
+                        <option key={`${v.name}-${v.lang}`} value={v.name}>
+                          {v.name} ({v.lang})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
               </div>
 
               <div>

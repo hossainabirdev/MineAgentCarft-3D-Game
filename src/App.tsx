@@ -76,6 +76,7 @@ import {
   type TimeOfDay,
 } from './world/VoxelGameEngine';
 import { soundEngine } from './world/sound';
+import { companionVoice } from './ai/companionVoice';
 import { runLocalHfCompanionTurn } from './ai/localHfClient';
 import {
   clearUserApiKeys,
@@ -327,6 +328,7 @@ export default function App() {
   }, []);
 
   const handleClearChat = useCallback(() => {
+    companionVoice.stop();
     if (activeAbortRef.current) {
       activeAbortRef.current.abort();
       activeAbortRef.current = null;
@@ -358,6 +360,7 @@ export default function App() {
   }, []);
 
   const handleStopCompanionTask = useCallback(() => {
+    companionVoice.stop();
     // Cancel any in-flight AI request or self-check so late actions never arrive after clicking Stop
     if (activeAbortRef.current) {
       activeAbortRef.current.abort();
@@ -634,6 +637,15 @@ export default function App() {
           }
         }
 
+        const significantWorkDone =
+          report.blocksPlaced >= 6 ||
+          report.blocksRemoved >= 6 ||
+          report.blocksReplaced >= 6 ||
+          report.spawned.length > 0;
+        if (report.status === 'completed' && significantWorkDone && !suppressNextFinalSelfCheckRef.current) {
+          companionVoice.speakTaskFinished('completed', report.label);
+        }
+
         if (
           report.status === 'completed' &&
           settingsRef.current.autoSelfCheck &&
@@ -664,9 +676,17 @@ export default function App() {
     engineRef.current = engine;
     engine.setCompanionLabelElement(companionLabelRef.current);
     engine.applySettings(settingsRef.current);
+    companionVoice.syncSettings({
+      enabled: settingsRef.current.voiceEnabled ?? true,
+      volume: settingsRef.current.voiceVolume ?? 0.9,
+      language: settingsRef.current.voiceLanguage ?? 'auto',
+      voiceName: settingsRef.current.voiceName ?? '',
+      soundEnabled: settingsRef.current.soundEnabled,
+    });
     setPreviews(engine.getBlockPreviews());
 
     return () => {
+      companionVoice.stop();
       if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
       if (selfCheckAbortRef.current) selfCheckAbortRef.current.abort();
       engine.dispose();
@@ -1009,6 +1029,13 @@ export default function App() {
       // ignore quota errors
     }
     engineRef.current?.applySettings(next);
+    companionVoice.syncSettings({
+      enabled: next.voiceEnabled ?? true,
+      volume: next.voiceVolume ?? 0.9,
+      language: next.voiceLanguage ?? 'auto',
+      voiceName: next.voiceName ?? '',
+      soundEnabled: next.soundEnabled,
+    });
   }, []);
 
   const handleToggleSound = () => {
@@ -1176,6 +1203,8 @@ export default function App() {
         }))
         .filter((m) => m.text.length > 0);
 
+      companionVoice.noteUserMessage(effectivePrompt);
+
       if (retryErrorId) {
         setMessages((prev) => prev.filter((m) => m.id !== retryErrorId));
       } else {
@@ -1194,6 +1223,7 @@ export default function App() {
         setIsSending(false);
         engineRef.current?.companion.setThinking(false);
         engineRef.current?.companion.triggerGesture('nod');
+        companionVoice.speakTaskFinished('interrupted');
         setMessages((prev) => [
           ...prev,
           {
@@ -1341,6 +1371,7 @@ export default function App() {
         if (chatMinimizedRef.current) {
           setUnreadCount((c) => c + 1);
         }
+        companionVoice.speakReply(data.reply);
 
         if (data.actions && data.actions.length > 0 && engineRef.current) {
           const hasWorldBuildOrEdit = data.actions.some(
@@ -1980,6 +2011,10 @@ export default function App() {
         }}
         onClearChat={handleClearChat}
         onOpenApiKeysSettings={openApiKeysSettings}
+        voiceEnabled={settings.voiceEnabled && settings.soundEnabled}
+        onToggleVoice={() =>
+          handleUpdateSettings({ ...settings, voiceEnabled: !settings.voiceEnabled })
+        }
         resetSignal={layoutResetSeq}
         inputRef={chatInputRef}
       />
