@@ -259,7 +259,19 @@ export default function App() {
   availableModelsRef.current = availableModels;
   const toastTimerRef = useRef<number | null>(null);
   const activeAbortRef = useRef<AbortController | null>(null);
+  const selfCheckAbortRef = useRef<AbortController | null>(null);
   const requestSeqRef = useRef(0);
+  const isSendingRef = useRef(isSending);
+  isSendingRef.current = isSending;
+  const modelPreferenceRef = useRef(modelPreference);
+  modelPreferenceRef.current = modelPreference;
+  const activeGoalRef = useRef<{
+    id: number;
+    goal: string;
+    midChecked: boolean;
+    finalChecked: boolean;
+  } | null>(null);
+  const suppressNextFinalSelfCheckRef = useRef(false);
 
   const handleAttachScreenshot = useCallback((shot: PendingScreenshot) => {
     setPendingScreenshot((prev) => {
@@ -280,6 +292,12 @@ export default function App() {
       activeAbortRef.current.abort();
       activeAbortRef.current = null;
     }
+    if (selfCheckAbortRef.current) {
+      selfCheckAbortRef.current.abort();
+      selfCheckAbortRef.current = null;
+    }
+    activeGoalRef.current = null;
+    suppressNextFinalSelfCheckRef.current = false;
     requestSeqRef.current++;
     setIsSending(false);
     setSendingLabel('Thinking & planning...');
@@ -301,11 +319,17 @@ export default function App() {
   }, []);
 
   const handleStopCompanionTask = useCallback(() => {
-    // Cancel any in-flight AI request so late actions never arrive after clicking Stop
+    // Cancel any in-flight AI request or self-check so late actions never arrive after clicking Stop
     if (activeAbortRef.current) {
       activeAbortRef.current.abort();
       activeAbortRef.current = null;
     }
+    if (selfCheckAbortRef.current) {
+      selfCheckAbortRef.current.abort();
+      selfCheckAbortRef.current = null;
+    }
+    activeGoalRef.current = null;
+    suppressNextFinalSelfCheckRef.current = false;
     requestSeqRef.current++;
     setIsSending(false);
     setSendingLabel('Thinking & planning...');
@@ -324,6 +348,132 @@ export default function App() {
       setFeedbackToast(null);
     }, 2600);
   }, []);
+
+  const runCompanionSelfCheck = useCallback(
+    async (
+      phase: 'mid_build' | 'final',
+      info: {
+        label: string;
+        bounds?: { x1: number; y1: number; z1: number; x2: number; y2: number; z2: number };
+      }
+    ) => {
+      const engine = engineRef.current;
+      const goalState = activeGoalRef.current;
+      if (!engine || !goalState || !settingsRef.current.autoSelfCheck || isSendingRef.current) {
+        return;
+      }
+
+      const pref = modelPreferenceRef.current;
+      const hasCloud = availableModelsRef.current.some(
+        (m) => m.group !== 'auto' && m.group !== 'local_hf'
+      );
+      if (pref.startsWith('hf:') && !hasCloud) return;
+      const resolvedPref: ModelPreference = pref.startsWith('hf:') ? 'auto' : pref;
+
+      if (selfCheckAbortRef.current) {
+        selfCheckAbortRef.current.abort();
+      }
+      const controller = new AbortController();
+      selfCheckAbortRef.current = controller;
+      const timeoutId = window.setTimeout(() => controller.abort(), 32000);
+
+      try {
+        const b = info.bounds;
+        const eyeAttachment = b
+          ? engine.captureEyeLookingAt(
+              (b.x1 + b.x2) * 0.5,
+              b.y1 + Math.max(1.5, (b.y2 - b.y1) * 0.45),
+              (b.z1 + b.z2) * 0.5
+            ) ?? undefined
+          : engine.captureCompanionEyeImage() ?? undefined;
+
+        const selfCheckAudit = b ? engine.auditZone(b.x1, b.y1, b.z1, b.x2, b.y2, b.z2) : undefined;
+        const memSnapshot = getMemoryPromptSnapshot();
+        const baseContext = engine.getWorldContextSnapshot();
+        const worldContext = {
+          ...baseContext,
+          ...(selfCheckAudit ? { selfCheckAudit } : {}),
+          ...(memSnapshot.learnedMemorySummary
+            ? { learnedMemorySummary: memSnapshot.learnedMemorySummary }
+            : {}),
+          ...(memSnapshot.conversationDigest
+            ? { conversationDigest: memSnapshot.conversationDigest }
+            : {}),
+        };
+
+        const shortHistory = messagesRef.current
+          .filter((m) => m.role === 'user' || m.role === 'assistant')
+          .slice(-6)
+          .map((m) => ({
+            role: m.role as 'user' | 'assistant',
+            text: m.text.replace(/\[(?:Executed|Performed gesture|Queued walk)[^\]]*\]/gi, '').trim(),
+          }))
+          .filter((m) => m.text.length > 0);
+
+        const res = await fetch('/api/companion/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            message:
+              phase === 'mid_build'
+                ? `Mid-build eye check for "${goalState.goal}". Inspect CompanionSight, SelfCheckAudit, StructureBlueprints & eye view.`
+                : `Final build eye check for "${goalState.goal}". Verify completeness, doors/windows, roof, lighting & requested dimensions.`,
+            history: shortHistory,
+            worldContext,
+            modelPreference: resolvedPref,
+            ...(eyeAttachment ? { companionEyeAttachment: eyeAttachment } : {}),
+            selfCheck: {
+              userGoal: goalState.goal,
+              phase,
+              ...(b ? { bounds: b } : {}),
+            },
+          }),
+          signal: controller.signal,
+        });
+
+        if (!res.ok) return;
+        const parsed = (await res.json()) as CompanionChatResponse;
+        if (!parsed?.ok || activeGoalRef.current?.id !== goalState.id || isSendingRef.current) {
+          return;
+        }
+
+        if (Array.isArray(parsed.actions) && parsed.actions.length > 0 && engineRef.current) {
+          if (phase === 'final') {
+            suppressNextFinalSelfCheckRef.current = true;
+          }
+          engineRef.current.enqueueCompanionActions(parsed.actions, {
+            interrupt: false,
+            priority: phase === 'mid_build' ? 'front' : 'append',
+          });
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: `selfcheck-${Date.now()}`,
+              role: 'assistant',
+              text: parsed.reply,
+              model: `Self-Check · ${parsed.model ?? 'Eye'}`,
+              actionSummary: parsed.actionSummary,
+              timestamp: formatNow(),
+            },
+          ]);
+          if (chatMinimizedRef.current) {
+            setUnreadCount((c) => c + 1);
+          }
+          soundEngine.playChime();
+        } else if (phase === 'final') {
+          pushToast('Visual self-check passed: structure looks solid');
+        }
+      } catch {
+        // Silent fallback on abort/timeout/rate limit so self-check never disrupts gameplay
+      } finally {
+        window.clearTimeout(timeoutId);
+        if (selfCheckAbortRef.current === controller) {
+          selfCheckAbortRef.current = null;
+        }
+      }
+    },
+    [pushToast]
+  );
 
   useEffect(() => {
     const container = canvasMountRef.current;
@@ -347,26 +497,53 @@ export default function App() {
       onOpenDevice: (dev) => setActiveDevice(dev),
       onVehicleStateChange: (veh) => setActiveVehicle(veh),
       onFeedbackToast: (msg) => pushToast(msg),
+      onMidBuildCheckpoint: (info) => {
+        const goalState = activeGoalRef.current;
+        if (!settingsRef.current.autoSelfCheck || !goalState || goalState.midChecked) return;
+        goalState.midChecked = true;
+        void runCompanionSelfCheck('mid_build', info);
+      },
       onTaskReport: (report) => {
-        if (!settingsRef.current.autoReportTasks) return;
-        const hasVisibleAction =
-          report.blocksPlaced > 0 ||
-          report.blocksRemoved > 0 ||
-          report.blocksReplaced > 0 ||
-          report.spawned.length > 0 ||
-          report.interactions.length > 0 ||
-          report.status === 'interrupted';
-        if (!hasVisibleAction) return;
-        const reportMsg: ChatMessage = {
-          id: `report-${report.id}`,
-          role: 'assistant',
-          text: formatTaskReportText(report),
-          model: 'World Report',
-          timestamp: formatNow(),
-        };
-        setMessages((prev) => [...prev, reportMsg]);
-        if (chatMinimizedRef.current) {
-          setUnreadCount((c) => c + 1);
+        if (settingsRef.current.autoReportTasks) {
+          const hasVisibleAction =
+            report.blocksPlaced > 0 ||
+            report.blocksRemoved > 0 ||
+            report.blocksReplaced > 0 ||
+            report.spawned.length > 0 ||
+            report.interactions.length > 0 ||
+            report.status === 'interrupted';
+          if (hasVisibleAction) {
+            const reportMsg: ChatMessage = {
+              id: `report-${report.id}`,
+              role: 'assistant',
+              text: formatTaskReportText(report),
+              model: 'World Report',
+              timestamp: formatNow(),
+            };
+            setMessages((prev) => [...prev, reportMsg]);
+            if (chatMinimizedRef.current) {
+              setUnreadCount((c) => c + 1);
+            }
+          }
+        }
+
+        if (
+          report.status === 'completed' &&
+          settingsRef.current.autoSelfCheck &&
+          (report.blocksPlaced >= 120 || report.blocksRemoved + report.blocksReplaced >= 25)
+        ) {
+          if (suppressNextFinalSelfCheckRef.current) {
+            suppressNextFinalSelfCheckRef.current = false;
+            return;
+          }
+          const goalState = activeGoalRef.current;
+          if (goalState && !goalState.finalChecked) {
+            goalState.finalChecked = true;
+            void runCompanionSelfCheck('final', {
+              label: report.label,
+              bounds: report.bounds,
+            });
+          }
         }
       },
       onLearnMemory: (fact, category) => {
@@ -384,10 +561,11 @@ export default function App() {
 
     return () => {
       if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+      if (selfCheckAbortRef.current) selfCheckAbortRef.current.abort();
       engine.dispose();
       engineRef.current = null;
     };
-  }, [pushToast]);
+  }, [pushToast, runCompanionSelfCheck]);
 
   const loadFilteredModels = useCallback(async (forceRefresh = false) => {
     if (forceRefresh) setIsRefreshingModels(true);
@@ -775,10 +953,14 @@ export default function App() {
         'Inspect this screenshot of MineAI World. Explain what you see and fix or build whatever is needed.';
       const activeModel = overrideModel ?? modelPreference;
 
-      // Supersede any in-flight AI request so new instructions never queue up or get ignored
+      // Supersede any in-flight AI request or self-check so new instructions never collide
       if (activeAbortRef.current) {
         activeAbortRef.current.abort();
         activeAbortRef.current = null;
+      }
+      if (selfCheckAbortRef.current) {
+        selfCheckAbortRef.current.abort();
+        selfCheckAbortRef.current = null;
       }
       const mySeq = ++requestSeqRef.current;
 
@@ -787,6 +969,8 @@ export default function App() {
         effectivePrompt
       );
       if (isPureStop && engineRef.current) {
+        activeGoalRef.current = null;
+        suppressNextFinalSelfCheckRef.current = false;
         engineRef.current.companion.cancelQueue(engineRef.current.world);
       }
 
@@ -990,6 +1174,24 @@ export default function App() {
         }
 
         if (data.actions && data.actions.length > 0 && engineRef.current) {
+          const hasWorldBuildOrEdit = data.actions.some(
+            (a) =>
+              a.kind === 'fill_box' ||
+              a.kind === 'fill_shape' ||
+              a.kind === 'place_blocks' ||
+              a.kind === 'remove_blocks' ||
+              a.kind === 'replace_blocks' ||
+              a.kind === 'prepare_site'
+          );
+          if (hasWorldBuildOrEdit) {
+            suppressNextFinalSelfCheckRef.current = false;
+            activeGoalRef.current = {
+              id: mySeq,
+              goal: effectivePrompt,
+              midChecked: false,
+              finalChecked: false,
+            };
+          }
           // Never pause/cancel an active build unless AI/user explicitly issued interrupt_task
           const shouldInterrupt =
             Boolean(data.interrupt) ||

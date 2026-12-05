@@ -683,6 +683,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   onToggle={() => update('autoReportTasks', !settings.autoReportTasks)}
                 />
                 <ToggleRow
+                  label="Auto Visual Self-Check"
+                  checked={settings.autoSelfCheck}
+                  onToggle={() => update('autoSelfCheck', !settings.autoSelfCheck)}
+                />
+                <ToggleRow
                   label="Companion 3D Nametag"
                   checked={settings.showNametag}
                   onToggle={() => update('showNametag', !settings.showNametag)}

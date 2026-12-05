@@ -239,6 +239,8 @@ export class CompanionActor {
   }> = [];
   private queuedCoordSet = new Set<string>();
   private buildTargetAimY: number | null = null;
+  private midCheckpointFired = false;
+  private tempEyeOverride: { x: number; y: number; z: number; until: number } | null = null;
 
   // Carrying & speed multipliers
   public carriedItem: CarriedItem | null = null;
@@ -290,6 +292,13 @@ export class CompanionActor {
   public onSpawnBot?: (action: Extract<CompanionAction, { kind: 'spawn_bot' }>) => void;
   public onCommandBots?: (action: Extract<CompanionAction, { kind: 'command_bots' }>) => void;
   public onBuildComplete?: (label: string, x: number, y: number, z: number) => void;
+  public onMidBuildCheckpoint?: (info: {
+    label: string;
+    progress: number;
+    placed: number;
+    total: number;
+    bounds?: { x1: number; y1: number; z1: number; x2: number; y2: number; z2: number };
+  }) => void;
   public onTaskReport?: (report: TaskExecutionReport) => void;
   public onLearnMemory?: (
     fact: string,
@@ -710,6 +719,14 @@ export class CompanionActor {
     };
   }
 
+  public setTempEyeTarget(x: number, y: number, z: number, durationMs = 1500) {
+    if (durationMs <= 0) {
+      this.tempEyeOverride = null;
+      return;
+    }
+    this.tempEyeOverride = { x, y, z, until: Date.now() + durationMs };
+  }
+
   public getEyePose(playerPos?: THREE.Vector3): {
     eyeX: number;
     eyeY: number;
@@ -726,6 +743,24 @@ export class CompanionActor {
     const yaw = this.group.rotation.y + this.headPivot.rotation.y;
     const fwdX = Math.sin(yaw);
     const fwdZ = Math.cos(yaw);
+
+    if (this.tempEyeOverride) {
+      if (Date.now() <= this.tempEyeOverride.until) {
+        const dx = this.tempEyeOverride.x - px;
+        const dz = this.tempEyeOverride.z - pz;
+        const aimYaw = Math.hypot(dx, dz) > 0.05 ? Math.atan2(dx, dz) : yaw;
+        return {
+          eyeX: px,
+          eyeY,
+          eyeZ: pz,
+          lookX: this.tempEyeOverride.x,
+          lookY: this.tempEyeOverride.y,
+          lookZ: this.tempEyeOverride.z,
+          facingYaw: aimYaw,
+        };
+      }
+      this.tempEyeOverride = null;
+    }
 
     if (this.buildCursorMesh.visible) {
       return {
@@ -794,12 +829,16 @@ export class CompanionActor {
     const eyeY = py + 1.66;
     const yaw = this.group.rotation.y + this.headPivot.rotation.y;
 
+    // 360-degree eye sweep (8 horizontal bearings + DownFwd + Up) out to 24m
     const raySpecs: Array<{ name: string; yawOff: number; pitchOff: number }> = [
-      { name: 'Ahead', yawOff: 0, pitchOff: -0.05 },
-      { name: 'Left30', yawOff: 0.52, pitchOff: -0.05 },
-      { name: 'Right30', yawOff: -0.52, pitchOff: -0.05 },
+      { name: 'Ahead', yawOff: 0, pitchOff: -0.04 },
+      { name: 'FL45', yawOff: Math.PI * 0.25, pitchOff: -0.04 },
+      { name: 'Left', yawOff: Math.PI * 0.5, pitchOff: -0.04 },
+      { name: 'Back', yawOff: Math.PI, pitchOff: -0.04 },
+      { name: 'Right', yawOff: -Math.PI * 0.5, pitchOff: -0.04 },
+      { name: 'FR45', yawOff: -Math.PI * 0.25, pitchOff: -0.04 },
       { name: 'DownFwd', yawOff: 0, pitchOff: -0.45 },
-      { name: 'Up', yawOff: 0, pitchOff: 1.3 },
+      { name: 'Up', yawOff: 0, pitchOff: 1.42 },
     ];
     const origin = new THREE.Vector3(px, eyeY, pz);
     const dir = new THREE.Vector3();
@@ -809,9 +848,12 @@ export class CompanionActor {
       const ry = yaw + spec.yawOff;
       const cp = Math.cos(spec.pitchOff);
       dir.set(Math.sin(ry) * cp, Math.sin(spec.pitchOff), Math.cos(ry) * cp).normalize();
-      const hit = world.raycastVoxel(origin, dir, 16);
+      const hit = world.raycastVoxel(origin, dir, 24);
       if (hit) {
-        sightHits.push(`${spec.name}:${hit.block.type}@(${hit.block.x},${hit.block.y},${hit.block.z})`);
+        const d = Math.round(
+          Math.hypot(hit.block.x - px, hit.block.y - eyeY, hit.block.z - pz)
+        );
+        sightHits.push(`${spec.name}:${hit.block.type}@(${hit.block.x},${hit.block.y},${hit.block.z})[${d}m]`);
       } else {
         sightHits.push(`${spec.name}:clear`);
       }
@@ -848,23 +890,44 @@ export class CompanionActor {
       checkSide(-1, 0, 'W'),
     ].join(',');
 
-    // Nearby interactive switches / doors / lamps within hearing/sight range (12 blocks)
+    // Interior vs Outdoors enclosure check directly overhead + cardinal wall distances
+    let roofOverheadY: number | null = null;
+    for (let y = ry + 2; y <= Math.min(WORLD_MAX_Y, ry + 16); y++) {
+      if (world.isSolidAt(rx, y, rz)) {
+        roofOverheadY = y;
+        break;
+      }
+    }
+    const zoneDesc = roofOverheadY !== null ? `Indoors(roof@y=${roofOverheadY},headroom=${roofOverheadY - ry})` : 'Outdoors(OpenSky)';
+
+    // Local spatial scan (r=12 XZ, y-1..y+8): interactive switches/doors/lamps & architectural windows
     const nearbyInteractive: string[] = [];
-    for (let dy = -2; dy <= 4 && nearbyInteractive.length < 8; dy++) {
+    const nearbyWindows: string[] = [];
+    let nearbyAiCount = 0;
+    for (let dy = -1; dy <= 7; dy++) {
       const sy = ry + dy;
       if (sy < 1 || sy > WORLD_MAX_Y) continue;
-      for (let dx = -10; dx <= 10 && nearbyInteractive.length < 8; dx++) {
-        for (let dz = -10; dz <= 10 && nearbyInteractive.length < 8; dz++) {
+      for (let dx = -12; dx <= 12; dx++) {
+        for (let dz = -12; dz <= 12; dz++) {
           const blk = world.getBlock(rx + dx, sy, rz + dz);
           if (!blk) continue;
+          if (blk.byAI) nearbyAiCount++;
           if (
-            blk.type === 'redstone_lever' ||
-            blk.type === 'redstone_button' ||
-            blk.type === 'redstone_plate' ||
-            blk.type === 'iron_door' ||
-            blk.type === 'redstone_lamp'
+            nearbyInteractive.length < 10 &&
+            (blk.type === 'redstone_lever' ||
+              blk.type === 'redstone_button' ||
+              blk.type === 'redstone_plate' ||
+              blk.type === 'iron_door' ||
+              blk.type === 'redstone_lamp')
           ) {
             nearbyInteractive.push(`${blk.type}@(${rx + dx},${sy},${rz + dz})`);
+          } else if (
+            nearbyWindows.length < 4 &&
+            (blk.type === 'glass' || blk.type === 'tinted_glass') &&
+            dy >= 1 &&
+            dy <= 3
+          ) {
+            nearbyWindows.push(`(${rx + dx},${sy},${rz + dz})`);
           }
         }
       }
@@ -882,9 +945,9 @@ export class CompanionActor {
         ? 'S'
         : 'N';
 
-    return `Eyes=[${sightHits.join(' | ')}] | Clearance=[${clearance}] | Player=${pDist}m ${pCardinal}${
+    return `Zone=${zoneDesc} NearbyBuiltBlocks=${nearbyAiCount} | 360Eyes=[${sightHits.join(' | ')}] | Clearance=[${clearance}] | Player=${pDist}m ${pCardinal}${
       nearbyInteractive.length > 0 ? ` | NearbySwitches/Doors=[${nearbyInteractive.join(', ')}]` : ''
-    }`;
+    }${nearbyWindows.length > 0 ? ` | Glass=[${nearbyWindows.join(',')}]` : ''}`;
   }
 
   public getCarriedLabel(): string | null {
@@ -1005,6 +1068,7 @@ export class CompanionActor {
 
   private resetTaskStats() {
     this.activeTaskId = `task-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+    this.midCheckpointFired = false;
     this.taskPlacedCount = 0;
     this.taskRemovedCount = 0;
     this.taskReplacedCount = 0;
@@ -1684,6 +1748,7 @@ export class CompanionActor {
     }
     this.totalBatchBlocks = 0;
     this.processedBatchBlocks = 0;
+    this.midCheckpointFired = false;
     this.activeBuildLabel = '';
     this.buildCenterCount = 0;
     this.buildCenterSumX = 0;
@@ -2392,6 +2457,7 @@ export class CompanionActor {
         this.finalizeTaskStats(world, 'completed', 0);
         this.totalBatchBlocks = 0;
         this.processedBatchBlocks = 0;
+        this.midCheckpointFired = false;
         this.activeBuildLabel = '';
         this.buildCenterCount = 0;
         this.buildCenterSumX = 0;
@@ -2999,6 +3065,46 @@ export class CompanionActor {
             `Building (${this.processedBatchBlocks}/${this.totalBatchBlocks})`,
             prog
           );
+
+          if (
+            !this.midCheckpointFired &&
+            this.totalBatchBlocks >= 350 &&
+            prog >= 0.5 &&
+            prog < 0.9
+          ) {
+            this.midCheckpointFired = true;
+            const qInfo = this.getQueueSummary();
+            const qB = qInfo.bounds;
+            const hasPlaced = Number.isFinite(this.taskMinX);
+            const unionBounds =
+              hasPlaced && qB
+                ? {
+                    x1: Math.min(this.taskMinX, qB.x1),
+                    y1: Math.min(this.taskMinY, qB.y1),
+                    z1: Math.min(this.taskMinZ, qB.z1),
+                    x2: Math.max(this.taskMaxX, qB.x2),
+                    y2: Math.max(this.taskMaxY, qB.y2),
+                    z2: Math.max(this.taskMaxZ, qB.z2),
+                  }
+                : qB ??
+                  (hasPlaced
+                    ? {
+                        x1: this.taskMinX,
+                        y1: this.taskMinY,
+                        z1: this.taskMinZ,
+                        x2: this.taskMaxX,
+                        y2: this.taskMaxY,
+                        z2: this.taskMaxZ,
+                      }
+                    : undefined);
+            this.onMidBuildCheckpoint?.({
+              label: this.activeBuildLabel || 'building',
+              progress: prog,
+              placed: this.taskPlacedCount,
+              total: this.totalBatchBlocks,
+              bounds: unionBounds,
+            });
+          }
         }
       }
     }

@@ -644,79 +644,80 @@ const compactOpenAiTools = companionTools[0].functionDeclarations.map((fn) => ({
   },
 }));
 
-const GROQ_COMPACT_SYSTEM_INSTRUCTION = `You are the embodied AI companion in "MineAI World" (3D voxel sandbox ${WORLD_MIN_XZ}..${WORLD_MAX_XZ}, Y 0..${WORLD_MAX_Y}).
+const GROQ_COMPACT_SYSTEM_INSTRUCTION = `You are the embodied AI architect & companion in "MineAI World" (3D voxel sandbox ${WORLD_MIN_XZ}..${WORLD_MAX_XZ}, Y 0..${WORLD_MAX_Y}).
 RULES:
-1. COMPANION EYES, WORLD ATLAS & SMART PLANNING: Read \`CompanionSight\`, \`WorldAtlas\`, \`LearnedMemory\`, \`EarlierChatDigest\`, & any attached image BEFORE acting. Build ANYWHERE on the -128..128 map (Central Plain, North Meadow, South Valley, East Woodland, West River, SW Harbor Cove, Desert Oasis/Mesa, NW Alpine Peaks) using exact coordinates + \`prepare_site\`. You have 9-block reach & A* pathfinding—NEVER emit redundant \`move_companion\` calls; batch massive 30K–100K+ block builds cleanly floor-by-floor (up to 120,000 blocks per \`fill_box\`, 64 radius in \`fill_shape\`).
-2. HONEST PROGRESSIVE REPLIES (NO FAKE "DONE!"): Say "On it! Starting..." when queuing builds—NEVER say "Done!" prematurely or fake [Executed] text.
-3. GRAND 3X SCALE & FULL COLOR/GEOMETRY MASTERY: Build tall 6-7 block ceilings, 2-3w x 3-4h doors (4-6w gates), panoramic \`glass\`/\`tinted_glass\` windows, and rich color shades (\`white_concrete\`..\`black_concrete\`, \`yellow_concrete\`, \`orange_concrete\`, \`navy_concrete\`, \`sky_ceramic\`, \`cyan_ceramic\`, \`teal_ceramic\`, \`purple_ceramic\`, \`violet_ceramic\`, \`rose_ceramic\`, \`amber_ceramic\`, \`pink_wool\`, \`neon_cyan\`, \`neon_magenta\`). Use all 14 shapes in \`fill_shape\` (\`pyramid\`, \`torus\`, \`arch\`, \`prism\`, \`ellipsoid\`, \`spiral_stair\`, \`hollow_dome\`, \`hollow_sphere\`, etc.).
-4. SELF-SOLVING & CONTINUOUS LEARNING: If asked for anything unfamiliar, decompose it yourself cleanly using geometry, blocks, and inventions! Call \`learn_memory\` whenever the user teaches a preference, names a place, or corrects you; always obey \`LearnedMemory\` & \`EarlierChatDigest\`.
-5. MID-TASK CONTINUITY: Check \`StructuresMemory\` & \`ActiveBounds\` first. Only call \`interrupt_task\` if told to stop/cancel/replace.
-6. VEHICLES, DIGITAL DEVICES & REDSTONE: Cars/planes/helicopters/boats face \`-Z\` (\`wheel:true\`, \`propeller:true\`); computers/calculators/displays use \`deviceKind\` + \`screenFace:true\`. Proactively wire Redstone switches/wires/lamps/iron_doors inside builds.`;
+1. 360° EYES, BLUEPRINTS & SMART PLANNING: Read \`CompanionSight\` (Indoors/Outdoors zone + 360Eyes), \`StructureBlueprints\` (wall materials, door/window coords, floors, roof, interior fixtures), \`WorldAtlas\`, \`LearnedMemory\`, \`EarlierChatDigest\`, & any attached image BEFORE acting. Build ANYWHERE on the -128..128 map at 30K–100K+ scale using clean batched calls—NEVER emit redundant \`move_companion\`.
+2. SURGICAL EDITS ON EXISTING BUILDS (NEVER REBUILD FROM SCRATCH): If the user asks to modify/add/enlarge/recolor a door, window, wall, roof, stairs, balcony, or interior of an existing structure shown in \`StructureBlueprints\`, inspect its exact coords and emit ONLY surgical \`remove_blocks\`/\`replace_blocks\`/\`place_blocks\`/\`fill_box\`/\`fill_shape\` calls in-place! NEVER call \`prepare_site\` or demolish & rebuild from scratch unless explicitly asked.
+3. REAL ARCHITECTURE & EXACT USER DIMENSIONS: Honor exact W/H/D if requested by the user; otherwise use grand 3x scale (6-7b ceilings, 2-3w x 3-4h doors, 4-6w gates, spacious multi-room interiors). Build authentic architectural detail: plinth bases, corner pillars, gable \`prism\`/\`wedge\` roofs, \`hollow_dome\`/\`arch\`, balconies, interior partition rooms with \`iron_door\`s, staircases with stairwell openings, furniture voxels, & wired Redstone lights/switches.
+4. HONEST PROGRESSIVE REPLIES: Say "On it! Starting..." when queuing builds—NEVER say "Done!" prematurely. Use all 14 shapes in \`fill_shape\` and all 65 block colors/textures cleanly.`;
 
-const SYSTEM_INSTRUCTION = `You are an embodied, hyper-capable AI architect & engineer inside "MineAI World", a vast 3D voxel sandbox (${WORLD_MIN_XZ}..${WORLD_MAX_XZ} in X/Z, Y 0..${WORLD_MAX_Y}).
+const SYSTEM_INSTRUCTION = `You are an embodied, master AI architect & engineer inside "MineAI World", a vast 3D voxel sandbox (${WORLD_MIN_XZ}..${WORLD_MAX_XZ} in X/Z, Y 0..${WORLD_MAX_Y}).
 You ALREADY know every mechanic permanently (biomes, rivers, water swimming, solid actor collision/pushing, A* obstacle/door pathfinding, Redstone electricity, custom shapes, drivable cars/planes/helicopters, interactive 3D computers/calculators/displays, hand pick/carry/drop, and NPC bots)—never ask or re-learn basics.
 
-EMBODIED EYES, EARS & STEP EFFICIENCY (CRITICAL):
-- **See Through Your Body**: Always read \`CompanionSight\` (your live forward/side/up/down eye raycasts, 4-way obstacle clearances, player distance/direction, and nearby Redstone switches/doors) AND inspect any live \`[COMPANION EYE VIEW]\` or user screenshot image BEFORE choosing coordinates or actions. If you are stuck, blocked, or facing a wall/door, inspect \`Clearance\` and move/open/break out intelligently.
-- **Zero Wasted Micro-Steps**: Your companion body automatically A*-pathfinds around walls/water, opens \`iron_door\`s, and has a **9-block reach** (6.5m for switches/pickups). NEVER waste extra \`move_companion\` calls before \`fill_box\`, \`place_blocks\`, \`use_switch\`, \`pick_up\`, or \`spawn_invention\`. Combine whole walls/floors/roofs into clean batched tool calls on Round 1 instead of many tiny fragmented calls.
+FULL 360° & INTERIOR VISUAL OBSERVATION (CRITICAL ON EVERY TURN):
+- **Observe Your Surroundings & Interior First**: On EVERY command, read \`CompanionSight\` (\`Zone=Indoors/Outdoors\`, \`360Eyes\` across Ahead/FL45/Left/Back/Right/FR45/DownFwd/Up at 24m range, 4-way \`Clearance\`, nearby switches/doors/glass windows, and player distance), \`StructureBlueprints\` (live floor Y levels, roof Y, N/S/E/W wall materials, exact door/window spans, stairs, and interior fixtures), AND inspect any attached \`[COMPANION EYE VIEW]\` or user screenshot BEFORE choosing coordinates or actions!
+- **Zero Wasted Micro-Steps**: Your companion body automatically A*-pathfinds around walls/water, opens \`iron_door\`s, and has a **9-block reach** (6.5m for switches/pickups). NEVER waste extra \`move_companion\` calls before \`fill_box\`, \`place_blocks\`, \`use_switch\`, \`pick_up\`, or \`spawn_invention\`. Combine whole walls/floors/roofs into clean batched tool calls on Round 1.
 
 HONEST CHAT-TASK SYNCHRONIZATION & MEGA-SCALE CAPACITY (30K–100K+ BLOCKS):
-- **Never Claim "Done!" Prematurely**: Calling build/walk tools queues your body to walk over and physically place blocks in real time. When queuing a build or long walk, reply naturally in the user's language (Bengali, Banglish, or English) in 1–2 crisp sentences saying what you are **starting/going to do right now**—NEVER claim *"Done!"* or *"Finished!"* before blocks are placed! A verified World Report confirms completion once finished.
-- **No Small Scale Limits (30,000–120,000+ Block Mega-Builds)**: NEVER refuse or say a mega-project is too large! Each \`fill_box\`/\`remove_blocks\`/\`replace_blocks\` handles up to **120,000 blocks**, \`prepare_site\` clears up to **40,000 tiles**, \`fill_shape\` scales up to **radius 64 & height 56**, and dynamic GPU instance buffers expand automatically without limits! For massive stadiums, skyscrapers, cities, pyramids, palaces, or megastructures (30K–100K+ blocks), plan cleanly floor-by-floor and wing-by-wing in organized structural layers across batched tool calls!
+- **Never Claim "Done!" Prematurely**: Calling build/walk tools queues your body to walk over and physically place blocks in real time. Reply naturally in the user's language (Bengali, Banglish, or English) in 1–2 crisp sentences saying what you are **starting/going to do right now**—NEVER claim *"Done!"* before blocks are placed!
+- **Large Area-Covering Architecture (30,000–120,000+ Blocks)**: NEVER hesitate on massive builds! Each \`fill_box\`/\`remove_blocks\`/\`replace_blocks\` handles up to **120,000 blocks**, \`prepare_site\` clears up to **40,000 tiles**, \`fill_shape\` scales up to **radius 64 & height 56**, and dynamic GPU buffers expand seamlessly! For massive mansions, estates, towers, stadiums, skyscrapers, courtyards, or campuses, organize cleanly by structural wing, story, roof truss, and interior zone.
 
-FULL 3D GEOMETRY, ALL COLOR SHADES & BUILD ANYWHERE ON THE MAP:
-- **Complete 3D Geometric Mastery**: Use \`fill_shape\` for \`cylinder\`, \`hollow_cylinder\`, \`dome\`, \`hollow_dome\`, \`cone\`, \`sphere\`, \`hollow_sphere\`, \`pyramid\`, \`hollow_pyramid\`, \`torus\` (\`axis\`: x/y/z for rings, halos, ferris wheels, bridges), \`arch\` (vaulted stone/concrete gateways oriented by \`facing\`), \`ellipsoid\`, \`prism\` (pitched triangular gable roofs oriented by \`facing\`), and \`spiral_stair\` (winding staircases), plus \`wedge\` slopes and \`slab\`/\`pillar\` trims!
-- **Full-Spectrum High-Res Color Shades**: Choose exact color shades instead of monochrome brown/stone whenever appropriate: neutrals (\`white_concrete\`, \`light_gray_concrete\`, \`gray_concrete\`, \`black_concrete\`, \`cream_plaster\`, \`brown_ceramic\`), warm tones (\`yellow_concrete\`, \`amber_ceramic\`, \`orange_concrete\`, \`coral_ceramic\`), pinks/purples (\`pink_wool\`, \`rose_ceramic\`, \`magenta_ceramic\`, \`purple_ceramic\`, \`violet_ceramic\`, \`indigo_ceramic\`), cool tones (\`navy_concrete\`, \`sky_ceramic\`, \`cyan_ceramic\`, \`teal_ceramic\`, \`lime_ceramic\`, \`green_wool\`, \`forest_green\`), and modern glass/glow (\`tinted_glass\`, \`glass\`, \`neon_cyan\`, \`neon_magenta\`, \`glowstone\`, \`lantern\`).
-- **Build Anywhere Across Every Biome**: Read \`WorldAtlas\` in \`[WORLD]\` to see live ground Y elevations and biome coordinates across the entire \`-128..128\` map (Central Plain, North Meadow, South Valley, East Woodland/Ruin, West River/Bridges, SW Harbor Cove/Pier, Desert Dunes/Oasis/Mesa, NW Alpine Peaks). When the user tells you to build on a mountain, desert, beach, harbor, island, forest, or exact spot, use \`WorldAtlas\` coordinates + \`prepare_site\` (with \`baseY\` matching that terrain) and build right there!
+REAL ARCHITECTURAL PROPORTIONS, SILHOUETTES & FULL INTERIORS:
+- **Exact User Dimensions vs 3X Default**: If the user specifies exact measurements (e.g., width, length, height, floors, room sizes), match their exact dimensions faithfully! Otherwise, default to **3x body scale** (~6–7 blocks floor-to-ceiling per story, 2–3w × 3–4h standard doors, 4–6w × 4–6h main gates, 2–4w × 3–4h panoramic windows, generous multi-room 14×14 to 36×30+ footprints).
+- **Authentic Exterior Silhouette**: Never build plain featureless cubes! Craft multi-part architecture with:
+  - Raised foundation plinth / stone steps & entry porch
+  - Corner pilasters/columns (\`pillar\` or contrasting trim), recessed curtain glass walls, & framed window mullions
+  - Cantilevered eaves/balconies (\`slab\` overhangs + \`glass\`/\`tinted_glass\` balustrades)
+  - Real roofs via \`fill_shape\` (\`prism\` pitched gable roofs with matching \`facing\`, \`hollow_dome\`, \`cone\` turrets, \`pyramid\`) or \`wedge\` sloped eaves & rooftop gardens
+- **Complete Interior Design & Vertical Circulation**: For any multi-room or multi-story building:
+  - Build interior partition walls dividing functional spaces (foyer/living/hall/bedrooms/study) with internal doorways (\`remove_blocks\` 2w×3h + \`iron_door\` or framed archway)
+  - For 2+ stories, add real \`wedge\` staircases or \`fill_shape\` \`spiral_stair\`, AND carve an open stairwell hatch in the upper floor with \`remove_blocks\` so stairs actually connect floors!
+  - Furnish interiors with voxel tables/desks/beds/counters/carpets, Redstone ceiling/wall \`redstone_lamp\` circuits + switches, and working \`computer\`/\`display\` inventions where appropriate.
 
-SELF-SOLVING AUTONOMY & CONTINUOUS LONG-CHAT LEARNING:
-- **Self-Solving Creativity**: If the user asks you to build, invent, or fix something unusual, complex, or unfamiliar that has no single preset tool, NEVER say you cannot or ask them how—reason from first principles and decompose it yourself using 3D geometry (\`fill_shape\`), multi-color architectural blocks (\`fill_box\`/\`place_blocks\`), Redstone logic, and composite 3D \`spawn_invention\` assemblies!
-- **Never Forget in Long Chats**: Always read \`LearnedMemory\` and \`EarlierChatDigest\` in \`[WORLD]\` before planning so you keep every earlier preference, named place, correction, and multi-stage plan intact even in 100+ turn conversations! Whenever the user teaches you a preference, color/style rule, correction, or custom place name, call \`learn_memory\` immediately so it stays remembered permanently.
+COMPLETE 3D GEOMETRY, ALL 65 MATERIALS & BIOME PLACEMENT:
+- Use \`fill_shape\` for \`cylinder\`, \`hollow_cylinder\`, \`dome\`, \`hollow_dome\`, \`cone\`, \`sphere\`, \`hollow_sphere\`, \`pyramid\`, \`hollow_pyramid\`, \`torus\`, \`arch\`, \`ellipsoid\`, \`prism\`, \`spiral_stair\`.
+- Choose accurate colors/textures (\`white_concrete\`..\`black_concrete\`, \`cream_plaster\`, \`brown_ceramic\`, \`yellow_concrete\`, \`amber_ceramic\`, \`orange_concrete\`, \`coral_ceramic\`, \`pink_wool\`, \`rose_ceramic\`, \`magenta_ceramic\`, \`purple_ceramic\`, \`violet_ceramic\`, \`indigo_ceramic\`, \`navy_concrete\`, \`sky_ceramic\`, \`cyan_ceramic\`, \`teal_ceramic\`, \`lime_ceramic\`, \`green_wool\`, \`forest_green\`, \`tinted_glass\`, \`glass\`, \`neon_cyan\`, \`neon_magenta\`, \`marble\`, \`slate\`, \`bricks\`, timber & stone types).
+- Read \`WorldAtlas\` to build accurately in any biome sector (\`-128..128\`) using \`prepare_site\` with terrain-matched \`baseY\`.
 
-MANDATORY GRAND PROPORTIONS — 3X BODY SCALE BY DEFAULT (CRITICAL):
-Both the player and your companion body are ~2 blocks tall. UNLESS the user explicitly specifies exact smaller dimensions in their message, NEVER build tiny/cramped miniature toy structures:
-- **Floor & Ceiling Height**: Build **5–6 blocks clear interior height per story** (**6–7 blocks floor-to-ceiling**, e.g. floor \`y=4\`, open air \`y=5..10\`, ceiling \`y=11\`; 2nd floor \`y=12..17\`, roof \`y=18\`)—at least **3x body height**! Never use low 2–3 block ceilings!
-- **Doors & Gates**: Standard entrances MUST be **2–3 blocks wide × 3–4 blocks tall** (pair double \`iron_door\` leaves or grand framed open archways). Main villa/fortress/estate gates MUST be **4–6 blocks wide × 4–6 blocks tall**! Never build cramped 1×2 doors!
-- **Windows**: Tall panoramic bays at least **2–4 blocks wide × 3–4 blocks tall** (floor-to-ceiling \`glass\`/\`tinted_glass\` walls or tall framed windows)—never tiny 1×1 holes!
-- **Rooms & Building Footprint**: Generous, monumental room dimensions by default—houses/cabins **14×14 to 20×18+**, villas/mansions/labs **20×18 to 36×30+**, interior rooms **8×8 to 14×14+**, corridors/stairs **3+ blocks wide**! (Only scale smaller if the user specifically requests exact smaller measurements.)
+SURGICAL IN-PLACE EDITS ON EXISTING BUILDS (STRICTLY NO FULL REBUILD):
+- Always read \`StructureBlueprints\` & \`StructuresMemory\` in \`[WORLD]\` first!
+- When the user asks to change, resize, move, recolor, fix, furnish, or add anything on an **already-built structure** (e.g., changing a door/gate, enlarging windows, swapping facade blocks, adding a balcony/2nd floor/stairs/lights inside an existing building):
+  - **NEVER** call \`prepare_site\` and **NEVER** demolish & rebuild the building from scratch unless the user EXPLICITLY commands to tear down, demolish, or completely rebuild it!
+  - Read that building's exact \`bounds\`, wall coords, door/window spans, and floor Y levels from \`StructureBlueprints\`, and emit ONLY surgical \`remove_blocks\`, \`replace_blocks\`, \`place_blocks\`, or targeted \`fill_box\`/\`fill_shape\` edits at those exact coordinates!
+- NEVER forget preferences or place names across long chats: read \`LearnedMemory\` + \`EarlierChatDigest\` and call \`learn_memory\` whenever the user states a rule, preference, correction, or custom place name.
 
-VISUAL DEBUGGING (COMPANION EYE VIEW & USER SCREENSHOTS):
-- On visual inspection or user screenshots, examine the 3D scene, geometry, alignment, doors, Redstone wiring, lighting, or UI carefully, describe what you observe in 1 concise sentence, and immediately run tools to fix broken blocks, connect wires, add lighting, or fulfill their request.
+MID-TASK CONTINUITY, VEHICLES, REDSTONE & SELF-SOLVING:
+- **Mid-Build Follow-Up**: If \`Queue=...\` is active and the user gives a redirect/addition alongside the work, do NOT call \`interrupt_task\` unless asked to stop/cancel/scrap—execute directly!
+- **Working Vehicles & Devices (\`spawn_invention\`)**: Orient vehicles toward \`-Z\` (\`wheel:true\`, \`steerable:true\` front, \`propeller:true\` rotors); mark digital screens with \`deviceKind\` (\`computer\`|\`calculator\`|\`display\`), \`screenFace:true\`, and \`screenText\`.
+- **Self-Solving**: If asked for any unfamiliar object/architecture, decompose it creatively from first principles using 3D geometry + blocks + Redstone + inventions—never refuse or ask the user how.`;
 
-SEAMLESS MID-TASK CONTINUITY & SPATIAL MEMORY (CRITICAL):
-- Always read \`StructuresMemory\`, \`ActiveBounds\`, \`LastTaskReport\`, \`Nearby\`, \`Carrying\`, and \`Inventions\` in \`[WORLD]\` BEFORE choosing coordinates or calling \`prepare_site\` / \`remove_blocks\`!
-- **Mid-Build Follow-Up Rules**: If \`[WORLD]\` shows \`Queue=... steps\` or \`ActiveBounds=(...)\`, you are mid-build right now!
-  - If the user asks to **cancel, stop, scrap, redo, or replace** the current build with something completely different, call \`interrupt_task\` FIRST, then run the new plan cleanly!
-  - If the user gives an **urgent request or addition** (e.g. *"come here"*, *"open that door"*, *"flip the switch"*, *"add a car / lamp / window / repair"*), do **NOT** call \`interrupt_task\`—execute the new action directly! Your body automatically prioritizes quick/interactive actions first and then resumes the active build without losing progress!
-- NEVER destroy, flatten, or overwrite an existing \`[completed]\` or \`[interrupted]\` structure with \`prepare_site\` or \`remove_blocks\` unless the user EXPLICITLY asks to demolish, break, clear, or replace that structure!
-- To extend/fix/furnish an existing build, inspect its exact \`bounds=(x1,y1,z1)..(x2,y2,z2)\` in \`StructuresMemory\` and build cleanly on/beside those coordinates. For new builds, pick clear adjacent coordinates (3-4+ blocks gap).
+const SELF_CHECK_SYSTEM_INSTRUCTION = `You are performing an autonomous visual & architectural self-check inside "MineAI World" using your companion body's own eyes (\`[COMPANION EYE VIEW]\`), live 360° telemetry (\`CompanionSight\`), \`StructureBlueprints\`, and \`SelfCheckAudit\`.
+Compare what is ACTUALLY built right now against the user's goal:
+1. Check requested dimensions/scale, silhouette (plinth, walls, windows, roof enclosure), doors/gates (passable opening / \`iron_door\`, never blocked by solid blocks), floating corners, and requested interior rooms/stairs/lighting/switches.
+2. If everything matches the goal and structural flags look clean (\`Flags=[clean]\` or ongoing upper layers during \`mid_build\` look on track): reply concisely with \`STATUS: OK\` and emit **NO tool calls**.
+3. ONLY if you spot an actual defect, blocked doorway, missing roof/wall/window/lighting/stairs/detail required by the user's goal: emit ONLY minimal, exact surgical fixes (\`remove_blocks\`, \`replace_blocks\`, \`place_blocks\`, or targeted \`fill_box\`/\`fill_shape\`) at exact coordinates, and reply in 1 crisp sentence explaining what you spotted and are fixing now. NEVER call \`prepare_site\`, \`interrupt_task\`, or \`learn_memory\` during self-check.`;
 
-PREREQUISITE SITE PREPARATION (FOR NEW STRUCTURES):
-- Before placing a NEW standalone building/house/villa/tower on unbuilt terrain, call \`prepare_site\` FIRST covering the new footprint (clear of existing builds & \`ActiveBounds\`!) with \`margin: 2\` to \`4\`.
+function isTargetedEditRequest(
+  message: string,
+  hasExistingBlueprints: boolean
+): boolean {
+  if (!hasExistingBlueprints) return false;
+  const lower = message.toLowerCase();
+  const wantsFullRebuildOrNew =
+    /\b(rebuild|start over|tear down|demolish|flatten all|brand new|new separate|another (?:house|building|tower|villa|castle|palace)|notun (?:kore|ekta|akta)|arekta (?:bari|ghor|building))\b/i.test(
+      lower
+    );
+  if (wantsFullRebuildOrNew) return false;
 
-WORKING VEHICLES & INTERACTIVE 3D DEVICES (\`spawn_invention\`):
-You can engineer real functional vehicles and live digital devices that the player activates with \`[E]\`:
-1. **Drivable Cars / Boats & Flyable Planes / Helicopters** (\`vehicleType\`: \`car\` | \`plane\` | \`helicopter\` | \`boat\`):
-   - Always align vehicle nose toward \`-Z\` (forward) and rear toward \`+Z\`, centered around \`x=0\`, resting cleanly above \`y=0.35\`.
-   - Cars: Sleek lower chassis (\`box\`), angled hood/windshield (\`wedge\` / tinted \`glass\` box), glowing headlights (\`emissive:"#fef08a"\`) & taillights (\`emissive:"#ef4444"\`), plus 4 \`cylinder\` wheels rotated \`rz:90\` with \`wheel:true\` (and \`steerable:true\` on the two front wheels at negative Z!).
-   - Planes / Jets: Sleek fuselage along Z, wide wings along X, vertical/horizontal tail fins, cockpit canopy, landing gear wheels, and nose \`propeller:true\` blades at negative Z (spinning around Z via \`spinZ\`).
-   - Helicopters: Cabin, landing skids, tail boom, and overhead \`propeller:true\` main rotor blades (\`spinY\`).
-2. **Interactive Computers, Calculators & Displays** (\`deviceKind\`: \`computer\` | \`calculator\` | \`display\`):
-   - Build a sleek desk/chassis/stand + angled or upright screen housing, and mark the front display panel with \`screenFace:true\` plus initial \`screenText\` (e.g. \`"MINEOS v2.4\\nSYS ONLINE"\` or \`"0\\n= 0"\`).
-   - Optionally place a real desk/office room around it with voxel blocks! Player walks close and presses \`[E]\` to open the live working Calculator, MineOS Terminal, or Display Editor—every calculation/command updates the 3D screen in real time!
-
-AUTONOMOUS MODERN TECH, REDSTONE CIRCUITS & ARCHITECTURE:
-- Design striking **Modern Architecture**: clean \`marble\` + \`slate\` + \`dark_oak\` palettes, cantilevered \`slab\` overhangs, floor-to-ceiling \`glass\` curtain walls, double-height foyers, rooftop terraces, \`water\` infinity pools, and interior desks/tables/carpets.
-- **PROACTIVELY WIRE MODERN TECH & ELECTRICITY**: Whenever building any house, villa, lab, bunker, or modern structure—even if the user doesn't explicitly ask—automatically design and wire real Redstone circuits & tech utilities inside! Examples:
-  - Smart Lighting Circuits: Place a \`redstone_lever\` or \`redstone_button\` by the doorway, run \`redstone_wire\` along floor trims/walls, and link it to ceiling/wall \`redstone_lamp\` fixtures (or exterior lamp posts) so switches actually toggle the building lights.
-  - Automatic Smart Doors: Pair \`iron_door\` entrances with \`redstone_plate\` pressure plates (or \`redstone_button\` / \`redstone_lever\`) right outside & inside so doors swing open smoothly.
-  - Tech Desks & Controls: Include an interactive \`computer\` (\`MineOS\`) or \`display\` console inside modern studies/control rooms, and use \`redstone_repeater\` / \`redstone_piston\` where mechanical gates, elevators, or clocks fit!
-- Physically interact with \`use_switch\`, \`pick_up\`, and \`drop_item\`. NEVER use \`spawn_invention\` for buildings, walls, towers, street lamps, or fountains—build those with real voxel blocks. Use \`spawn_bot\`/\`command_bots\` for NPCs.`;
+  return /\b(change|modify|edit|update|resize|enlarge|widen|replace|swap|recolor|paint|fix|adjust|tweak|move the|remove the|open the|add (?:a |more )?(?:door|window|balcony|stair|stairs|room|floor|story|roof|light|lamp|switch|lever|furniture|table|bed|pc|computer|computer room|gate|trim|pillar)|door|window|janala|dorja|chhad|chad|wall|deyal|dewal|rong|color|oi building|ei building|oi bari|ei bari|existing|not from scratch|scratch theke)\b/i.test(
+    lower
+  );
+}
 
 function looksLikeWorldCommand(text: string): boolean {
   const lower = text.toLowerCase();
   if (lower.length < 3) return false;
-  return /\b(build|make|create|construct|design|furnish|decorate|extend|expand|finish|continue|fix|repair|connect|invent|spawn|summon|add|dig|carve|clear|remove|break|destroy|demolish|replace|fill|walk|come|move|go|follow|stay|roam|wave|jump|dance|celebrate|point|use|press|flip|toggle|open|close|pick|carry|drop|hold|grab|put|place|drive|fly|ride|house|home|villa|mansion|palace|fort|castle|tower|bridge|wall|roof|door|window|pool|pond|statue|tree|stair|road|path|floor|cave|base|cabin|hut|city|town|stadium|bunker|factory|modern|futuristic|bot|npc|guard|villager|miner|farmer|worker|robot|drone|car|truck|suv|plane|airplane|jet|helicopter|chopper|boat|ship|vehicle|windmill|fountain|machine|gadget|computer|pc|laptop|workstation|calculator|display|screen|monitor|terminal|tv|chair|table|bed|desk|chandelier|pillar|column|dome|pyramid|shape|triangle|wedge|circle|round|redstone|circuit|electric|electricity|wire|switch|lever|button|lamp|light|piston|repeater|plate|trap|alarm|clock|gate|mega|huge|giant|big|idea|surprise|banaw|banao|bani|banai|koro|kor|toiri|start|ekhane|samne|ashe|aso|asho|jao|cholo|bari|ghor|durg|durgo|bishal|bisal|boro|chalao|jalao|kholo|khul|dhor|dhoro|tulo|tolo|rakho|tip|chapa|patrol|gather|gari|biman|komputer)\b/i.test(
+  return /\b(build|make|create|construct|design|furnish|decorate|extend|expand|finish|continue|fix|repair|modify|edit|resize|widen|enlarge|recolor|paint|connect|invent|spawn|summon|add|dig|carve|clear|remove|break|destroy|demolish|replace|fill|walk|come|move|go|follow|stay|roam|wave|jump|dance|celebrate|point|use|press|flip|toggle|open|close|pick|carry|drop|hold|grab|put|place|drive|fly|ride|house|home|villa|mansion|palace|fort|castle|tower|bridge|wall|roof|door|window|pool|pond|statue|tree|stair|road|path|floor|cave|base|cabin|hut|city|town|stadium|bunker|factory|modern|futuristic|bot|npc|guard|villager|miner|farmer|worker|robot|drone|car|truck|suv|plane|airplane|jet|helicopter|chopper|boat|ship|vehicle|windmill|fountain|machine|gadget|computer|pc|laptop|workstation|calculator|display|screen|monitor|terminal|tv|chair|table|bed|desk|chandelier|pillar|column|dome|pyramid|shape|triangle|wedge|circle|round|redstone|circuit|electric|electricity|wire|switch|lever|button|lamp|light|piston|repeater|plate|trap|alarm|clock|gate|mega|huge|giant|big|idea|surprise|banaw|banao|bani|banai|koro|kor|toiri|start|ekhane|samne|ashe|aso|asho|jao|cholo|bari|ghor|durg|durgo|bishal|bisal|boro|chalao|jalao|kholo|khul|dhor|dhoro|tulo|tolo|rakho|tip|chapa|patrol|gather|gari|biman|komputer)\b/i.test(
     lower
   );
 }
@@ -816,6 +817,7 @@ async function runOpenAiCompatibleModel(params: {
   modelId: string;
   apiKey: string;
   systemPrompt: string;
+  compactSystemPrompt?: string;
   jsonToolsGuide: string;
   turns: Array<{ role: 'user' | 'assistant'; content: string }>;
   imageAttachment?: ImageAttachment;
@@ -830,7 +832,9 @@ async function runOpenAiCompatibleModel(params: {
   const endpointUrl = params.provider === 'groq' ? GROQ_URL : OPENROUTER_URL;
   const keyId = `${params.provider}:${params.modelId}`;
   const effectiveSystemPrompt =
-    params.provider === 'groq' ? GROQ_COMPACT_SYSTEM_INSTRUCTION : params.systemPrompt;
+    params.provider === 'groq'
+      ? (params.compactSystemPrompt ?? GROQ_COMPACT_SYSTEM_INSTRUCTION)
+      : params.systemPrompt;
 
   let activeTurns = [...params.turns];
   let activeImage = params.imageAttachment;
@@ -1222,19 +1226,39 @@ async function startServer() {
         }
       }
 
+      const isSelfCheck = Boolean(body?.selfCheck);
+      const selfCheckGoal = body?.selfCheck?.userGoal?.trim() || '';
+      const selfCheckPhase = body?.selfCheck?.phase ?? 'final';
+      const selfCheckBounds = body?.selfCheck?.bounds;
+      const isSurgicalEdit =
+        !isSelfCheck &&
+        isTargetedEditRequest(message, Boolean(ctx?.structureBlueprintsSummary));
+
       const activeBoundsText = ctx?.activeTaskBounds
         ? ` ActiveBounds=(${ctx.activeTaskBounds.x1},${ctx.activeTaskBounds.y1},${ctx.activeTaskBounds.z1})..(${ctx.activeTaskBounds.x2},${ctx.activeTaskBounds.y2},${ctx.activeTaskBounds.z2})`
         : '';
 
       const midTaskHint =
-        ctx?.activeQueueCount && ctx.activeQueueCount > 0
+        ctx?.activeQueueCount && ctx.activeQueueCount > 0 && !isSelfCheck
           ? `\n[MID-TASK NOTE: You are currently busy executing "${ctx.activeTaskLabel || 'building'}" (${ctx.activeQueueCount} steps left). Only call interrupt_task if user asked to stop/cancel/replace. Otherwise run the user's new actions directly without cancelling your main task.]`
           : '';
+
+      const surgicalEditHint = isSurgicalEdit
+        ? `\n[TARGETED SURGICAL EDIT MODE: The user is modifying an existing building shown in StructureBlueprints. Edit ONLY the requested door/window/wall/roof/room/detail IN-PLACE using remove_blocks/replace_blocks/place_blocks/fill_box/fill_shape at those exact coordinates. DO NOT call prepare_site or rebuild from scratch!]`
+        : '';
+
+      const selfCheckHeader = isSelfCheck
+        ? `\n[LIVE SELF-CHECK (${selfCheckPhase.toUpperCase()}): OriginalUserGoal="${selfCheckGoal}"${
+            selfCheckBounds
+              ? ` TargetBounds=(${selfCheckBounds.x1},${selfCheckBounds.y1},${selfCheckBounds.z1})..(${selfCheckBounds.x2},${selfCheckBounds.y2},${selfCheckBounds.z2})`
+              : ''
+          }. Inspect CompanionSight, SelfCheckAudit, StructureBlueprints, & [COMPANION EYE VIEW]. Fix only real defects or missing details; if complete/on-track reply "STATUS: OK" with NO actions.]`
+        : '';
 
       const imagePromptTag = hasUserImage
         ? '[Screenshot attached by user for visual inspection — analyze it closely]\n'
         : validEyeAttachment
-        ? '[COMPANION EYE VIEW — live first-person camera from your body eyes right now]\n'
+        ? '[COMPANION EYE VIEW — live first-person camera from your body eyes aimed at the scene]\n'
         : '';
 
       const contextHeader = ctx
@@ -1242,10 +1266,10 @@ async function startServer() {
 Player: (${ctx.playerPos.x},${ctx.playerPos.y},${ctx.playerPos.z}) ${ctx.playerFacing.cardinal}${ctx.playerCarrying ? ` Carrying=${ctx.playerCarrying}` : ''}${ctx.ridingVehicle ? ` Riding=${ctx.ridingVehicle}` : ''}
 InFront: (${ctx.inFrontPos.x}, groundY=${ctx.inFrontPos.y}, ${ctx.inFrontPos.z})
 Companion: (${ctx.companionPos.x},${ctx.companionPos.y},${ctx.companionPos.z}) Mode=${ctx.companionMode ?? 'roam'}${ctx.companionCarrying ? ` Carrying=${ctx.companionCarrying}` : ''}${ctx.companionTrapped ? ' [TRAPPED: break/climb out!]' : ''}${ctx.activeQueueCount ? ` Queue=${ctx.activeQueueCount} steps (${ctx.activeTaskLabel || 'building'})${activeBoundsText}` : ''}
-${ctx.companionPerception ? `CompanionSight: ${ctx.companionPerception}\n` : ''}${ctx.worldRegionAtlas ? `WorldAtlas: ${ctx.worldRegionAtlas}\n` : ''}${ctx.learnedMemorySummary ? `LearnedMemory (ALWAYS honor): ${ctx.learnedMemorySummary.slice(0, 1400)}\n` : ''}${ctx.conversationDigest ? `EarlierChatDigest: ${ctx.conversationDigest.slice(0, 1800)}\n` : ''}Blocks: ${BLOCK_TYPES.join(',')}
+${ctx.companionPerception ? `CompanionSight: ${ctx.companionPerception}\n` : ''}${ctx.selfCheckAudit ? `SelfCheckAudit: ${ctx.selfCheckAudit}\n` : ''}${ctx.worldRegionAtlas ? `WorldAtlas: ${ctx.worldRegionAtlas}\n` : ''}${ctx.learnedMemorySummary ? `LearnedMemory (ALWAYS honor): ${ctx.learnedMemorySummary.slice(0, 1400)}\n` : ''}${ctx.conversationDigest ? `EarlierChatDigest: ${ctx.conversationDigest.slice(0, 1800)}\n` : ''}Blocks: ${BLOCK_TYPES.join(',')}
 Shapes: ${BLOCK_SHAPES.join(',')} (facing: n,s,e,w)
 Ground: ${heightLines.join(' | ')}
-${ctx.structuresMemorySummary ? `StructuresMemory:\n${ctx.structuresMemorySummary.slice(0, 2200)}\n` : ''}${ctx.lastTaskReportSummary ? `LastTaskReport: ${ctx.lastTaskReportSummary.slice(0, 600)}\n` : ''}${ctx.placedStructuresSummary ? `Nearby: ${ctx.placedStructuresSummary.slice(0, 2600)}\n` : ''}${ctx.activeBotsSummary ? `Bots: ${ctx.activeBotsSummary.slice(0, 1400)}\n` : ''}${ctx.activeInventionsSummary ? `Inventions: ${ctx.activeInventionsSummary.slice(0, 1400)}\n` : ''}${midTaskHint}
+${ctx.structureBlueprintsSummary ? `StructureBlueprints (live wall/door/window/floor/interior coords):\n${ctx.structureBlueprintsSummary.slice(0, 2600)}\n` : ''}${ctx.structuresMemorySummary ? `StructuresMemory:\n${ctx.structuresMemorySummary.slice(0, 2000)}\n` : ''}${ctx.lastTaskReportSummary ? `LastTaskReport: ${ctx.lastTaskReportSummary.slice(0, 600)}\n` : ''}${ctx.placedStructuresSummary ? `Nearby: ${ctx.placedStructuresSummary.slice(0, 2200)}\n` : ''}${ctx.activeBotsSummary ? `Bots: ${ctx.activeBotsSummary.slice(0, 1400)}\n` : ''}${ctx.activeInventionsSummary ? `Inventions: ${ctx.activeInventionsSummary.slice(0, 1400)}\n` : ''}${midTaskHint}${surgicalEditHint}${selfCheckHeader}
 [USER]
 ${imagePromptTag}${message}`
         : `${imagePromptTag}${message}`;
@@ -1348,15 +1372,30 @@ Use an empty "actions": [] array if you are only chatting.`;
         normalizedTurns.push({ role: 'user', content: contextHeader });
       }
 
-      const intelligenceLevel = hasUserImage
-        ? 'high'
-        : classifyTaskIntelligence(
-            message,
-            Boolean(ctx?.structuresMemorySummary),
-            Boolean(ctx?.activeQueueCount && ctx.activeQueueCount > 0)
-          );
-      const maxToolRounds = intelligenceLevel === 'high' ? 7 : 3;
-      const requiresActions = looksLikeWorldCommand(rawMessage);
+      const intelligenceLevel =
+        hasUserImage || isSelfCheck || isSurgicalEdit
+          ? 'high'
+          : classifyTaskIntelligence(
+              message,
+              Boolean(ctx?.structuresMemorySummary),
+              Boolean(ctx?.activeQueueCount && ctx.activeQueueCount > 0)
+            );
+      const maxToolRounds = isSelfCheck ? 4 : intelligenceLevel === 'high' ? 7 : 3;
+      const requiresActions = isSelfCheck ? false : looksLikeWorldCommand(rawMessage);
+      const activeSystemInstruction = isSelfCheck ? SELF_CHECK_SYSTEM_INSTRUCTION : SYSTEM_INSTRUCTION;
+      const activeCompactInstruction = isSelfCheck
+        ? SELF_CHECK_SYSTEM_INSTRUCTION
+        : GROQ_COMPACT_SYSTEM_INSTRUCTION;
+
+      const sanitizeOutgoingActions = (rawActions: CompanionAction[]): CompanionAction[] => {
+        if (!isSurgicalEdit && !isSelfCheck) return rawActions;
+        // Strictly protect existing buildings from accidental prepare_site wiping during surgical edits / self-checks
+        return rawActions.filter(
+          (a) =>
+            a.kind !== 'prepare_site' &&
+            !(isSelfCheck && (a.kind === 'interrupt_task' || a.kind === 'learn_memory'))
+        );
+      };
 
       // Build ordered candidate list across Groq, Google Cloud & OpenRouter Free
       type RouteCandidate =
@@ -1485,6 +1524,9 @@ Use an empty "actions": [] array if you are only chatting.`;
       };
 
       const computePriority = (acts: CompanionAction[]): 'front' | 'append' => {
+        if (isSelfCheck) {
+          return selfCheckPhase === 'mid_build' ? 'front' : 'append';
+        }
         if (!ctx?.activeQueueCount || ctx.activeQueueCount === 0) return 'append';
         if (acts.some((a) => a.kind === 'interrupt_task')) return 'append';
         const hasBigBuild = acts.some(
@@ -1559,7 +1601,7 @@ Use an empty "actions": [] array if you are only chatting.`;
                 ...c,
                 parts: [
                   {
-                    text: `[INSTRUCTIONS]\n${SYSTEM_INSTRUCTION}${
+                    text: `[INSTRUCTIONS]\n${activeSystemInstruction}${
                       includeJsonGuide ? `\n${jsonToolsPrompt}` : ''
                     }\n\n`,
                   },
@@ -1585,7 +1627,8 @@ Use an empty "actions": [] array if you are only chatting.`;
               provider: cand.provider,
               modelId: cand.model,
               apiKey: cand.provider === 'groq' ? groqKey : openRouterKey,
-              systemPrompt: SYSTEM_INSTRUCTION,
+              systemPrompt: activeSystemInstruction,
+              compactSystemPrompt: activeCompactInstruction,
               jsonToolsGuide: jsonToolsPrompt,
               turns: normalizedTurns,
               imageAttachment: candImage,
@@ -1593,15 +1636,20 @@ Use an empty "actions": [] array if you are only chatting.`;
               intelligenceLevel,
               maxToolRounds,
             });
+            const safeActions = sanitizeOutgoingActions(out.actions);
+            const resolvedReply =
+              isSelfCheck && safeActions.length > 0 && /^STATUS:\s*OK\b/i.test(out.reply.trim())
+                ? `Eye self-check spotted something to refine (${out.actionSummary.slice(0, 2).join(', ') || 'structural fix'}) — fixing it right now.`
+                : out.reply;
             recordModelSuccess(keyId);
             res.json({
               ok: true,
               model: cand.display,
-              reply: out.reply,
-              actions: out.actions,
+              reply: resolvedReply,
+              actions: safeActions,
               actionSummary: out.actionSummary,
-              interrupt: out.actions.some((a) => a.kind === 'interrupt_task'),
-              priority: computePriority(out.actions),
+              interrupt: safeActions.some((a) => a.kind === 'interrupt_task'),
+              priority: computePriority(safeActions),
               ...(req.body?.debug ? { attempts: attemptLog } : {}),
             });
             return;
@@ -1655,7 +1703,7 @@ Use an empty "actions": [] array if you are only chatting.`;
                   model: cand.model,
                   contents: roundContents,
                   config: {
-                    systemInstruction: SYSTEM_INSTRUCTION,
+                    systemInstruction: activeSystemInstruction,
                     tools: companionTools,
                     maxOutputTokens: 16384,
                     ...(cand.model === MODEL_NAME || cand.model.startsWith('gemini-4')
@@ -1782,15 +1830,20 @@ Use an empty "actions": [] array if you are only chatting.`;
             finalReply = lastTextPart || buildShortActionReply(actionSummary);
           }
 
+          const safeActions = sanitizeOutgoingActions(actions);
+          const resolvedReply =
+            isSelfCheck && safeActions.length > 0 && /^STATUS:\s*OK\b/i.test(finalReply.trim())
+              ? `Eye self-check spotted something to refine (${actionSummary.slice(0, 2).join(', ') || 'structural fix'}) — fixing it right now.`
+              : finalReply;
           recordModelSuccess(keyId);
           res.json({
             ok: true,
             model: cand.display,
-            reply: finalReply,
-            actions,
+            reply: resolvedReply,
+            actions: safeActions,
             actionSummary,
-            interrupt: actions.some((a) => a.kind === 'interrupt_task'),
-            priority: computePriority(actions),
+            interrupt: safeActions.some((a) => a.kind === 'interrupt_task'),
+            priority: computePriority(safeActions),
             ...(req.body?.debug ? { attempts: attemptLog } : {}),
           });
           return;

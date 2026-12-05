@@ -1066,11 +1066,51 @@ export class VoxelWorld {
     const idx = this.structureMemory.findIndex((s) => s.id === entry.id);
     if (idx >= 0) {
       this.structureMemory[idx] = entry;
-    } else {
-      this.structureMemory.push(entry);
-      if (this.structureMemory.length > 24) {
-        this.structureMemory.shift();
+      return;
+    }
+
+    // If this task modifies/extends an existing structure (high XZ overlap or mostly inside parent),
+    // merge bounds & materials into the existing building so surgical edits preserve its original identity & full blueprint!
+    const eArea = Math.max(1, (entry.x2 - entry.x1 + 1) * (entry.z2 - entry.z1 + 1));
+    let overlapParent: StructureMemoryEntry | null = null;
+    for (let i = this.structureMemory.length - 1; i >= 0; i--) {
+      const s = this.structureMemory[i];
+      const ox1 = Math.max(s.x1 - 1, entry.x1);
+      const ox2 = Math.min(s.x2 + 1, entry.x2);
+      const oz1 = Math.max(s.z1 - 1, entry.z1);
+      const oz2 = Math.min(s.z2 + 1, entry.z2);
+      const oy1 = Math.max(s.y1 - 1, entry.y1);
+      const oy2 = Math.min(s.y2 + 2, entry.y2);
+      if (ox2 >= ox1 && oz2 >= oz1 && oy2 >= oy1) {
+        const overlapArea = (ox2 - ox1 + 1) * (oz2 - oz1 + 1);
+        const sArea = Math.max(1, (s.x2 - s.x1 + 1) * (s.z2 - s.z1 + 1));
+        if (overlapArea / eArea >= 0.55 || overlapArea / sArea >= 0.65) {
+          overlapParent = s;
+          break;
+        }
       }
+    }
+
+    if (overlapParent && entry.blocksPlaced <= Math.max(450, overlapParent.blocksPlaced * 0.65)) {
+      overlapParent.x1 = Math.min(overlapParent.x1, entry.x1);
+      overlapParent.y1 = Math.min(overlapParent.y1, entry.y1);
+      overlapParent.z1 = Math.min(overlapParent.z1, entry.z1);
+      overlapParent.x2 = Math.max(overlapParent.x2, entry.x2);
+      overlapParent.y2 = Math.max(overlapParent.y2, entry.y2);
+      overlapParent.z2 = Math.max(overlapParent.z2, entry.z2);
+      overlapParent.blocksPlaced += entry.blocksPlaced;
+      overlapParent.totalPlanned = Math.max(overlapParent.totalPlanned, overlapParent.blocksPlaced);
+      for (const [m, c] of Object.entries(entry.materials)) {
+        overlapParent.materials[m] = (overlapParent.materials[m] ?? 0) + c;
+      }
+      if (entry.status === 'completed') overlapParent.status = 'completed';
+      overlapParent.updatedAt = entry.updatedAt;
+      return;
+    }
+
+    this.structureMemory.push(entry);
+    if (this.structureMemory.length > 24) {
+      this.structureMemory.shift();
     }
   }
 
@@ -1087,6 +1127,303 @@ export class VoxelWorld {
         return `- "${s.name}" [${s.status}, ${s.blocksPlaced}/${s.totalPlanned} blocks] bounds=(${s.x1},${s.y1},${s.z1})..(${s.x2},${s.y2},${s.z2}) mats=[${mats}]`;
       })
       .join('\n');
+  }
+
+  public inspectStructureBlueprint(s: StructureMemoryEntry): string {
+    const x1 = Math.max(WORLD_MIN_XZ, Math.min(s.x1, s.x2));
+    const x2 = Math.min(WORLD_MAX_XZ, Math.max(s.x1, s.x2));
+    const y1 = Math.max(1, Math.min(s.y1, s.y2));
+    const y2 = Math.min(WORLD_MAX_Y, Math.max(s.y1, s.y2));
+    const z1 = Math.max(WORLD_MIN_XZ, Math.min(s.z1, s.z2));
+    const z2 = Math.min(WORLD_MAX_XZ, Math.max(s.z1, s.z2));
+
+    const w = x2 - x1 + 1;
+    const h = y2 - y1 + 1;
+    const d = z2 - z1 + 1;
+    const footprint = Math.max(1, w * d);
+    // Stride sampling for ultra-massive structures (>45k cells) so inspection stays instant (<2ms)
+    const stepXZ = footprint > 2500 ? 2 : 1;
+
+    const floorYs: number[] = [];
+    const stairLocs: string[] = [];
+    const interiorTech: string[] = [];
+    const layerTopTypes = new Map<number, string>();
+
+    for (let y = y1; y <= y2; y++) {
+      let solidCount = 0;
+      let sampleCount = 0;
+      const matCounts = new Map<string, number>();
+
+      for (let x = x1; x <= x2; x += stepXZ) {
+        for (let z = z1; z <= z2; z += stepXZ) {
+          sampleCount++;
+          const blk = this.getBlock(x, y, z);
+          if (!blk) continue;
+          solidCount++;
+          matCounts.set(blk.type, (matCounts.get(blk.type) ?? 0) + 1);
+
+          const isInterior = x > x1 && x < x2 && z > z1 && z < z2;
+          if (isInterior) {
+            if (blk.shape === 'wedge' && stairLocs.length < 4) {
+              stairLocs.push(`(${x},${y},${z})`);
+            }
+            if (
+              (blk.type === 'redstone_lever' ||
+                blk.type === 'redstone_button' ||
+                blk.type === 'redstone_plate' ||
+                blk.type === 'redstone_lamp' ||
+                blk.type === 'iron_door' ||
+                blk.type === 'glowstone' ||
+                blk.type === 'lantern') &&
+              interiorTech.length < 8
+            ) {
+              interiorTech.push(`${blk.type}@(${x},${y},${z})`);
+            }
+          }
+        }
+      }
+
+      if (sampleCount > 0 && solidCount / sampleCount >= 0.34) {
+        floorYs.push(y);
+      }
+      if (matCounts.size > 0) {
+        const dominant = [...matCounts.entries()].sort((a, b) => b[1] - a[1])[0][0];
+        layerTopTypes.set(y, dominant);
+      }
+    }
+
+    const inspectWall = (label: string, fixedIsZ: boolean, fixedCoord: number, start: number, end: number) => {
+      const mats = new Map<string, number>();
+      const doors: string[] = [];
+      const windows: string[] = [];
+      let doorRunStart: number | null = null;
+      let winRunStart: number | null = null;
+      const wallLowY = Math.min(y2, y1 + 1);
+      const wallMidY = Math.min(y2, y1 + 2);
+
+      for (let c = start; c <= end; c++) {
+        const bx = fixedIsZ ? c : fixedCoord;
+        const bz = fixedIsZ ? fixedCoord : c;
+        let colDoor = false;
+        let colWin = false;
+
+        for (let y = y1; y <= y2; y++) {
+          const b = this.getBlock(bx, y, bz);
+          if (b) {
+            mats.set(b.type, (mats.get(b.type) ?? 0) + 1);
+            if (b.type === 'iron_door' && y >= wallLowY && y <= wallLowY + 3) {
+              colDoor = true;
+            }
+            if ((b.type === 'glass' || b.type === 'tinted_glass') && y >= wallLowY && y <= wallLowY + 4) {
+              colWin = true;
+            }
+          }
+        }
+
+        if (!colDoor && wallLowY + 1 <= y2) {
+          const b1 = this.getBlock(bx, wallLowY, bz);
+          const b2 = this.getBlock(bx, wallMidY, bz);
+          const b0 = this.getBlock(bx, y1, bz);
+          if (!b1 && !b2 && b0) {
+            colDoor = true;
+          }
+        }
+
+        if (colDoor) {
+          if (doorRunStart === null) doorRunStart = c;
+        } else if (doorRunStart !== null) {
+          const span =
+            doorRunStart === c - 1
+              ? fixedIsZ
+                ? `(${doorRunStart},${wallLowY},${fixedCoord})`
+                : `(${fixedCoord},${wallLowY},${doorRunStart})`
+              : fixedIsZ
+              ? `x=${doorRunStart}..${c - 1}@z=${fixedCoord},y=${wallLowY}`
+              : `z=${doorRunStart}..${c - 1}@x=${fixedCoord},y=${wallLowY}`;
+          doors.push(span);
+          doorRunStart = null;
+        }
+
+        if (colWin) {
+          if (winRunStart === null) winRunStart = c;
+        } else if (winRunStart !== null) {
+          const span = fixedIsZ
+            ? `x=${winRunStart}..${c - 1}@z=${fixedCoord}`
+            : `z=${winRunStart}..${c - 1}@x=${fixedCoord}`;
+          windows.push(span);
+          winRunStart = null;
+        }
+      }
+      if (doorRunStart !== null) {
+        doors.push(
+          fixedIsZ
+            ? `x=${doorRunStart}..${end}@z=${fixedCoord},y=${wallLowY}`
+            : `z=${doorRunStart}..${end}@x=${fixedCoord},y=${wallLowY}`
+        );
+      }
+      if (winRunStart !== null) {
+        windows.push(
+          fixedIsZ
+            ? `x=${winRunStart}..${end}@z=${fixedCoord}`
+            : `z=${winRunStart}..${end}@x=${fixedCoord}`
+        );
+      }
+
+      const topMat = [...mats.entries()]
+        .filter(([m]) => m !== 'glass' && m !== 'tinted_glass' && m !== 'iron_door')
+        .sort((a, b) => b[1] - a[1])[0]?.[0];
+      const parts: string[] = [];
+      if (topMat) parts.push(topMat);
+      if (doors.length > 0) parts.push(`doors[${doors.slice(0, 2).join(',')}]`);
+      if (windows.length > 0) parts.push(`win[${windows.slice(0, 2).join(',')}]`);
+      return `${label}:${parts.join(' ') || 'open'}`;
+    };
+
+    const walls = [
+      inspectWall(`N(z=${z1})`, true, z1, x1, x2),
+      inspectWall(`S(z=${z2})`, true, z2, x1, x2),
+      inspectWall(`W(x=${x1})`, false, x1, z1, z2),
+      inspectWall(`E(x=${x2})`, false, x2, z1, z2),
+    ];
+
+    const roofMat = layerTopTypes.get(y2) ?? layerTopTypes.get(Math.max(y1, y2 - 1)) ?? 'mixed';
+    return `"${s.name}" ${w}x${h}x${d} (${x1},${y1},${z1})..(${x2},${y2},${z2}) | FloorsY=[${floorYs.join(',') || y1}] Roof=y${y2}(${roofMat}) | ${walls.join(' ; ')}${stairLocs.length ? ` | Stairs=[${stairLocs.join(',')}]` : ''}${interiorTech.length ? ` | InteriorFixtures=[${interiorTech.join(', ')}]` : ''}`;
+  }
+
+  public getStructureBlueprintsSummary(): string {
+    if (this.structureMemory.length === 0) return '';
+    const recent = this.structureMemory.slice(-6);
+    const lines = recent.map((s) => `- ${this.inspectStructureBlueprint(s)}`);
+    let joined = lines.join('\n');
+    if (joined.length > 2600) {
+      joined = joined.slice(0, 2580) + '…';
+    }
+    return joined;
+  }
+
+  public auditStructureArea(
+    rx1: number,
+    ry1: number,
+    rz1: number,
+    rx2: number,
+    ry2: number,
+    rz2: number
+  ): string {
+    const x1 = Math.max(WORLD_MIN_XZ, Math.min(rx1, rx2));
+    const x2 = Math.min(WORLD_MAX_XZ, Math.max(rx1, rx2));
+    const y1 = Math.max(1, Math.min(ry1, ry2));
+    const y2 = Math.min(WORLD_MAX_Y, Math.max(ry1, ry2));
+    const z1 = Math.max(WORLD_MIN_XZ, Math.min(rz1, rz2));
+    const z2 = Math.min(WORLD_MAX_XZ, Math.max(rz1, rz2));
+
+    const w = x2 - x1 + 1;
+    const h = y2 - y1 + 1;
+    const d = z2 - z1 + 1;
+    const area = Math.max(1, w * d);
+    const stepXZ = area > 2500 ? 2 : 1;
+
+    let solidBlocks = 0;
+    let glassBlocks = 0;
+    let lightsCount = 0;
+    let switchesCount = 0;
+    let ironDoorCount = 0;
+    let groundDoorAirCols = 0;
+
+    let interiorSampleCols = 0;
+    let roofCoveredCols = 0;
+    let totalClearHeights = 0;
+    let floatingCorners = 0;
+
+    const corners: Array<[number, number]> = [
+      [x1, z1],
+      [x2, z1],
+      [x1, z2],
+      [x2, z2],
+    ];
+    for (const [cx, cz] of corners) {
+      const below = y1 > 1 ? this.getBlock(cx, y1 - 1, cz) : null;
+      const base = this.getBlock(cx, y1, cz);
+      if (base && !below && y1 > 2) {
+        floatingCorners++;
+      }
+    }
+
+    for (let x = x1; x <= x2; x += stepXZ) {
+      for (let z = z1; z <= z2; z += stepXZ) {
+        const isEdge = x === x1 || x === x2 || z === z1 || z === z2;
+        let colTopSolid = -1;
+        let maxAirSpan = 0;
+        let curAirSpan = 0;
+
+        for (let y = y1; y <= y2; y++) {
+          const blk = this.getBlock(x, y, z);
+          if (blk) {
+            solidBlocks++;
+            colTopSolid = y;
+            if (curAirSpan > maxAirSpan) maxAirSpan = curAirSpan;
+            curAirSpan = 0;
+            if (blk.type === 'glass' || blk.type === 'tinted_glass') glassBlocks++;
+            if (
+              blk.type === 'redstone_lamp' ||
+              blk.type === 'lantern' ||
+              blk.type === 'glowstone' ||
+              blk.type === 'neon_cyan' ||
+              blk.type === 'neon_magenta'
+            ) {
+              lightsCount++;
+            }
+            if (
+              blk.type === 'redstone_lever' ||
+              blk.type === 'redstone_button' ||
+              blk.type === 'redstone_plate'
+            ) {
+              switchesCount++;
+            }
+            if (blk.type === 'iron_door') ironDoorCount++;
+          } else {
+            curAirSpan++;
+          }
+        }
+        if (curAirSpan > maxAirSpan) maxAirSpan = curAirSpan;
+
+        if (!isEdge) {
+          interiorSampleCols++;
+          if (colTopSolid >= Math.max(y1 + 2, y2 - 2)) {
+            roofCoveredCols++;
+          }
+          totalClearHeights += maxAirSpan;
+        } else if (y1 + 2 <= y2) {
+          const b1 = this.getBlock(x, y1 + 1, z);
+          const b2 = this.getBlock(x, y1 + 2, z);
+          const b0 = this.getBlock(x, y1, z);
+          if (!b1 && !b2 && b0) {
+            groundDoorAirCols++;
+          }
+        }
+      }
+    }
+
+    const roofCoveragePct =
+      interiorSampleCols > 0 ? Math.round((roofCoveredCols / interiorSampleCols) * 100) : 100;
+    const avgClearH =
+      interiorSampleCols > 0 ? (totalClearHeights / interiorSampleCols).toFixed(1) : '0';
+
+    const warnings: string[] = [];
+    if (solidBlocks < 12) warnings.push('almost_empty_area');
+    if (w >= 6 && d >= 6 && ironDoorCount === 0 && groundDoorAirCols === 0) {
+      warnings.push('no_passable_ground_doorway_detected');
+    }
+    if (h >= 5 && w >= 6 && d >= 6 && roofCoveragePct < 35) {
+      warnings.push(`low_roof_coverage(${roofCoveragePct}%)`);
+    }
+    if (h >= 6 && w >= 7 && d >= 7 && lightsCount === 0) {
+      warnings.push('no_interior_or_exterior_lighting');
+    }
+    if (floatingCorners > 0) {
+      warnings.push(`floating_corners(${floatingCorners})`);
+    }
+
+    return `Zone=(${x1},${y1},${z1})..(${x2},${y2},${z2}) [${w}x${h}x${d}] | SolidSample=${solidBlocks} Glass=${glassBlocks} Lights=${lightsCount} Switches=${switchesCount} DoorOpenings=${ironDoorCount > 0 ? `${ironDoorCount}ironDoors` : `${groundDoorAirCols}airCols`} | RoofCover=${roofCoveragePct}% AvgClearHeight=${avgClearH} | Flags=[${warnings.join(', ') || 'clean'}]`;
   }
 
   public getWorldAtlasSummary(playerX: number, playerZ: number): string {

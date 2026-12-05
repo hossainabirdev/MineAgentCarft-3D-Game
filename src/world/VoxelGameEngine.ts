@@ -71,6 +71,13 @@ export interface EngineCallbacks {
   onShapeChange?: (shape: BlockShape, facing: BlockFacing) => void;
   onToolModeChange?: (mode: ToolMode) => void;
   onTaskReport?: (report: TaskExecutionReport) => void;
+  onMidBuildCheckpoint?: (info: {
+    label: string;
+    progress: number;
+    placed: number;
+    total: number;
+    bounds?: { x1: number; y1: number; z1: number; x2: number; y2: number; z2: number };
+  }) => void;
   onLearnMemory?: (
     fact: string,
     category?: 'preference' | 'style' | 'correction' | 'location'
@@ -463,6 +470,9 @@ export class VoxelGameEngine {
         : '';
       this.lastTaskReportSummary = `[${report.status}] "${report.label}": placed=${report.blocksPlaced}, removed=${report.blocksRemoved}, replaced=${report.blocksReplaced}${mats ? `, mats=[${mats}]` : ''}${b ? `, ${b}` : ''}${report.spawned.length ? `, spawned=[${report.spawned.join(',')}]` : ''}${report.interactions.length ? `, actions=[${report.interactions.join(',')}]` : ''}`;
       this.callbacks.onTaskReport?.(report);
+    };
+    this.companion.onMidBuildCheckpoint = (info) => {
+      this.callbacks.onMidBuildCheckpoint?.(info);
     };
     this.companion.onLearnMemory = (fact, category) => {
       this.callbacks.onLearnMemory?.(fact, category);
@@ -1134,6 +1144,24 @@ export class VoxelGameEngine {
     }
   }
 
+  public captureEyeLookingAt(x: number, y: number, z: number): ImageAttachment | null {
+    this.companion.setTempEyeTarget(x, y, z, 1500);
+    const img = this.captureCompanionEyeImage();
+    this.companion.setTempEyeTarget(x, y, z, 0);
+    return img;
+  }
+
+  public auditZone(
+    x1: number,
+    y1: number,
+    z1: number,
+    x2: number,
+    y2: number,
+    z2: number
+  ): string {
+    return this.world.auditStructureArea(x1, y1, z1, x2, y2, z2);
+  }
+
   public getWorldContextSnapshot(): WorldContextSnapshot {
     const px = Math.round(this.playerPos.x);
     const py = Math.round(this.playerPos.y);
@@ -1153,6 +1181,7 @@ export class VoxelGameEngine {
 
     const groundHeightGrid = this.world.getGroundHeightGrid(frontX, frontZ, 4);
     const queueInfo = this.companion.getQueueSummary();
+    const blueprints = this.world.getStructureBlueprintsSummary();
 
     return {
       playerPos: { x: px, y: py, z: pz },
@@ -1169,6 +1198,7 @@ export class VoxelGameEngine {
       worldRegionAtlas: this.world.getWorldAtlasSummary(px, pz),
       placedStructuresSummary: this.world.getPlacedStructuresSummary(),
       structuresMemorySummary: this.world.getStructuresMemorySummary(),
+      ...(blueprints ? { structureBlueprintsSummary: blueprints } : {}),
       lastTaskReportSummary: this.lastTaskReportSummary || undefined,
       companionCarrying: this.companion.getCarriedLabel(),
       playerCarrying: this.getPlayerCarriedLabel(),

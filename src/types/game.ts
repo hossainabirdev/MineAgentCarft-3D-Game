@@ -269,6 +269,7 @@ export interface GameSettings {
   volume: number;
   companionBuildSpeed: number;
   autoReportTasks: boolean;
+  autoSelfCheck: boolean;
   showNametag: boolean;
   touchControls: 'auto' | 'on' | 'off';
 }
@@ -287,6 +288,7 @@ export const DEFAULT_GAME_SETTINGS: GameSettings = {
   volume: 0.85,
   companionBuildSpeed: 1.0,
   autoReportTasks: true,
+  autoSelfCheck: true,
   showNametag: true,
   touchControls: 'auto',
 };
@@ -529,6 +531,8 @@ export interface WorldContextSnapshot {
   groundHeightGrid: Array<{ x: number; z: number; y: number }>;
   placedStructuresSummary: string;
   structuresMemorySummary?: string;
+  structureBlueprintsSummary?: string;
+  selfCheckAudit?: string;
   lastTaskReportSummary?: string;
   companionCarrying?: string | null;
   playerCarrying?: string | null;
@@ -707,6 +711,11 @@ export interface CompanionChatRequest {
   modelPreference?: ModelPreference;
   imageAttachment?: ImageAttachment;
   companionEyeAttachment?: ImageAttachment;
+  selfCheck?: {
+    userGoal: string;
+    phase: 'mid_build' | 'final';
+    bounds?: { x1: number; y1: number; z1: number; x2: number; y2: number; z2: number };
+  };
 }
 
 export interface CompanionChatResponse {
