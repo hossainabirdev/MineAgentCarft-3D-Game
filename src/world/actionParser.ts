@@ -480,15 +480,23 @@ export function parseFunctionCallToActions(
         ? (rawRole as BotRole)
         : 'villager';
       const x = clampInt(args.x, WORLD_MIN_XZ + 2, WORLD_MAX_XZ - 2, 0);
+      const y =
+        args.y !== undefined ? clampInt(args.y, 1, WORLD_MAX_Y - 2, WORLD_BASE_SURFACE_Y) : undefined;
       const z = clampInt(args.z, WORLD_MIN_XZ + 2, WORLD_MAX_XZ - 2, 0);
       const color =
         typeof args.color === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(args.color.trim())
           ? args.color.trim()
           : undefined;
-      const task = typeof args.task === 'string' ? args.task.slice(0, 60) : undefined;
+      const task = typeof args.task === 'string' && args.task.trim() ? args.task.trim().slice(0, 120) : undefined;
+      const radius =
+        args.radius !== undefined ? clampInt(args.radius, 2, 24, 8) : undefined;
+      const blockType =
+        typeof args.blockType === 'string' && (BLOCK_TYPES as readonly string[]).includes(args.blockType)
+          ? (args.blockType as BlockType)
+          : undefined;
       return {
-        actions: [{ kind: 'spawn_bot', name: nameStr, role, x, z, color, task }],
-        summary: `Spawned ${role} bot "${nameStr}" at (${x}, ${z})`,
+        actions: [{ kind: 'spawn_bot', name: nameStr, role, x, y, z, color, task, radius, blockType }],
+        summary: `Spawned ${role} bot "${nameStr}" at (${x}, ${z})${task ? ` [${task}]` : ''}`,
       };
     }
 
@@ -504,11 +512,25 @@ export function parseFunctionCallToActions(
           : undefined;
       const x =
         args.x !== undefined ? clampInt(args.x, WORLD_MIN_XZ + 2, WORLD_MAX_XZ - 2, 0) : undefined;
+      const y =
+        args.y !== undefined ? clampInt(args.y, 1, WORLD_MAX_Y - 2, WORLD_BASE_SURFACE_Y) : undefined;
       const z =
         args.z !== undefined ? clampInt(args.z, WORLD_MIN_XZ + 2, WORLD_MAX_XZ - 2, 0) : undefined;
+      const task = typeof args.task === 'string' && args.task.trim() ? args.task.trim().slice(0, 120) : undefined;
+      const radius =
+        args.radius !== undefined ? clampInt(args.radius, 2, 24, 8) : undefined;
+      const validRoles: BotRole[] = ['guard', 'builder', 'miner', 'farmer', 'villager'];
+      const role =
+        typeof args.role === 'string' && validRoles.includes(args.role as BotRole)
+          ? (args.role as BotRole)
+          : undefined;
+      const blockType =
+        typeof args.blockType === 'string' && (BLOCK_TYPES as readonly string[]).includes(args.blockType)
+          ? (args.blockType as BlockType)
+          : undefined;
       return {
-        actions: [{ kind: 'command_bots', command, targetName, x, z }],
-        summary: `Ordered bots: ${command}${targetName ? ` (${targetName})` : ''}`,
+        actions: [{ kind: 'command_bots', command, targetName, x, y, z, task, radius, role, blockType }],
+        summary: `Ordered bots: ${command}${targetName ? ` (${targetName})` : ''}${task ? ` -> "${task}"` : ''}${x !== undefined && z !== undefined ? ` @ (${x},${z})` : ''}`,
       };
     }
 

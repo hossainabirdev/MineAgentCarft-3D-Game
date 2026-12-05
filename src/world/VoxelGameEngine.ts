@@ -495,6 +495,21 @@ export class VoxelGameEngine {
     this.bots = new BotManager(this.scene);
     this.bots.extraCollidesAt = (px, py, pz, r, h) =>
       this.inventions.collidesWithCapsule(px, py, pz, r, h);
+    this.bots.onBlockEffect = (x, y, z, color, count = 5) => {
+      this.spawnBlockParticles(x, y, z, color, count);
+    };
+    this.bots.onPlaySound = (kind, x, y, z) => {
+      if (Math.hypot(x - this.playerPos.x, y - this.playerPos.y, z - this.playerPos.z) > 26) {
+        return;
+      }
+      if (kind === 'place') soundEngine.playPlace(0.08);
+      else if (kind === 'break') soundEngine.playBreak();
+      else if (kind === 'splash') soundEngine.playSplash();
+      else if (kind === 'ignite') soundEngine.playIgnite();
+    };
+    this.bots.onUseBlock = (x, y, z) => {
+      this.interactRedstoneWithLabel(x, y, z);
+    };
 
     this.buildClouds();
 
@@ -628,10 +643,12 @@ export class VoxelGameEngine {
       this.inventions.spawnInvention(act, this.world);
     };
     this.companion.onSpawnBot = (act) => {
-      this.bots.spawnBot(act, this.world);
+      const bot = this.bots.spawnBot(act, this.world);
+      return `bot:${bot.name}(${bot.role}/${bot.skill})`;
     };
     this.companion.onCommandBots = (act) => {
-      this.bots.commandBots(act);
+      const affected = this.bots.commandBots(act, this.world);
+      return `bots:${act.command}(${affected}${act.targetName ? `:${act.targetName}` : ''}${act.task ? `:${act.task}` : ''})`;
     };
     this.companion.onBuildComplete = (label, x, y, z) => {
       this.world.registerLandmark(label, x, y, z, label);

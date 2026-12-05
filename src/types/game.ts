@@ -358,7 +358,18 @@ export interface SerializedWorldState {
     screenText?: string;
     parts: InventionPart[];
   }>;
-  bots: Array<{ name: string; role: BotRole; x: number; z: number; color?: string; task?: string }>;
+  bots: Array<{
+    name: string;
+    role: BotRole;
+    x: number;
+    y?: number;
+    z: number;
+    color?: string;
+    task?: string;
+    radius?: number;
+    blockType?: BlockType;
+    mode?: 'patrol' | 'work' | 'follow' | 'gather';
+  }>;
 }
 
 export interface WorldSaveSlotMeta {
@@ -510,16 +521,24 @@ export type CompanionAction =
       name: string;
       role: BotRole;
       x: number;
+      y?: number;
       z: number;
       color?: string;
       task?: string;
+      radius?: number;
+      blockType?: BlockType;
     }
   | {
       kind: 'command_bots';
       command: 'follow' | 'patrol' | 'work' | 'gather' | 'remove_all';
       targetName?: string;
       x?: number;
+      y?: number;
       z?: number;
+      task?: string;
+      radius?: number;
+      role?: BotRole;
+      blockType?: BlockType;
     }
   | {
       kind: 'use_switch';

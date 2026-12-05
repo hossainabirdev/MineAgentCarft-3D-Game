@@ -293,8 +293,10 @@ export class CompanionActor {
     z: number
   ) => void;
   public onSpawnInvention?: (action: Extract<CompanionAction, { kind: 'spawn_invention' }>) => void;
-  public onSpawnBot?: (action: Extract<CompanionAction, { kind: 'spawn_bot' }>) => void;
-  public onCommandBots?: (action: Extract<CompanionAction, { kind: 'command_bots' }>) => void;
+  public onSpawnBot?: (action: Extract<CompanionAction, { kind: 'spawn_bot' }>) => string | void;
+  public onCommandBots?: (
+    action: Extract<CompanionAction, { kind: 'command_bots' }>
+  ) => string | void;
   public onBuildComplete?: (label: string, x: number, y: number, z: number) => void;
   public onMidBuildCheckpoint?: (info: {
     label: string;
@@ -3059,18 +3061,36 @@ export class CompanionActor {
           this.onBlockEffect?.(tx, world.getSurfaceY(tx, tz) + 1, tz, '#38bdf8');
           this.triggerGesture('point', tx, tz);
         } else {
-          this.onSpawnBot?.(headStep.action);
-          this.taskSpawned.push(`bot:${headStep.action.name}(${headStep.action.role})`);
-          this.onBlockEffect?.(tx, world.getSurfaceY(tx, tz) + 1, tz, '#34d399');
+          const spawnedLabel = this.onSpawnBot?.(headStep.action);
+          this.taskSpawned.push(
+            spawnedLabel || `bot:${headStep.action.name}(${headStep.action.role})`
+          );
+          const fxY =
+            headStep.action.y !== undefined ? headStep.action.y + 1 : world.getSurfaceY(tx, tz) + 1;
+          this.onBlockEffect?.(tx, fxY, tz, '#34d399');
           this.triggerGesture('nod');
         }
         soundEngine.playChime();
       }
     } else if (headStep.kind === 'command_bots') {
       this.queue.shift();
-      this.onCommandBots?.(headStep.action);
-      this.taskInteractions.push(`bots:${headStep.action.command}`);
+      if (headStep.action.x !== undefined && headStep.action.z !== undefined) {
+        const dx = headStep.action.x - this.group.position.x;
+        const dz = headStep.action.z - this.group.position.z;
+        if (Math.hypot(dx, dz) > 0.4) {
+          this.group.rotation.y = Math.atan2(dx, dz);
+        }
+        const fxY =
+          headStep.action.y !== undefined
+            ? headStep.action.y + 1
+            : world.getSurfaceY(headStep.action.x, headStep.action.z) + 1;
+        this.onBlockEffect?.(headStep.action.x, fxY, headStep.action.z, '#38bdf8');
+      }
+      const cmdLabel = this.onCommandBots?.(headStep.action);
+      this.taskInteractions.push(cmdLabel || `bots:${headStep.action.command}`);
+      this.swingTimer = 0.16;
       this.triggerGesture('point', headStep.action.x, headStep.action.z);
+      soundEngine.playChime();
     } else if (headStep.kind === 'look_at_player') {
       const dx = playerPos.x - this.group.position.x;
       const dz = playerPos.z - this.group.position.z;

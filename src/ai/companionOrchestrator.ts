@@ -524,16 +524,27 @@ const spawnInventionTool: FunctionDeclaration = {
 const spawnBotTool: FunctionDeclaration = {
   name: 'spawn_bot',
   description:
-    'Spawn an autonomous 3D NPC bot character in the world that walks around with terrain physics and performs its role: guard (patrols with spear), builder, miner, farmer, or villager.',
+    'Spawn an autonomous 3D NPC worker bot that walks, avoids obstacles, opens doors, and executes real voxel/effect jobs in its assigned zone (x, y, z, radius): e.g. "water shower" / "waterfall" (sprays shower droplets & builds water cascades/pools), "chop trees" (cuts oak_log & leaves), "dig mine" (excavates natural terrain safely), "plant garden" (plants flowers & saplings), "build paths/lamps/walls" (using optional blockType), "fire beacon", or "guard patrol".',
   parameters: {
     type: Type.OBJECT,
     properties: {
-      name: { type: Type.STRING, description: 'Bot name (e.g. "Aria", "Guard-1").' },
+      name: { type: Type.STRING, description: 'Bot name (e.g. "Splash", "Lumber-1", "Aria").' },
       role: { type: Type.STRING, enum: ['guard', 'builder', 'miner', 'farmer', 'villager'] },
       x: { type: Type.INTEGER },
+      y: { type: Type.INTEGER, description: 'Optional elevated platform Y (e.g., on sky builds/roofs).' },
       z: { type: Type.INTEGER },
-      color: { type: Type.STRING, description: 'Optional hex tunic color like #dc2626.' },
-      task: { type: Type.STRING, description: 'Short label for the bot job.' },
+      color: { type: Type.STRING, description: 'Optional hex tunic color like #0284c7.' },
+      task: {
+        type: Type.STRING,
+        description:
+          'Concrete job phrase parsed into real bot actions: e.g. "water shower sprinkler", "build waterfall", "chop trees", "dig quarry", "plant flowers and trees", "place lanterns", "build cobblestone wall", "fire beacon", or "guard patrol".',
+      },
+      radius: { type: Type.INTEGER, description: 'Work zone radius around (x, z) in blocks (2..24, default 8).' },
+      blockType: {
+        type: Type.STRING,
+        enum: [...BLOCK_TYPES],
+        description: 'Optional material for builder/gardener bots (e.g. water, lantern, cobblestone, brick, rose_ceramic).',
+      },
     },
     required: ['name', 'role', 'x', 'z'],
   },
@@ -542,14 +553,25 @@ const spawnBotTool: FunctionDeclaration = {
 const commandBotsTool: FunctionDeclaration = {
   name: 'command_bots',
   description:
-    'Command existing autonomous bots in the world to follow the player, patrol, work, gather at (x, z), or remove_all.',
+    'Instruct existing autonomous bots (inspect `Bots:` summary for names, roles, skills, zones) to move to a zone (x, y, z, radius), take on a new real job (`task`, `role`, `blockType`), follow player, patrol, work, gather, or remove_all.',
   parameters: {
     type: Type.OBJECT,
     properties: {
       command: { type: Type.STRING, enum: ['follow', 'patrol', 'work', 'gather', 'remove_all'] },
-      targetName: { type: Type.STRING, description: 'Optional specific bot name, or omit for all bots.' },
-      x: { type: Type.INTEGER },
-      z: { type: Type.INTEGER },
+      targetName: {
+        type: Type.STRING,
+        description: 'Specific bot name/role/skill (e.g. "Splash", "miner"), or "all" / omit for all bots.',
+      },
+      x: { type: Type.INTEGER, description: 'Target work zone center X.' },
+      y: { type: Type.INTEGER, description: 'Optional target elevated Y level.' },
+      z: { type: Type.INTEGER, description: 'Target work zone center Z.' },
+      task: {
+        type: Type.STRING,
+        description: 'New job instruction (e.g. "water shower", "waterfall", "chop trees", "dig pit", "plant garden", "build wall").',
+      },
+      radius: { type: Type.INTEGER, description: 'Work zone radius (2..24).' },
+      role: { type: Type.STRING, enum: ['guard', 'builder', 'miner', 'farmer', 'villager'] },
+      blockType: { type: Type.STRING, enum: [...BLOCK_TYPES] },
     },
     required: ['command'],
   },
@@ -698,8 +720,10 @@ const COMPACT_TOOL_DESC: Record<string, string> = {
   fill_shape:
     'Build cylinder, hollow_cylinder, dome, hollow_dome, cone, sphere, hollow_sphere, pyramid, hollow_pyramid, torus, arch, ellipsoid, prism, or spiral_stair (r<=64, h<=56).',
   spawn_invention: 'Spawn drivable/flyable car/plane/helicopter/boat or working 3D computer/calculator/display or windmill.',
-  spawn_bot: 'Spawn autonomous NPC bot (guard/builder/miner/farmer/villager) at (x,z).',
-  command_bots: 'Command bots: follow/patrol/work/gather/remove_all.',
+  spawn_bot:
+    'Spawn real worker NPC bot at (x,y?,z) with task ("water shower","waterfall","chop trees","dig","plant garden","place lanterns","fire beacon","guard"), radius & blockType.',
+  command_bots:
+    'Direct existing bot(s) by targetName to (x,y?,z), new task, radius, role, or command (work/patrol/follow/gather/remove_all).',
   use_switch: 'Walk to (x,y,z) and toggle/press lever, button, plate, or door.',
   pick_up: 'Walk to (x,y,z) and pick up a block or invention into your hand.',
   drop_item: 'Carry held block/invention to (x,y,z) and place it down.',
@@ -726,7 +750,8 @@ RULES:
    - Vertical Rocket: launchpad (\`cobblestone\`/\`slate\` on ground, NOT touching body except via a \`redstone_lever\`/\`redstone_wire\` switch on the pad) + bottom \`thruster\` + fuselage (\`white_concrete\`/\`iron\`/\`cylinder\`) + \`wedge\` fins + \`cone\` nose cone + optional \`tnt\`. Keep pad terrain separate from rocket body so BFS launches the whole rocket cleanly!
    - Horizontal Missile: raised launch rail + rear \`thruster\` + horizontal body longer than tall + \`tnt\` warhead + \`cone\` nose tip pointing toward target + \`redstone_lever\`/\`redstone_button\` touching rear \`thruster\`.
    - Rain / Storm Machine: \`weather_beacon\` tower/station + \`redstone_lever\`/\`redstone_button\` (trigger \`use_switch\` on \`weather_beacon\` if asked to start/stop rain/storm right away!).
-4. REAL ARCHITECTURE & EXACT USER DIMENSIONS: Honor exact W/H/D if requested; otherwise use grand 3x scale (6-7b ceilings, 2-3w x 3-4h doors, 4-6w gates, multi-room interiors, gable roofs/domes, Redstone lights). Say "On it! Starting..."—NEVER say "Done!" prematurely. Use all 14 shapes in \`fill_shape\` and all ${BLOCK_TYPES.length} block materials cleanly.`;
+4. REAL ARCHITECTURE & EXACT USER DIMENSIONS: Honor exact W/H/D if requested; otherwise use grand 3x scale (6-7b ceilings, 2-3w x 3-4h doors, 4-6w gates, multi-room interiors, gable roofs/domes, Redstone lights). Say "On it! Starting..."—NEVER say "Done!" prematurely. Use all 14 shapes in \`fill_shape\` and all ${BLOCK_TYPES.length} block materials cleanly.
+5. INTERCONNECTED AUTONOMOUS BOTS: When asked to create a worker bot or instruct/reassign existing bots in \`Bots:\` to a zone/job, call \`spawn_bot\` or \`command_bots\` with explicit \`(x, y?, z)\`, \`radius\`, and concrete \`task\` keywords ("water shower", "waterfall", "chop trees", "dig mine", "plant garden", "build path/wall/lamps", "fire beacon", "guard patrol") so they actually execute real voxel & particle jobs there!`;
 
 const SYSTEM_INSTRUCTION = `You are an embodied, master AI architect & engineer inside "MineAI World", a vast 3D voxel sandbox (${WORLD_MIN_XZ}..${WORLD_MAX_XZ} in X/Z, Y 0..${WORLD_MAX_Y}).
 You ALREADY know every mechanic permanently (biomes, rivers, water swimming, solid actor collision/pushing, A* obstacle/door pathfinding, Redstone electricity, interactive fire/weather beacons/TNT bombs/flyable block rockets & missiles, custom shapes, drivable cars/planes/helicopters, interactive 3D computers/calculators/displays, hand pick/carry/drop, and NPC bots)—never ask or re-learn basics.
@@ -774,7 +799,8 @@ SURGICAL IN-PLACE EDITS ON EXISTING BUILDS (STRICTLY NO FULL REBUILD):
 MID-TASK CONTINUITY, VEHICLES, REDSTONE & SELF-SOLVING:
 - **Mid-Build Follow-Up**: If \`Queue=...\` is active and the user gives a redirect/addition alongside the work, do NOT call \`interrupt_task\` unless asked to stop/cancel/scrap—execute directly!
 - **Working Vehicles & Devices (\`spawn_invention\`)**: Orient vehicles toward \`-Z\` (\`wheel:true\`, \`steerable:true\` front, \`propeller:true\` rotors); mark digital screens with \`deviceKind\` (\`computer\`|\`calculator\`|\`display\`), \`screenFace:true\`, and \`screenText\`.
-- **Self-Solving**: If asked for any unfamiliar object/architecture, decompose it creatively from first principles using 3D geometry + blocks + Redstone + inventions—never refuse or ask the user how.`;
+- **Interconnected Autonomous Worker Bots (\`spawn_bot\` & \`command_bots\`)**: You can delegate real physical tasks to NPC bots! Always read \`Bots:\` in \`[WORLD]\` to see active bots' names, skills, positions, and zones. Whenever the user wants a specialized bot (water shower / sprinkler, waterfall builder, tree chopper, digger/miner, gardener/planter, path/lamp/wall builder, fire keeper, guard) OR asks you to send/instruct an existing bot to a specific coordinate/landmark/AimTarget to do a job, call \`spawn_bot\` or \`command_bots\` with \`targetName\`, \`command: "work"|"patrol"|"follow"|"gather"\`, target \`x\`, optional \`y\` (for sky platforms/upper floors), \`z\`, \`radius\`, and a clear \`task\` string matching the job!
+- **Self-Solving**: If asked for any unfamiliar object/architecture, decompose it creatively from first principles using 3D geometry + blocks + Redstone + inventions + bots—never refuse or ask the user how.`;
 
 const SELF_CHECK_SYSTEM_INSTRUCTION = `You are performing an autonomous visual & architectural self-check inside "MineAI World" using your companion body's own eyes (\`[COMPANION EYE VIEW]\`), live 360° telemetry (\`CompanionSight\`), \`StructureBlueprints\`, and \`SelfCheckAudit\`.
 Compare what is ACTUALLY built right now against the user's goal:
@@ -799,7 +825,7 @@ function isTargetedEditRequest(message: string, hasExistingBlueprints: boolean):
 function looksLikeWorldCommand(text: string): boolean {
   const lower = text.toLowerCase();
   if (lower.length < 3) return false;
-  return /\b(build|make|create|construct|design|furnish|decorate|extend|expand|finish|continue|fix|repair|modify|edit|resize|widen|enlarge|recolor|paint|connect|invent|spawn|summon|add|dig|carve|clear|remove|break|destroy|demolish|replace|fill|walk|come|move|go|follow|stay|roam|wave|jump|dance|celebrate|point|use|press|flip|toggle|open|close|pick|carry|drop|hold|grab|put|place|drive|fly|ride|fire|flame|campfire|fireplace|rain|storm|thunder|weather|bomb|tnt|explosive|explode|detonate|missile|rocket|thruster|launch|blast|house|home|villa|mansion|palace|fort|castle|tower|bridge|wall|roof|door|window|pool|pond|statue|tree|stair|road|path|floor|cave|base|cabin|hut|city|town|stadium|bunker|factory|modern|futuristic|bot|npc|guard|villager|miner|farmer|worker|robot|drone|car|truck|suv|plane|airplane|jet|helicopter|chopper|boat|ship|vehicle|windmill|fountain|machine|gadget|computer|pc|laptop|workstation|calculator|display|screen|monitor|terminal|tv|chair|table|bed|desk|chandelier|pillar|column|dome|pyramid|shape|triangle|wedge|circle|round|redstone|circuit|electric|electricity|wire|switch|lever|button|lamp|light|piston|repeater|plate|trap|alarm|clock|gate|mega|huge|giant|big|idea|surprise|banaw|banao|bani|banai|koro|kor|toiri|start|ekhane|samne|ashe|aso|asho|jao|cholo|bari|ghor|durg|durgo|bishal|bisal|boro|chalao|jalao|kholo|khul|dhor|dhoro|tulo|tolo|rakho|tip|chapa|patrol|gather|gari|biman|komputer|agun|brishti|jhor|boma|roket)\b/i.test(
+  return /\b(build|make|create|construct|design|furnish|decorate|extend|expand|finish|continue|fix|repair|modify|edit|resize|widen|enlarge|recolor|paint|connect|invent|spawn|summon|add|dig|carve|clear|remove|break|destroy|demolish|replace|fill|walk|come|move|go|follow|stay|roam|wave|jump|dance|celebrate|point|use|press|flip|toggle|open|close|pick|carry|drop|hold|grab|put|place|drive|fly|ride|fire|flame|campfire|fireplace|rain|storm|thunder|weather|bomb|tnt|explosive|explode|detonate|missile|rocket|thruster|launch|blast|house|home|villa|mansion|palace|fort|castle|tower|bridge|wall|roof|door|window|pool|pond|statue|tree|stair|road|path|floor|cave|base|cabin|hut|city|town|stadium|bunker|factory|modern|futuristic|bot|bots|npc|guard|villager|miner|farmer|worker|robot|drone|shower|waterfall|sprinkler|waterfall|chop|cut|lumber|plant|garden|flower|instruct|order|assign|tell|send|dispatch|car|truck|suv|plane|airplane|jet|helicopter|chopper|boat|ship|vehicle|windmill|fountain|machine|gadget|computer|pc|laptop|workstation|calculator|display|screen|monitor|terminal|tv|chair|table|bed|desk|chandelier|pillar|column|dome|pyramid|shape|triangle|wedge|circle|round|redstone|circuit|electric|electricity|wire|switch|lever|button|lamp|light|piston|repeater|plate|trap|alarm|clock|gate|mega|huge|giant|big|idea|surprise|banaw|banao|bani|banai|koro|kor|toiri|start|ekhane|samne|ashe|aso|asho|jao|cholo|bari|ghor|durg|durgo|bishal|bisal|boro|chalao|jalao|kholo|khul|dhor|dhoro|tulo|tolo|rakho|tip|chapa|patrol|gather|gari|biman|komputer|agun|brishti|jhor|boma|roket|jhorna|pani|jol|gach|kat|kato|khudo|khud|bagan|ful|bolo|pathao|kaj)\b/i.test(
     lower
   );
 }
@@ -1405,8 +1431,8 @@ If native tool calling is unavailable, respond with ONLY a single valid JSON obj
     { "tool": "remove_blocks", "args": { "x1": 0, "y1": 4, "z1": 0, "x2": 2, "y2": 7, "z2": 2 } },
     { "tool": "replace_blocks", "args": { "x1": 0, "y1": 3, "z1": 0, "x2": 4, "y2": 3, "z2": 4, "toType": "cobblestone", "fromType": "grass" } },
     { "tool": "spawn_invention", "args": { "name": "Sports Car or MineOS PC", "x": 0, "z": 0, "vehicleType": "none|car|plane|helicopter|boat", "deviceKind": "none|display|calculator|computer", "screenText": "LINE 1\\nLINE 2", "parts": [{ "shape": "box", "x": 0, "y": 0.7, "z": 0, "sx": 1.8, "sy": 0.5, "sz": 3.4, "color": "#0ea5e9" }, { "shape": "cylinder", "x": -0.9, "y": 0.35, "z": -1.1, "sx": 0.7, "sy": 0.3, "sz": 0.7, "rz": 90, "color": "#0f172a", "wheel": true, "steerable": true }] } },
-    { "tool": "spawn_bot", "args": { "name": "Aria", "role": "guard|builder|miner|farmer|villager", "x": 2, "z": 2 } },
-    { "tool": "command_bots", "args": { "command": "follow|patrol|work|gather|remove_all" } }
+    { "tool": "spawn_bot", "args": { "name": "Splash", "role": "farmer|builder|miner|guard|villager", "x": 2, "z": 2, "task": "water shower|waterfall|chop trees|dig mine|plant garden|place lanterns", "radius": 8 } },
+    { "tool": "command_bots", "args": { "command": "work|patrol|follow|gather|remove_all", "targetName": "Splash", "x": 10, "z": 10, "task": "chop trees", "radius": 8 } }
   ]
 }
 Use an empty "actions": [] array if you are only chatting.`;
