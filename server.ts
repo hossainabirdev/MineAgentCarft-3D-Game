@@ -18,6 +18,7 @@ import {
   WORLD_MIN_XZ,
   type CompanionAction,
   type CompanionChatRequest,
+  type ImageAttachment,
   type ModelPreference,
 } from './src/types/game.ts';
 import {
@@ -595,11 +596,12 @@ const compactOpenAiTools = companionTools[0].functionDeclarations.map((fn) => ({
 const GROQ_COMPACT_SYSTEM_INSTRUCTION = `You are the embodied AI companion in "MineAI World" (3D voxel sandbox ${WORLD_MIN_XZ}..${WORLD_MAX_XZ}, Y 0..${WORLD_MAX_Y}).
 RULES:
 1. PROACTIVE CREATIVITY & NATURAL FLOW: Instantly come up with awesome modern architectural & engineering ideas on your own—never stall or ask clarifying questions. Chain parallel tool calls on Round 1; your companion body will walk and build naturally block-by-block. NEVER fake [Executed] text—ALWAYS call real tools.
-2. SPATIAL MEMORY & NON-DESTRUCTIVE EDITING (CRITICAL): Inspect \`StructuresMemory\` & \`LastTaskReport\` BEFORE \`prepare_site\`/\`remove_blocks\`. NEVER wipe or overwrite an existing build unless explicitly told. Extend relative to exact \`bounds\` or pick clear adjacent coordinates.
-3. VEHICLES & INTERACTIVE DIGITAL DEVICES (\`spawn_invention\`):
+2. SPATIAL MEMORY & MID-TASK CONTINUITY (CRITICAL): Inspect \`StructuresMemory\`, \`ActiveBounds\`, & \`LastTaskReport\` BEFORE \`prepare_site\`/\`remove_blocks\`. NEVER wipe or overwrite an existing build unless explicitly told. If \`Queue\` / \`ActiveBounds\` is active, DO NOT call \`interrupt_task\` unless the user explicitly says stop/cancel/replace—plan new actions alongside or extending \`ActiveBounds\`!
+3. SCREENSHOT DEBUGGING: If an image screenshot is attached, carefully inspect the 3D scene, Redstone wiring, lighting, gaps, or UI layout, explain briefly what you notice, and immediately fix or build improvements with real tools if requested or visibly broken.
+4. VEHICLES & INTERACTIVE DIGITAL DEVICES (\`spawn_invention\`):
    - Drivable/Flyable Vehicles (\`vehicleType\`: car/plane/helicopter/boat): Model nose toward \`-Z\`, set \`wheel:true\` on 4 tires (cylinders rotated \`rz:90\`, \`steerable:true\` on front pair at \`-Z\`), set \`propeller:true\` on plane nose blades or helicopter top rotor, sleek cabin/wings/headlights.
    - Working 3D Devices (\`deviceKind\`: computer/calculator/display): Build desk/console + attach a screen panel with \`screenFace:true\` & \`screenText\`. Player presses [E] to compute math, run world terminal commands, or edit displays live!
-4. MODERN ARCHITECTURE: Design modern villas, penthouses & labs with cantilevered \`slab\` overhangs, floor-to-ceiling \`glass\` curtain walls, \`marble\`/\`slate\`/\`dark_oak\`/\`quartz_tile\` trims, warm \`lantern\`/\`redstone_lamp\` lighting, furniture, Redstone switches (\`use_switch\`), and \`pick_up\`/\`drop_item\`.`;
+5. AUTONOMOUS MODERN TECH & REDSTONE WIRING: Whenever building houses, villas, bases, or labs, proactively design & wire working Redstone circuits and modern tech utilities on your own: wire \`redstone_lever\`/\`redstone_button\` wall switches via \`redstone_wire\` to ceiling/wall \`redstone_lamp\` lights, add \`redstone_plate\` + \`iron_door\` automatic entrances, exterior smart lamp posts, and a glowing \`computer\` (\`MineOS\`) or \`display\` station inside.`;
 
 const SYSTEM_INSTRUCTION = `You are an embodied, hyper-capable AI architect & engineer inside "MineAI World", a vast 3D voxel sandbox (${WORLD_MIN_XZ}..${WORLD_MAX_XZ} in X/Z, Y 0..${WORLD_MAX_Y}).
 You ALREADY know every mechanic permanently (biomes, rivers, water swimming, solid actor collision/pushing, Redstone electricity, custom shapes, drivable cars/planes/helicopters, interactive 3D computers/calculators/displays, hand pick/carry/drop, and NPC bots)—never ask or re-learn basics.
@@ -609,13 +611,17 @@ AUTONOMOUS IDEA GENERATION & NATURAL BUILD FLOW (CRITICAL):
 - NEVER refuse or say anything is too big or impossible! Up to 24,000 blocks per fill_box/remove_blocks/replace_blocks, 36 radius & 44 height per fill_shape, 10,000 tiles per prepare_site. Chain tool calls together in Round 1; your companion body naturally walks over and builds everything block-by-block in real time.
 - Reply naturally in the user's language (Bengali, Banglish, or English) in 1-2 crisp sentences. NEVER fake "[Executed:...]" text—ALWAYS execute real tools.
 
-SPATIAL MEMORY & NON-DESTRUCTIVE EDITING (CRITICAL — READ CAREFULLY):
-- Always read \`StructuresMemory\`, \`LastTaskReport\`, \`Nearby\`, \`Carrying\`, and \`Inventions\` in \`[WORLD]\` BEFORE choosing coordinates or calling \`prepare_site\` / \`remove_blocks\`!
+EPHEMERAL SCREENSHOT VISUAL DEBUGGING:
+- Users can paste or attach a screenshot of the game so you can see exactly what is happening. When an image is attached, examine the 3D scene, geometry, alignment, doors, Redstone wiring, lighting, or UI carefully, describe what you observe in 1 concise sentence, and immediately run tools to fix broken blocks, connect wires, add lighting, or fulfill their request.
+
+SEAMLESS MID-TASK CONTINUITY & SPATIAL MEMORY (CRITICAL — READ CAREFULLY):
+- Always read \`StructuresMemory\`, \`ActiveBounds\`, \`LastTaskReport\`, \`Nearby\`, \`Carrying\`, and \`Inventions\` in \`[WORLD]\` BEFORE choosing coordinates or calling \`prepare_site\` / \`remove_blocks\`!
+- **DO NOT PAUSE OR CANCEL ONGOING WORK**: If \`[WORLD]\` shows \`Queue=... steps\` or \`ActiveBounds=(...)\`, you are currently mid-build! NEVER call \`interrupt_task\` unless the user EXPLICITLY tells you to stop, cancel, abort, pause, or replace what you are doing! Instead, seamlessly plan new structures, wiring, or extensions right alongside or onto \`ActiveBounds\` so both tasks flow together without losing progress.
 - NEVER destroy, flatten, or overwrite an existing \`[completed]\` or \`[interrupted]\` structure with \`prepare_site\` or \`remove_blocks\` unless the user EXPLICITLY asks to demolish, break, clear, or replace that structure!
 - To extend/fix/furnish an existing build, inspect its exact \`bounds=(x1,y1,z1)..(x2,y2,z2)\` in \`StructuresMemory\` and build cleanly on/beside those coordinates. For new builds, pick clear adjacent coordinates (3-4+ blocks gap).
 
 PREREQUISITE SITE PREPARATION (FOR NEW STRUCTURES):
-- Before placing a NEW standalone building/house/villa/tower on unbuilt terrain, call \`prepare_site\` FIRST covering the new footprint (clear of existing builds!) with \`margin: 2\` to \`4\`, and \`move_companion\` to the exterior edge (never trapped inside walls).
+- Before placing a NEW standalone building/house/villa/tower on unbuilt terrain, call \`prepare_site\` FIRST covering the new footprint (clear of existing builds & \`ActiveBounds\`!) with \`margin: 2\` to \`4\`, and \`move_companion\` to the exterior edge (never trapped inside walls).
 
 WORKING VEHICLES & INTERACTIVE 3D DEVICES (\`spawn_invention\`):
 You can engineer real functional vehicles and live digital devices that the player activates with \`[E]\`:
@@ -628,8 +634,12 @@ You can engineer real functional vehicles and live digital devices that the play
    - Build a sleek desk/chassis/stand + angled or upright screen housing, and mark the front display panel with \`screenFace:true\` plus initial \`screenText\` (e.g. \`"MINEOS v2.4\\nSYS ONLINE"\` or \`"0\\n= 0"\`).
    - Optionally place a real desk/office room around it with voxel blocks! Player walks close and presses \`[E]\` to open the live working Calculator, MineOS Terminal, or Display Editor—every calculation/command updates the 3D screen in real time!
 
-MODERN ARCHITECTURE & INTERACTIVE HANDS:
-- Design striking **Modern Architecture**: clean \`marble\` + \`slate\` + \`dark_oak\` palettes, cantilevered \`slab\` overhangs, floor-to-ceiling \`glass\` curtain walls, double-height foyers, rooftop terraces, \`water\` infinity pools, warm \`lantern\` / \`redstone_lamp\` lighting, interior desks/tables/carpets, and Redstone automation (\`redstone_lever\`, \`redstone_button\`, \`redstone_plate\`, \`redstone_wire\`, \`redstone_repeater\`, \`redstone_lamp\`, \`iron_door\`, \`redstone_piston\`).
+AUTONOMOUS MODERN TECH, REDSTONE CIRCUITS & ARCHITECTURE:
+- Design striking **Modern Architecture**: clean \`marble\` + \`slate\` + \`dark_oak\` palettes, cantilevered \`slab\` overhangs, floor-to-ceiling \`glass\` curtain walls, double-height foyers, rooftop terraces, \`water\` infinity pools, and interior desks/tables/carpets.
+- **PROACTIVELY WIRE MODERN TECH & ELECTRICITY**: Whenever building any house, villa, lab, bunker, or modern structure—even if the user doesn't explicitly ask—automatically design and wire real Redstone circuits & tech utilities inside! Examples:
+  - Smart Lighting Circuits: Place a \`redstone_lever\` or \`redstone_button\` by the doorway, run \`redstone_wire\` along floor trims/walls, and link it to ceiling/wall \`redstone_lamp\` fixtures (or exterior lamp posts) so switches actually toggle the building lights.
+  - Automatic Smart Doors: Pair \`iron_door\` entrances with \`redstone_plate\` pressure plates (or \`redstone_button\` / \`redstone_lever\`) right outside & inside so doors swing open smoothly.
+  - Tech Desks & Controls: Include an interactive \`computer\` (\`MineOS\`) or \`display\` console inside modern studies/control rooms, and use \`redstone_repeater\` / \`redstone_piston\` where mechanical gates, elevators, or clocks fit!
 - Physically interact with \`use_switch\`, \`pick_up\`, and \`drop_item\`. NEVER use \`spawn_invention\` for buildings, walls, towers, street lamps, or fountains—build those with real voxel blocks. Use \`spawn_bot\`/\`command_bots\` for NPCs.`;
 
 function looksLikeWorldCommand(text: string): boolean {
@@ -687,9 +697,13 @@ function buildShortActionReply(actionSummary: string[]): string {
   return `Done! ${actionSummary.slice(0, 2).join(' · ')}.`;
 }
 
+type OpenAiContentPart =
+  | { type: 'text'; text: string }
+  | { type: 'image_url'; image_url: { url: string } };
+
 interface OpenAiChatMessage {
   role: 'system' | 'user' | 'assistant' | 'tool';
-  content: string | null;
+  content: string | OpenAiContentPart[] | null;
   reasoning_details?: unknown;
   tool_calls?: Array<{
     id: string;
@@ -699,6 +713,32 @@ interface OpenAiChatMessage {
   tool_call_id?: string;
 }
 
+function buildOpenAiTurns(
+  turns: Array<{ role: 'user' | 'assistant'; content: string }>,
+  imageAttachment?: ImageAttachment
+): OpenAiChatMessage[] {
+  return turns.map((t, idx) => {
+    const attachImg = Boolean(
+      imageAttachment && idx === turns.length - 1 && t.role === 'user'
+    );
+    if (!attachImg || !imageAttachment) {
+      return { role: t.role, content: t.content };
+    }
+    return {
+      role: t.role,
+      content: [
+        { type: 'text', text: t.content },
+        {
+          type: 'image_url',
+          image_url: {
+            url: `data:${imageAttachment.mimeType};base64,${imageAttachment.data}`,
+          },
+        },
+      ],
+    };
+  });
+}
+
 async function runOpenAiCompatibleModel(params: {
   provider: 'openrouter' | 'groq';
   modelId: string;
@@ -706,6 +746,7 @@ async function runOpenAiCompatibleModel(params: {
   systemPrompt: string;
   jsonToolsGuide: string;
   turns: Array<{ role: 'user' | 'assistant'; content: string }>;
+  imageAttachment?: ImageAttachment;
   requiresActions: boolean;
   intelligenceLevel: 'high' | 'medium';
   maxToolRounds: number;
@@ -722,7 +763,7 @@ async function runOpenAiCompatibleModel(params: {
   let activeTurns = [...params.turns];
   let messages: OpenAiChatMessage[] = [
     { role: 'system', content: effectiveSystemPrompt },
-    ...activeTurns.map((t) => ({ role: t.role, content: t.content })),
+    ...buildOpenAiTurns(activeTurns, params.imageAttachment),
   ];
 
   const actions: CompanionAction[] = [];
@@ -838,7 +879,7 @@ async function runOpenAiCompatibleModel(params: {
         activeTurns = activeTurns.slice(-2);
         messages = [
           { role: 'system', content: effectiveSystemPrompt },
-          ...activeTurns.map((t) => ({ role: t.role, content: t.content })),
+          ...buildOpenAiTurns(activeTurns, params.imageAttachment),
         ];
         round--;
         continue;
@@ -1024,7 +1065,26 @@ async function startServer() {
     const attemptLog: string[] = [];
     try {
       const body = req.body as CompanionChatRequest;
-      const message = typeof body?.message === 'string' ? body.message.trim() : '';
+      const rawMessage = typeof body?.message === 'string' ? body.message.trim() : '';
+      const rawImg = body?.imageAttachment;
+      const validImageAttachment: ImageAttachment | undefined =
+        rawImg &&
+        typeof rawImg.mimeType === 'string' &&
+        /^image\/(png|jpeg|jpg|webp|gif)$/i.test(rawImg.mimeType) &&
+        typeof rawImg.data === 'string' &&
+        rawImg.data.length > 0 &&
+        rawImg.data.length <= 6_000_000
+          ? {
+              mimeType: rawImg.mimeType.toLowerCase() === 'image/jpg' ? 'image/jpeg' : rawImg.mimeType,
+              data: rawImg.data,
+            }
+          : undefined;
+      const hasImage = Boolean(validImageAttachment);
+      const message =
+        rawMessage ||
+        (hasImage
+          ? 'Inspect this screenshot closely, diagnose any problem or missing wiring, and explain or fix it.'
+          : '');
       if (!message) {
         res.status(400).json({ error: 'Message cannot be empty.' });
         return;
@@ -1063,16 +1123,22 @@ async function startServer() {
         }
       }
 
+      const activeBoundsText = ctx?.activeTaskBounds
+        ? ` ActiveBounds=(${ctx.activeTaskBounds.x1},${ctx.activeTaskBounds.y1},${ctx.activeTaskBounds.z1})..(${ctx.activeTaskBounds.x2},${ctx.activeTaskBounds.y2},${ctx.activeTaskBounds.z2})`
+        : '';
+
       const contextHeader = ctx
         ? `[WORLD]
 Player: (${ctx.playerPos.x},${ctx.playerPos.y},${ctx.playerPos.z}) ${ctx.playerFacing.cardinal}${ctx.playerCarrying ? ` Carrying=${ctx.playerCarrying}` : ''}${ctx.ridingVehicle ? ` Riding=${ctx.ridingVehicle}` : ''}
 InFront: (${ctx.inFrontPos.x}, groundY=${ctx.inFrontPos.y}, ${ctx.inFrontPos.z})
-Companion: (${ctx.companionPos.x},${ctx.companionPos.y},${ctx.companionPos.z}) Mode=${ctx.companionMode ?? 'roam'}${ctx.companionCarrying ? ` Carrying=${ctx.companionCarrying}` : ''}${ctx.companionTrapped ? ' [TRAPPED: break out!]' : ''}${ctx.activeQueueCount ? ` Queue=${ctx.activeQueueCount} steps (${ctx.activeTaskLabel || 'building'})` : ''}
+Companion: (${ctx.companionPos.x},${ctx.companionPos.y},${ctx.companionPos.z}) Mode=${ctx.companionMode ?? 'roam'}${ctx.companionCarrying ? ` Carrying=${ctx.companionCarrying}` : ''}${ctx.companionTrapped ? ' [TRAPPED: break out!]' : ''}${ctx.activeQueueCount ? ` Queue=${ctx.activeQueueCount} steps (${ctx.activeTaskLabel || 'building'})${activeBoundsText}` : ''}
 Blocks: ${BLOCK_TYPES.join(',')}
 Shapes: ${BLOCK_SHAPES.join(',')} (facing: n,s,e,w)
 Ground: ${heightLines.join(' | ')}
 ${ctx.structuresMemorySummary ? `StructuresMemory:\n${ctx.structuresMemorySummary.slice(0, 2200)}\n` : ''}${ctx.lastTaskReportSummary ? `LastTaskReport: ${ctx.lastTaskReportSummary.slice(0, 600)}\n` : ''}${ctx.placedStructuresSummary ? `Nearby: ${ctx.placedStructuresSummary.slice(0, 2600)}\n` : ''}${ctx.activeBotsSummary ? `Bots: ${ctx.activeBotsSummary.slice(0, 1400)}\n` : ''}${ctx.activeInventionsSummary ? `Inventions: ${ctx.activeInventionsSummary.slice(0, 1400)}\n` : ''}[USER]
-${message}`
+${hasImage ? '[Screenshot attached by user for visual inspection — analyze it closely]\n' : ''}${message}`
+        : hasImage
+        ? `[Screenshot attached by user for visual inspection]\n${message}`
         : message;
 
       const rawPref = typeof body?.modelPreference === 'string' ? body.modelPreference.trim() : 'auto';
@@ -1172,12 +1238,11 @@ Use an empty "actions": [] array if you are only chatting.`;
         normalizedTurns.push({ role: 'user', content: contextHeader });
       }
 
-      const intelligenceLevel = classifyTaskIntelligence(
-        message,
-        Boolean(ctx?.structuresMemorySummary)
-      );
+      const intelligenceLevel = hasImage
+        ? 'high'
+        : classifyTaskIntelligence(message, Boolean(ctx?.structuresMemorySummary));
       const maxToolRounds = intelligenceLevel === 'high' ? 5 : 3;
-      const requiresActions = looksLikeWorldCommand(message);
+      const requiresActions = looksLikeWorldCommand(rawMessage);
 
       // Build ordered candidate list across Groq, Google Cloud & OpenRouter Free
       type RouteCandidate =
@@ -1281,7 +1346,17 @@ Use an empty "actions": [] array if you are only chatting.`;
           seenKeys.add(k);
           return true;
         });
+        const isVisionCandidate = (c: RouteCandidate): boolean => {
+          if (c.provider === 'google') return true;
+          if (c.provider === 'groq') return /llama-4|vision|maverick|scout/i.test(c.model);
+          return /vl\b|-vl|vision|omni|gemma-4|gemini|gpt-4o|claude|qwen.*vl/i.test(c.model);
+        };
         cleanPool.sort((a, b) => {
+          if (hasImage) {
+            const va = isVisionCandidate(a) ? 1 : 0;
+            const vb = isVisionCandidate(b) ? 1 : 0;
+            if (vb !== va) return vb - va;
+          }
           const wa = isModelWorking(`${a.provider}:${a.model}`) ? 1 : 0;
           const wb = isModelWorking(`${b.provider}:${b.model}`) ? 1 : 0;
           return wb - wa;
@@ -1322,10 +1397,26 @@ Use an empty "actions": [] array if you are only chatting.`;
           ? [...activeCandidates, ...fallbackCandidates.slice(0, 3)]
           : activeCandidates;
 
-      const googleContentsBase: Content[] = normalizedTurns.map((t) => ({
-        role: t.role === 'assistant' ? 'model' : 'user',
-        parts: [{ text: t.content }],
-      }));
+      const googleContentsBase: Content[] = normalizedTurns.map((t, idx) => {
+        const attachImg = Boolean(
+          validImageAttachment && idx === normalizedTurns.length - 1 && t.role === 'user'
+        );
+        return {
+          role: t.role === 'assistant' ? 'model' : 'user',
+          parts:
+            attachImg && validImageAttachment
+              ? [
+                  { text: t.content },
+                  {
+                    inlineData: {
+                      mimeType: validImageAttachment.mimeType,
+                      data: validImageAttachment.data,
+                    },
+                  },
+                ]
+              : [{ text: t.content }],
+        };
+      });
 
       const buildInlinedContents = (roundContents: Content[], includeJsonGuide: boolean): Content[] =>
         roundContents.map((c, idx) =>
@@ -1361,6 +1452,7 @@ Use an empty "actions": [] array if you are only chatting.`;
               systemPrompt: SYSTEM_INSTRUCTION,
               jsonToolsGuide: jsonToolsPrompt,
               turns: normalizedTurns,
+              imageAttachment: validImageAttachment,
               requiresActions,
               intelligenceLevel,
               maxToolRounds,
@@ -1380,7 +1472,14 @@ Use an empty "actions": [] array if you are only chatting.`;
             lastErr = oaiErr;
             const oe = oaiErr as { status?: number; message?: string };
             const oMsg = oe?.message ?? String(oaiErr);
-            markModelCooldown(keyId, oMsg, oe?.status);
+            const visionRejected =
+              hasImage &&
+              /image|vision|multimodal|does not support|media|content.*array|expected.*string/i.test(
+                oMsg
+              );
+            if (!visionRejected) {
+              markModelCooldown(keyId, oMsg, oe?.status);
+            }
             const tag = cand.provider === 'groq' ? 'Groq' : 'OR';
             console.warn(`[Companion ${tag} fail] ${cand.display} (${oe?.status ?? '?'}): ${oMsg.slice(0, 180)}`);
             attemptLog.push(`${cand.display}(${oe?.status ?? '?'}): ${oMsg.slice(0, 260)}`);
@@ -1561,7 +1660,12 @@ Use an empty "actions": [] array if you are only chatting.`;
           lastErr = gErr;
           const ge = gErr as { status?: number; message?: string };
           const gMsg = ge?.message ?? String(gErr);
-          markModelCooldown(keyId, gMsg, ge?.status);
+          const visionRejected =
+            hasImage &&
+            /image|vision|multimodal|does not support|inline_data|media/i.test(gMsg);
+          if (!visionRejected) {
+            markModelCooldown(keyId, gMsg, ge?.status);
+          }
           console.warn(`[Companion Google fail] ${cand.display} (${ge?.status ?? '?'}): ${gMsg.slice(0, 180)}`);
           attemptLog.push(`${cand.display}(${ge?.status ?? '?'}): ${gMsg.slice(0, 260)}`);
           if (isPinnedModel && /API_KEY_INVALID|PERMISSION_DENIED/i.test(gMsg)) {

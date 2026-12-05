@@ -24,6 +24,7 @@ import {
 import {
   CompanionChatDrawer,
   type ChatMessage,
+  type PendingScreenshot,
 } from './components/CompanionChatDrawer';
 import {
   DeviceTerminalModal,
@@ -50,6 +51,7 @@ import {
   type CompanionBehaviorMode,
   type CompanionChatResponse,
   type GameSettings,
+  type ImageAttachment,
   type InventionVehicleType,
   type ModelOption,
   type ModelPreference,
@@ -213,6 +215,7 @@ export default function App() {
   const [chatMinimized, setChatMinimized] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
   const [inputValue, setInputValue] = useState('');
+  const [pendingScreenshot, setPendingScreenshot] = useState<PendingScreenshot | null>(null);
   const [isSending, setIsSending] = useState(false);
   const [sendingLabel, setSendingLabel] = useState('Planning blocks in world...');
   const [messages, setMessages] = useState<ChatMessage[]>([
@@ -230,9 +233,25 @@ export default function App() {
   messagesRef.current = messages;
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
+  const availableModelsRef = useRef(availableModels);
+  availableModelsRef.current = availableModels;
   const toastTimerRef = useRef<number | null>(null);
   const activeAbortRef = useRef<AbortController | null>(null);
   const requestSeqRef = useRef(0);
+
+  const handleAttachScreenshot = useCallback((shot: PendingScreenshot) => {
+    setPendingScreenshot((prev) => {
+      if (prev) URL.revokeObjectURL(prev.previewUrl);
+      return shot;
+    });
+  }, []);
+
+  const handleClearScreenshot = useCallback(() => {
+    setPendingScreenshot((prev) => {
+      if (prev) URL.revokeObjectURL(prev.previewUrl);
+      return null;
+    });
+  }, []);
 
   const pushToast = useCallback((msg: string) => {
     setFeedbackToast(msg);
@@ -660,8 +679,17 @@ export default function App() {
   }, []);
 
   const sendPromptToCompanion = useCallback(
-    async (trimmed: string, retryErrorId?: string, overrideModel?: ModelPreference) => {
-      if (!trimmed) return;
+    async (
+      rawText: string,
+      retryErrorId?: string,
+      overrideModel?: ModelPreference,
+      imageAttachment?: ImageAttachment
+    ) => {
+      const trimmed = rawText.trim();
+      if (!trimmed && !imageAttachment) return;
+      const effectivePrompt =
+        trimmed ||
+        'Inspect this screenshot of MineAI World. Explain what you see and fix or build whatever is needed.';
       const activeModel = overrideModel ?? modelPreference;
 
       // Supersede any in-flight AI request so new instructions never queue up or get ignored
@@ -671,9 +699,9 @@ export default function App() {
       }
       const mySeq = ++requestSeqRef.current;
 
-      // Instant local preemption if user explicitly commands stop/halt mid-build
+      // Instant local preemption only when user explicitly commands stop/halt mid-build
       const isPureStop = /^(?:stop|cancel|halt|abort|thamo|tham|bondho koro|off koro|bad dao)[!.\s]*$/i.test(
-        trimmed
+        effectivePrompt
       );
       if (isPureStop && engineRef.current) {
         engineRef.current.companion.cancelQueue(engineRef.current.world);
@@ -699,7 +727,8 @@ export default function App() {
         const userMsg: ChatMessage = {
           id: `user-${Date.now()}-${mySeq}`,
           role: 'user',
-          text: trimmed,
+          text: trimmed || 'Inspect attached screenshot',
+          screenshotInspected: Boolean(imageAttachment),
           timestamp: formatNow(),
         };
         setMessages((prev) => [...prev, userMsg]);
@@ -737,12 +766,15 @@ export default function App() {
         };
 
         let data: CompanionChatResponse | null = null;
+        const hasCloudVision = availableModelsRef.current.some(
+          (m) => m.group !== 'auto' && m.group !== 'local_hf'
+        );
 
-        if (activeModel.startsWith('hf:')) {
+        if (activeModel.startsWith('hf:') && !imageAttachment) {
           setSendingLabel('Starting local HuggingFace AI...');
           data = await runLocalHfCompanionTurn({
             modelId: activeModel,
-            message: trimmed,
+            message: effectivePrompt,
             history: historySnapshot,
             worldContext,
             onStatus: (lbl) => {
@@ -750,14 +782,25 @@ export default function App() {
             },
           });
         } else {
+          if (activeModel.startsWith('hf:') && imageAttachment && !hasCloudVision) {
+            throw new Error(
+              'Local browser models are text-only. Add a GEMINI_API_KEY, OPENROUTER_API_KEY, or GROQ_API_KEY in Secrets to inspect screenshots.'
+            );
+          }
+          const resolvedCloudPref: ModelPreference =
+            activeModel.startsWith('hf:') && imageAttachment ? 'auto' : activeModel;
+          if (imageAttachment) {
+            setSendingLabel('Inspecting screenshot...');
+          }
           const payload = JSON.stringify({
-            message: trimmed,
+            message: effectivePrompt,
             history: historySnapshot,
             worldContext,
-            modelPreference: activeModel,
+            modelPreference: resolvedCloudPref,
+            ...(imageAttachment ? { imageAttachment } : {}),
           });
 
-          const maxClientRetries = activeModel === 'auto' ? 2 : 0;
+          const maxClientRetries = resolvedCloudPref === 'auto' ? 2 : 0;
 
           for (let attempt = 0; attempt <= maxClientRetries; attempt++) {
             if (mySeq !== requestSeqRef.current) return;
@@ -811,7 +854,7 @@ export default function App() {
 
             if (!res.ok || parsed.ok === false) {
               const isPermanent = /not configured|invalid key/i.test(parsed.error || '');
-              if (activeModel === 'auto' && !isPermanent && parsed.transient !== false && attempt < maxClientRetries) {
+              if (resolvedCloudPref === 'auto' && !isPermanent && parsed.transient !== false && attempt < maxClientRetries) {
                 continue;
               }
               throw new Error(parsed.error || `Server error (${res.status})`);
@@ -843,22 +886,10 @@ export default function App() {
         }
 
         if (data.actions && data.actions.length > 0 && engineRef.current) {
-          const isAdditive =
-            /^(?:also|and\s+add|add\b|aro|r\s+ekta|finish|continue|extend|fix|connect|decorate|furnish|use|press|flip|open|close|pick|carry|drop|hold)\b/i.test(
-              trimmed
-            ) || /\?$/.test(trimmed);
+          // Never pause/cancel an active build unless AI/user explicitly issued interrupt_task
           const shouldInterrupt =
             Boolean(data.interrupt) ||
-            data.actions.some(
-              (a) =>
-                a.kind === 'interrupt_task' ||
-                a.kind === 'prepare_site' ||
-                a.kind === 'set_behavior_mode'
-            ) ||
-            (!isAdditive &&
-              data.actions.some(
-                (a) => a.kind === 'move' || a.kind === 'spawn_invention'
-              ));
+            data.actions.some((a) => a.kind === 'interrupt_task');
           engineRef.current.enqueueCompanionActions(data.actions, { interrupt: shouldInterrupt });
         }
         soundEngine.playChime();
@@ -871,7 +902,7 @@ export default function App() {
             id: `err-${Date.now()}-${mySeq}`,
             role: 'error',
             text: msg,
-            retryPrompt: trimmed,
+            retryPrompt: effectivePrompt,
             timestamp: formatNow(),
           },
         ]);
@@ -888,9 +919,14 @@ export default function App() {
 
   const handleSendMessage = useCallback(() => {
     const trimmed = inputValue.trim();
-    if (!trimmed) return;
-    void sendPromptToCompanion(trimmed);
-  }, [inputValue, sendPromptToCompanion]);
+    const img = pendingScreenshot?.attachment;
+    if (!trimmed && !img) return;
+    if (pendingScreenshot) {
+      URL.revokeObjectURL(pendingScreenshot.previewUrl);
+      setPendingScreenshot(null);
+    }
+    void sendPromptToCompanion(trimmed, undefined, undefined, img);
+  }, [inputValue, pendingScreenshot, sendPromptToCompanion]);
 
   const handleRetryMessage = useCallback(
     (prompt: string, errorId: string) => {
@@ -1364,6 +1400,9 @@ export default function App() {
         onSend={handleSendMessage}
         onRetry={handleRetryMessage}
         onSwitchToLocalAi={handleSwitchToLocalAi}
+        pendingScreenshot={pendingScreenshot}
+        onAttachScreenshot={handleAttachScreenshot}
+        onClearScreenshot={handleClearScreenshot}
         isSending={isSending}
         sendingLabel={sendingLabel}
         companionStatus={companionStatus}

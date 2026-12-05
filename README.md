@@ -1,49 +1,51 @@
-# MineAI World — Embodied 3D Voxel Sandbox & Experimental AI Companion
+# MineAI World — Embodied 3D Voxel Sandbox & Autonomous AI Companion
 
-**MineAI World** is an interactive 3D voxel sandbox and embodied-agent playground built with Three.js, React, Express, and multi-provider AI orchestration. Instead of treating AI as a detached text chatbot, MineAI World gives the AI a **physical 3D body inside the voxel world**—with real terrain collision, obstacle navigation, scaffolding, Redstone engineering, object carrying, and verifiable world memory.
-
----
-
-## What Makes MineAI World Special & Experimental
-
-Most AI games bolt a text prompt onto static spawns. MineAI World explores **Embodied Spatial Intelligence**:
-
-1. **Physically Embodied AI Actor (`CompanionActor`)**
-   - The AI inhabits an articulated 3D character that walks, climbs, swims, steps aside when pushed, builds temporary scaffolds for tall roofs, clears and levels terrain pads (`prepare_site`), and physically carries blocks or inventions in its hands.
-   - **Smart Obstacle Steering**: Multi-angle fan steering with wall-following hysteresis lets the companion navigate around trees, buildings, and cliffs—and gracefully breach/repair or step out if boxed in.
-   - **Four Body Modes**:
-     - `Free Will (roam)`: Autonomous exploration, biome awareness, and natural greetings.
-     - `Follow`: Walks beside you across rivers, hills, and bridges.
-     - `Stay`: Holds position on watch.
-     - `Manual (pilot)`: Take direct `WASD + Space` third-person control of the companion's body.
-
-2. **Verified Execution & Persistent Structure Memory**
-   - Every structure built in the world is indexed in **Structure Memory** with its exact 3D bounding box `(x1, y1, z1)..(x2, y2, z2)`, material breakdown, and completion status (`completed`, `partial`, or `interrupted`).
-   - When you send follow-up instructions ("add a balcony", "wire a lamp inside", "finish what you started"), the AI reads its own built history so it **builds onto or beside existing creations instead of accidentally demolishing them**.
-   - After physical block placement finishes in the 3D engine, a **Verified World Report** logs the exact blocks placed/removed and coordinates actually committed to the world—no hallucinated completion claims.
-
-3. **Real-Time Redstone Electricity Engine (`RedstoneSystem`)**
-   - Full voxel circuit simulation with signal strength propagation (range 15, `±1 Y` stair-stepping), solid-block conduction, and 2-tick repeater clocks:
-     - **Sources**: `redstone_torch`, `redstone_lever`, `redstone_button`, `redstone_plate` (auto-triggers when Player, Companion, or Bots step on it).
-     - **Transmission**: `redstone_wire`, `redstone_repeater` (directional, clock loops).
-     - **Machines**: `redstone_lamp`, `iron_door` (electronic solid/passable state), `redstone_piston` (pushes up to 4 blocks and retracts).
-   - Both the **Player** and the **AI Companion** can flip switches, press buttons, and pick up/carry/drop blocks or inventions.
-
-4. **Procedural 3D Inventions & Autonomous NPC Bots**
-   - Beyond voxel blocks (with 7 shapes: `cube`, `slab`, `pillar`, `cylinder`, `wedge`, `cone`, `sphere` and 4 facings), the AI can engineer composite moving 3D inventions (`spawn_invention` with spinning rotors and bobbing parts) and summon autonomous NPC bots (`guard`, `builder`, `miner`, `farmer`, `villager`) with physics and patrol/work commands.
-
-5. **Hybrid Multi-Provider + In-Browser Local AI Brain**
-   - **Cloud Routing (`server.ts` + `modelRegistry.ts`)**: Live model discovery, health probing, cooldown management, and high-reasoning invocation across **Google Gemini**, **Groq LPU**, and **OpenRouter Free** models.
-   - **Zero-Key Browser AI (`src/ai/localHfClient.ts` + `localHfWorker.ts`)**: Runs `Gemma 3 1B` or `Qwen 2.5 1.5B` directly inside a Web Worker via WebGPU/WASM using `@huggingface/transformers` with zero API keys required.
+**MineAI World** is a real-time 3D voxel sandbox and embodied-agent playground built with Three.js, React, Express, and hybrid cloud + browser AI orchestration. Instead of bolting a detached text chatbot onto a static game, MineAI World gives the AI a **physical 3D body inside the world**—complete with terrain physics, Redstone electrical engineering, drivable vehicles, live interactive 3D computers, visual screenshot debugging, and persistent spatial memory.
 
 ---
 
-## Experimental Ideas to Push Even Further
+## Key Features & Player Benefits
 
-- **Collaborative Co-Building**: Have the player mark a corner with a block and ask the AI to mirror, roof, or wire the rest of the blueprint.
-- **Voice-to-Action Embodiment**: Connect live speech input so talking to your companion feels like directing an on-site builder friend.
-- **Persistent Multi-Agent Villages**: Assign specialized builder, miner, and guard bots that maintain roads, repair walls, and patrol Redstone-gated settlements.
-- **Visual World Perception**: Feed periodic first-person/companion camera snapshots to multimodal models so the AI can visually inspect aesthetics and symmetry.
+### 1. Physically Embodied AI Architect (`CompanionActor`)
+- **Natural Real-Time Building Flow**: When given an idea or blueprint, your AI companion instantly designs a solution and physically walks, climbs, bridges, and places/mines blocks in real time—complete with adjustable build speed (`0.5x` – `3.0x`) and temporary scaffolding for tall roofs.
+- **Smart Obstacle Steering**: Multi-angle fan steering with wall-following hysteresis lets the companion navigate around trees, cliffs, doors, and buildings cleanly—or step aside when pushed.
+- **Four Body Modes**:
+  - `Free Will (roam)`: Autonomous exploration, biome awareness, and natural greetings.
+  - `Follow`: Walks beside you across hills, rivers, and bridges.
+  - `Stay`: Holds position on watch.
+  - `Manual (pilot)`: Direct `WASD + Space` third-person control of the companion's body.
+- **Physical Hand Interaction**: Both you and the companion can flip switches/buttons (`use_switch` / `[E]`), and pick up, carry, or relocate blocks and inventions (`pick_up` / `drop_item` / `[G]`).
+
+### 2. Seamless Mid-Task Continuity & Verified Spatial Memory
+- **Zero-Interruption Multi-Tasking**: Send a new instruction *while* the companion is halfway through constructing a villa ("add a rooftop lamp circuit", "put a car in the driveway") and it **keeps building smoothly without pausing or canceling** the ongoing task—automatically reading live `ActiveBounds` to plan alongside or extend the active project. (Only explicit stop/cancel/replace requests pause or clear the queue.)
+- **Persistent Structure Memory & Verified Reports**: Every creation is indexed with its exact `(x1,y1,z1)..(x2,y2,z2)` bounding box, materials, and status (`completed` / `partial` / `interrupted`). Once physical placement finishes, a **Verified World Report** logs what was actually committed to the world—preventing hallucinated progress or accidental demolition of existing structures.
+
+### 3. Ephemeral Screenshot Paste & Visual Debugging
+- **Paste (`Ctrl+V`), Drag-Drop, or Attach Screenshots**: Take a screenshot of any building glitch, unlit room, Redstone gap, or layout issue and drop/paste it directly into the Companion Chat input.
+- **Auto-Removing Privacy & Speed**: The AI inspects the screenshot with multimodal vision to diagnose what it sees and immediately run fixes—and the image **automatically deletes itself upon sending**, never bloating chat history or slowing down subsequent turns.
+
+### 4. Real-Time Redstone Electricity & Autonomous Modern Tech
+- **Full Voxel Circuit Simulation (`RedstoneSystem`)**:
+  - **Sources**: `redstone_lever` (toggle), `redstone_button` (timed pulse), `redstone_plate` (step-triggered by Player, Companion, or Bots), and `redstone_torch` (always ON).
+  - **Transmission**: `redstone_wire` (15-block reach + `±1 Y` stair-stepping + solid-block conduction) and directional `redstone_repeater` (signal extension & 2-tick clock loops).
+  - **Machines**: `redstone_lamp` (warm glowing illumination), `iron_door` (physically swings 90° open flush to the jamb when energized), and `redstone_piston` (pushes up to 4 blocks and retracts).
+- **Proactive Tech Engineering by AI**: When asked to build modern houses, villas, labs, or bases, the AI autonomously designs and wires working Redstone utilities—doorway levers/buttons linked to ceiling/exterior `redstone_lamp`s, pressure-plate smart doors, and indoor `MineOS` workstations—without needing to be micromanaged.
+
+### 5. Drivable Vehicles & Live 3D Computers / Calculators
+- **Engineered Vehicles (`spawn_invention`)**: Build and drive custom cars, boats, planes, and helicopters. Walk close and press `[E]` to enter/exit:
+  - Steerable front wheels (`steerable:true`), rotating tires (`wheel:true`), spinning nose propellers or helicopter overhead rotors (`propeller:true`), glowing headlights/taillights, and aerial `Space` / `Shift` flight controls.
+- **Working 3D Digital Devices**: The AI can construct desks, monitors, calculators, and smart wall displays (`deviceKind`: `computer` | `calculator` | `display`) rendered via live `CanvasTexture`. Press `[E]` up close to open the interactive **MineOS Terminal**, **Scientific Calculator**, or **Display Editor**—every command or calculation updates the 3D in-world screen live.
+
+### 6. Smooth Engine Performance & Fast Loading
+- **Zero-Allocation Hot Paths**: Contiguous `Uint8Array` solid/opaque lookup grids replace string-key map checks during physics, movement, and lighting.
+- **Dirty-Bucket `InstancedMesh` Syncing**: Block edits rebuild only affected material/shape buckets instead of rescanning the full 160,000+ block volume, while non-opaque Redstone placements skip neighbor stone/grass rebuilds.
+- **3D DDA Voxel Raycasting**: Instant analytical ray-voxel intersection (with accurate sub-voxel bounds for slabs, wires, buttons, levers, repeaters, and swung doors) replaces heavy per-frame CPU triangle raycasting.
+- **Crisp Textures & Tuned Shadows**: Sharp `NearestFilter` pixel textures without mipmap upload stalls, capped pixel ratio, streamlined shadow cascades, and deduplicated HUD updates keep framerate smooth.
+
+### 7. Customizable Floating Workspace, Worlds & Hybrid AI
+- **Resizable Floating Chat & Hotbar Dock**: Drag and resize the Companion Chat drawer, resize the bottom hotbar dock smoothly, and toggle contextual `[E]` / `[G]` interaction prompts near switches, doors, pickups, vehicles, and devices.
+- **World Save / Load / Export & Settings**: Persistent multi-slot local world saves, new world reset, JSON world export/import, and quick access to FOV, render distance, sound volume, camera sensitivity, and AI build speed.
+- **Hybrid Cloud + Zero-Key Local AI**: Live discovery and smart vision-aware routing across **Google Gemini**, **Groq LPU**, and **OpenRouter Free** models, plus built-in **WebGPU/WASM Browser AI** (`Qwen 2.5 1.5B` / `Gemma 3 1B`) that runs offline with zero API keys.
 
 ---
 
@@ -51,18 +53,19 @@ Most AI games bolt a text prompt onto static spawns. MineAI World explores **Emb
 
 | Action | Key / Input |
 |---|---|
-| Move / Strafe | `W A S D` or Arrow Keys |
-| Sprint / Fly Down | `Shift` |
-| Jump / Swim / Fly Up | `Space` |
+| Move / Strafe (or Drive Vehicle) | `W A S D` or Arrow Keys |
+| Sprint / Fly Down / Helicopter Descend | `Shift` |
+| Jump / Swim / Fly Up / Plane Lift | `Space` |
 | Toggle Fly Mode | `F` |
 | Camera Mode (`1st` / `3rd` / `Orbit`) | `V` |
 | Lock / Unlock Mouse | `L` / `Esc` |
-| Mine / Place Block | `Left-Click` / `Right-Click` (or use `Auto / Mine / Place` dock) |
-| Use Switch / Lever / Button / Door | `E` or `Use` tool mode |
+| Mine / Place Block | `Left-Click` / `Right-Click` (or `Auto / Mine / Place` dock) |
+| Use Switch / Door / Vehicle / Computer | `E` or `Use` tool mode |
 | Pick Up / Carry / Drop Block or Invention | `G` or `Pick` tool mode |
 | Rotate Shape Facing | `R` |
 | Select Hotbar Slot | `1` – `9` |
 | Focus / Toggle Companion Chat | `T` / `M` |
+| Paste Ephemeral Screenshot in Chat | `Ctrl+V` (inside chat) or Drag & Drop / Image button |
 | Controls Guide / Settings | `H` / `Settings` button |
 
 ---
@@ -70,29 +73,30 @@ Most AI games bolt a text prompt onto static spawns. MineAI World explores **Emb
 ## Architecture Overview
 
 ```text
-├── server.ts                      # Express API + Vite dev middleware + multi-provider AI orchestration
+├── server.ts                         # Express API + Vite dev middleware + multimodal vision & cloud AI orchestration
 ├── src/
-│   ├── App.tsx                    # Top HUD, modals, chat lifecycle, engine state wiring
-│   ├── types/game.ts              # Block catalog, shapes, tool actions, settings, save & memory types
+│   ├── App.tsx                       # HUD, modals, ephemeral screenshot lifecycle, engine & device UI wiring
+│   ├── types/game.ts                 # Block catalog, shapes, tool actions, image payloads, save & memory types
 │   ├── components/
-│   │   ├── CompanionChatDrawer.tsx # Draggable/resizable floating AI chat, body modes & model picker
-│   │   ├── HotbarDock.tsx         # Tool modes (Auto/Mine/Place/Use/Pick), 9-slot hotbar, shape & material drawers
-│   │   └── GameModals.tsx         # Settings modal & World Save/Load/New World manager
+│   │   ├── CompanionChatDrawer.tsx   # Floating/resizable AI chat, ephemeral screenshot paste/drop, body modes & model picker
+│   │   ├── HotbarDock.tsx            # Resizable dock: Auto/Mine/Place/Use/Pick tools, 9-slot hotbar, shapes & materials
+│   │   ├── DeviceModal.tsx           # Interactive MineOS Terminal, Calculator & 3D Display Editor UI
+│   │   └── GameModals.tsx            # Settings modal & World Save/Load/Import/New World manager
 │   ├── ai/
-│   │   ├── localHfClient.ts       # In-browser Transformers.js prompt builder & worker bridge
-│   │   └── localHfWorker.ts       # WebGPU/WASM inference Web Worker
+│   │   ├── localHfClient.ts          # In-browser Transformers.js prompt builder & Web Worker bridge
+│   │   └── localHfWorker.ts          # WebGPU/WASM inference Web Worker
 │   ├── server/
-│   │   └── modelRegistry.ts       # Live provider discovery, probing, cooldowns & OpenAI schema compactor
+│   │   └── modelRegistry.ts          # Live provider discovery, probing, cooldowns & compact OpenAI schema generator
 │   └── world/
-│       ├── VoxelGameEngine.ts     # Three.js renderer, player/camera physics, raycasting, pick/carry, save/load
-│       ├── voxelWorld.ts          # InstancedMesh chunkless voxel store, terrain biomes, structure memory, world diff
-│       ├── companionActor.ts      # Embodied AI actor, smart steering, scaffolding, carrying, verified reporting
-│       ├── redstoneSystem.ts      # Real-time Redstone signal propagation, repeaters, lamps, doors & pistons
-│       ├── customObjects.ts       # Composite animated 3D inventions with capsule collision
-│       ├── botManager.ts          # Autonomous NPC bots (guard, builder, miner, farmer, villager)
-│       ├── actionParser.ts        # Strict tool-call & JSON action sanitizer/validator
-│       ├── textures.ts            # Procedural pixel-art CanvasTexture generator
-│       └── sound.ts               # Web Audio procedural sound effects
+│       ├── VoxelGameEngine.ts        # Three.js renderer, player/vehicle physics, DDA raycasting, pick/carry, save/load
+│       ├── voxelWorld.ts             # Dirty-bucket InstancedMesh world, Uint8Array collision grids, 3D DDA raycaster, biomes
+│       ├── companionActor.ts         # Embodied AI actor, smart steering, scaffolding, carrying, verified reporting
+│       ├── redstoneSystem.ts         # Real-time Redstone propagation, repeaters, lamps, swinging iron doors & pistons
+│       ├── customObjects.ts          # Composite animated vehicles & live CanvasTexture 3D digital devices
+│       ├── botManager.ts             # Autonomous NPC bots (guard, builder, miner, farmer, villager)
+│       ├── actionParser.ts           # Strict tool-call & JSON action sanitizer/validator
+│       ├── textures.ts               # Procedural pixel-art CanvasTexture & door/lamp material generator
+│       └── sound.ts                  # Web Audio procedural sound effects
 ```
 
 ---

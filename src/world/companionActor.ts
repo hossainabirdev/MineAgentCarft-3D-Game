@@ -664,10 +664,41 @@ export class CompanionActor {
     return 2;
   }
 
-  public getQueueSummary(): { count: number; label: string } {
+  public getQueueSummary(): {
+    count: number;
+    label: string;
+    bounds?: { x1: number; y1: number; z1: number; x2: number; y2: number; z2: number };
+  } {
+    let minX = Infinity,
+      maxX = -Infinity,
+      minY = Infinity,
+      maxY = -Infinity,
+      minZ = Infinity,
+      maxZ = -Infinity;
+    for (const step of this.queue) {
+      if (step.kind === 'place') {
+        if (step.x < minX) minX = step.x;
+        if (step.x > maxX) maxX = step.x;
+        if (step.y < minY) minY = step.y;
+        if (step.y > maxY) maxY = step.y;
+        if (step.z < minZ) minZ = step.z;
+        if (step.z > maxZ) maxZ = step.z;
+      } else if (step.kind === 'spawn_invention') {
+        if (step.action.x - 2 < minX) minX = step.action.x - 2;
+        if (step.action.x + 2 > maxX) maxX = step.action.x + 2;
+        if (step.action.z - 2 < minZ) minZ = step.action.z - 2;
+        if (step.action.z + 2 > maxZ) maxZ = step.action.z + 2;
+        minY = Math.min(minY, 3);
+        maxY = Math.max(maxY, 8);
+      }
+    }
+    const bounds = Number.isFinite(minX)
+      ? { x1: minX, y1: minY, z1: minZ, x2: maxX, y2: maxY, z2: maxZ }
+      : undefined;
     return {
       count: this.queue.length,
       label: this.activeBuildLabel || (this.queue.length > 0 ? 'working' : ''),
+      bounds,
     };
   }
 
@@ -983,6 +1014,15 @@ export class CompanionActor {
       }
     }
 
+    const setAdditiveLabel = (desc?: string) => {
+      if (!desc) return;
+      if (!this.activeBuildLabel) {
+        this.activeBuildLabel = desc;
+      } else if (!this.activeBuildLabel.includes(desc) && this.activeBuildLabel.length < 72) {
+        this.activeBuildLabel = `${this.activeBuildLabel} + ${desc}`;
+      }
+    };
+
     for (const action of actions) {
       switch (action.kind) {
         case 'interrupt_task': {
@@ -1008,15 +1048,16 @@ export class CompanionActor {
           }
           targetY = Math.max(2, Math.min(WORLD_MAX_Y - 14, targetY));
           const surfaceType = action.surfaceType ?? 'grass';
-          if (action.description && !this.activeBuildLabel) {
-            this.activeBuildLabel = action.description;
-          }
+          setAdditiveLabel(action.description);
 
           // 1. Clear all trees, canopies, boulders, and uneven terrain bumps above targetY
+          // Preserve any blocks already queued by an ongoing active build!
           const clearTop = Math.min(WORLD_MAX_Y, targetY + 14);
           for (let y = clearTop; y >= targetY + 1; y--) {
             for (let x = px1; x <= px2; x++) {
               for (let z = pz1; z <= pz2; z++) {
+                const coord = vKey(x, y, z);
+                if (this.queuedCoordSet.has(coord)) continue;
                 if (getVirtual(x, y, z)) {
                   pushRemove(x, y, z);
                 }
@@ -1027,10 +1068,10 @@ export class CompanionActor {
           for (let x = px1; x <= px2; x++) {
             for (let z = pz1; z <= pz2; z++) {
               const subY = Math.max(1, targetY - 1);
-              if (!getVirtual(x, subY, z) || getVirtual(x, subY, z) === 'water') {
+              if (!this.queuedCoordSet.has(vKey(x, subY, z)) && (!getVirtual(x, subY, z) || getVirtual(x, subY, z) === 'water')) {
                 pushPlace(x, subY, z, 'dirt');
               }
-              if (getVirtual(x, targetY, z) !== surfaceType) {
+              if (!this.queuedCoordSet.has(vKey(x, targetY, z)) && getVirtual(x, targetY, z) !== surfaceType) {
                 pushPlace(x, targetY, z, surfaceType);
               }
             }
@@ -1046,9 +1087,7 @@ export class CompanionActor {
           break;
         }
         case 'place_blocks': {
-          if (action.description && !this.activeBuildLabel) {
-            this.activeBuildLabel = action.description;
-          }
+          setAdditiveLabel(action.description);
           const sorted = [...action.blocks].sort((a, b) => a.y - b.y);
           for (const b of sorted) {
             pushPlace(b.x, b.y, b.z, b.type, b.shape, b.facing);
@@ -1056,9 +1095,7 @@ export class CompanionActor {
           break;
         }
         case 'fill_box': {
-          if (action.description && !this.activeBuildLabel) {
-            this.activeBuildLabel = action.description;
-          }
+          setAdditiveLabel(action.description);
           const { x1, y1, z1, x2, y2, z2, type, hollow, shape, facing } = action;
           for (let y = y1; y <= y2; y++) {
             for (let x = x1; x <= x2; x++) {
@@ -1107,9 +1144,7 @@ export class CompanionActor {
           break;
         }
         case 'fill_shape': {
-          if (action.description && !this.activeBuildLabel) {
-            this.activeBuildLabel = action.description;
-          }
+          setAdditiveLabel(action.description);
           const { cx, cy, cz, radius, height, type, shape } = action;
           const r = Math.max(1, Math.min(36, radius));
           const h = Math.max(1, Math.min(44, height));
@@ -1227,12 +1262,21 @@ export class CompanionActor {
     }
 
     if (newSteps.length > 0) {
+      const wasRunning = this.queue.length > 0;
       this.queue.push(...newSteps);
       this.totalBatchBlocks += blockOpsCount;
+      const prog =
+        this.totalBatchBlocks > 0
+          ? Math.min(1, this.processedBatchBlocks / this.totalBatchBlocks)
+          : 0;
       this.emitStatus(
         true,
-        blockOpsCount > 0 ? `Building (${blockOpsCount} blocks)` : 'Working',
-        0
+        wasRunning
+          ? `Building (${this.processedBatchBlocks}/${this.totalBatchBlocks})`
+          : blockOpsCount > 0
+          ? `Building (${blockOpsCount} blocks)`
+          : 'Working',
+        prog
       );
     }
   }
@@ -1290,7 +1334,13 @@ export class CompanionActor {
     return this.queue.length > 0 || this.isThinking;
   }
 
+  private lastStatusEmitKey = '';
+
   private emitStatus(busy: boolean, label: string, progress: number) {
+    const pct = Math.round(progress * 100);
+    const key = `${busy ? 1 : 0}|${label}|${pct}`;
+    if (key === this.lastStatusEmitKey) return;
+    this.lastStatusEmitKey = key;
     this.onStatusChange?.({ busy, label, progress });
   }
 

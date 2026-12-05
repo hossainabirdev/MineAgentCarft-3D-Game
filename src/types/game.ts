@@ -122,8 +122,8 @@ export const BLOCK_CATALOG: Record<BlockType, BlockMeta> = {
   mossy_stone: { id: 'mossy_stone', label: 'Mossy Stone', color: '#5c7356', solid: true },
   redstone_wire: { id: 'redstone_wire', label: 'Redstone Wire', color: '#dc2626', transparent: true, solid: false, redstone: true },
   redstone_torch: { id: 'redstone_torch', label: 'Redstone Torch', color: '#ef4444', emissive: true, transparent: true, solid: false, redstone: true },
-  redstone_lever: { id: 'redstone_lever', label: 'Lever Switch', color: '#b45309', solid: true, redstone: true },
-  redstone_button: { id: 'redstone_button', label: 'Push Button', color: '#94a3b8', solid: true, redstone: true },
+  redstone_lever: { id: 'redstone_lever', label: 'Lever Switch', color: '#b45309', solid: false, redstone: true },
+  redstone_button: { id: 'redstone_button', label: 'Push Button', color: '#94a3b8', solid: false, redstone: true },
   redstone_plate: { id: 'redstone_plate', label: 'Pressure Plate', color: '#cbd5e1', transparent: true, solid: false, redstone: true },
   redstone_lamp: { id: 'redstone_lamp', label: 'Redstone Lamp', color: '#785a32', solid: true, redstone: true },
   redstone_repeater: { id: 'redstone_repeater', label: 'Repeater', color: '#9ca3af', transparent: true, solid: false, redstone: true },
@@ -452,7 +452,13 @@ export interface WorldContextSnapshot {
   companionMode?: CompanionBehaviorMode;
   activeQueueCount?: number;
   activeTaskLabel?: string;
+  activeTaskBounds?: { x1: number; y1: number; z1: number; x2: number; y2: number; z2: number };
   ridingVehicle?: string | null;
+}
+
+export interface ImageAttachment {
+  mimeType: string;
+  data: string;
 }
 
 export interface ChatHistoryTurn {
@@ -614,6 +620,7 @@ export interface CompanionChatRequest {
   history: ChatHistoryTurn[];
   worldContext: WorldContextSnapshot;
   modelPreference?: ModelPreference;
+  imageAttachment?: ImageAttachment;
 }
 
 export interface CompanionChatResponse {

@@ -20,13 +20,24 @@ function getWorker(): Worker {
 }
 
 function buildCompactSystemPrompt(ctx: WorldContextSnapshot): string {
+  const activeBoundsLine = ctx.activeQueueCount
+    ? `ActiveQueue: ${ctx.activeQueueCount} steps (${ctx.activeTaskLabel || 'building'})${
+        ctx.activeTaskBounds
+          ? ` Bounds=(${ctx.activeTaskBounds.x1},${ctx.activeTaskBounds.y1},${ctx.activeTaskBounds.z1})..(${ctx.activeTaskBounds.x2},${ctx.activeTaskBounds.y2},${ctx.activeTaskBounds.z2})`
+          : ''
+      }.\n`
+    : '';
   return `You are an embodied AI companion inside "MineAI World", a 3D Minecraft-style voxel sandbox (-96..96 X/Z, Y 0..48).
 Body: (${ctx.companionPos.x},${ctx.companionPos.y},${ctx.companionPos.z})${ctx.companionCarrying ? ` Carrying=${ctx.companionCarrying}` : ''}${ctx.companionTrapped ? ' [TRAPPED: break out]' : ''}.
 Player: (${ctx.playerPos.x},${ctx.playerPos.y},${ctx.playerPos.z}), facing ${ctx.playerFacing.cardinal}${ctx.playerCarrying ? ` Carrying=${ctx.playerCarrying}` : ''}.
 Front build spot: (${ctx.inFrontPos.x}, groundY=${ctx.inFrontPos.y}, ${ctx.inFrontPos.z}) -> place blocks starting at y=${ctx.inFrontPos.y + 1}.
-${ctx.structuresMemorySummary ? `StructuresMemory: ${ctx.structuresMemorySummary.slice(0, 650)}\n` : ''}${ctx.lastTaskReportSummary ? `LastTaskReport: ${ctx.lastTaskReportSummary.slice(0, 260)}\n` : ''}${ctx.placedStructuresSummary ? `Nearby: ${ctx.placedStructuresSummary.slice(0, 260)}\n` : ''}Blocks: ${BLOCK_TYPES.join(', ')}.
+${activeBoundsLine}${ctx.structuresMemorySummary ? `StructuresMemory: ${ctx.structuresMemorySummary.slice(0, 650)}\n` : ''}${ctx.lastTaskReportSummary ? `LastTaskReport: ${ctx.lastTaskReportSummary.slice(0, 260)}\n` : ''}${ctx.placedStructuresSummary ? `Nearby: ${ctx.placedStructuresSummary.slice(0, 260)}\n` : ''}Blocks: ${BLOCK_TYPES.join(', ')}.
 Redstone Electricity: redstone_lever (toggle), redstone_button (pulse), redstone_plate (step on), redstone_torch (always ON), redstone_wire (15 blocks), redstone_repeater (extends/clocks, facing n/s/e/w), redstone_lamp (lights up), iron_door (opens when powered), redstone_piston (pushes 1-4 blocks in facing n/s/e/w).
-CREATIVE FLOW & SPATIAL MEMORY: Instantly generate modern creative designs on your own and execute in natural block-by-block flow! Check StructuresMemory before calling prepare_site or remove_blocks—NEVER demolish or overwrite an existing build unless explicitly told.
+CREATIVE FLOW, MID-TASK CONTINUITY & MODERN TECH:
+- Instantly generate modern creative designs on your own and execute in natural block-by-block flow!
+- If ActiveQueue is running, DO NOT call interrupt_task unless the user explicitly says stop/cancel/replace—plan new blocks seamlessly alongside or extending ActiveQueue Bounds!
+- Check StructuresMemory before calling prepare_site or remove_blocks—NEVER demolish or overwrite an existing build unless explicitly told.
+- Proactively wire working Redstone switches (\`redstone_lever\`/\`redstone_button\`), \`redstone_wire\`, \`redstone_lamp\` lights, \`redstone_plate\` + \`iron_door\` entrances, and \`computer\` workstations inside modern builds!
 
 ALWAYS respond with ONLY a single valid JSON object (in the user's language: English, Bengali, or Banglish).
 Example:

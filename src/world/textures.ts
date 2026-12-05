@@ -70,14 +70,14 @@ function addBevelBorder(ctx: CanvasRenderingContext2D, light: string, dark: stri
 
 function toTexture(
   canvas: HTMLCanvasElement,
-  maxAnisotropy: number,
+  _maxAnisotropy: number,
   isColor = true
 ): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  tex.generateMipmaps = false;
   tex.magFilter = THREE.NearestFilter;
-  tex.minFilter = THREE.LinearMipmapLinearFilter;
-  tex.anisotropy = Math.min(8, maxAnisotropy);
+  tex.minFilter = THREE.NearestFilter;
   tex.needsUpdate = true;
   return tex;
 }
@@ -732,12 +732,13 @@ export function createBlockMaterials(maxAnisotropy: number): BlockMaterialSet {
       ironDoorCanvas,
       {
         transparent: true,
-        opacity: 0.22,
-        roughness: 0.2,
-        metalness: 0.5,
-        depthWrite: false,
+        alphaTest: 0.2,
+        roughness: 0.25,
+        metalness: 0.78,
+        emissive: new THREE.Color('#10b981'),
+        emissiveIntensity: 0.22,
       },
-      0
+      0.04
     ),
   };
 

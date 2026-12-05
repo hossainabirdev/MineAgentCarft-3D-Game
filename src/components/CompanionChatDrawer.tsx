@@ -7,6 +7,7 @@ import {
   Gamepad2,
   GripHorizontal,
   Hand,
+  ImagePlus,
   Loader2,
   MessageSquare,
   Minimize2,
@@ -17,11 +18,13 @@ import {
   Sparkles,
   Square,
   UserCheck,
+  X,
 } from 'lucide-react';
 import {
   MODEL_OPTIONS,
   type CompanionBehaviorMode,
   type GestureType,
+  type ImageAttachment,
   type ModelOption,
   type ModelPreference,
 } from '../types/game';
@@ -33,7 +36,13 @@ export interface ChatMessage {
   model?: string;
   actionSummary?: string[];
   retryPrompt?: string;
+  screenshotInspected?: boolean;
   timestamp: string;
+}
+
+export interface PendingScreenshot {
+  previewUrl: string;
+  attachment: ImageAttachment;
 }
 
 interface CompanionChatDrawerProps {
@@ -43,6 +52,9 @@ interface CompanionChatDrawerProps {
   onSend: () => void;
   onRetry?: (prompt: string, errorId: string) => void;
   onSwitchToLocalAi?: (retryPrompt?: string, errorId?: string) => void;
+  pendingScreenshot: PendingScreenshot | null;
+  onAttachScreenshot: (shot: PendingScreenshot) => void;
+  onClearScreenshot: () => void;
   isSending: boolean;
   sendingLabel?: string;
   companionStatus: { busy: boolean; label: string; progress: number };
@@ -123,6 +135,38 @@ function clampPanelSize(w: number, h: number): { w: number; h: number } {
   };
 }
 
+async function compressScreenshotBlob(blob: Blob): Promise<PendingScreenshot> {
+  const objectUrl = URL.createObjectURL(blob);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Invalid image'));
+      el.src = objectUrl;
+    });
+    const maxEdge = 1280;
+    const scale = Math.min(1, maxEdge / Math.max(img.width || 1, img.height || 1));
+    const w = Math.max(1, Math.round((img.width || 1) * scale));
+    const h = Math.max(1, Math.round((img.height || 1) * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas unavailable');
+    ctx.drawImage(img, 0, 0, w, h);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.84);
+    const commaIdx = dataUrl.indexOf(',');
+    const data = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : '';
+    return {
+      previewUrl: objectUrl,
+      attachment: { mimeType: 'image/jpeg', data },
+    };
+  } catch (err) {
+    URL.revokeObjectURL(objectUrl);
+    throw err;
+  }
+}
+
 export const CompanionChatDrawer: React.FC<CompanionChatDrawerProps> = ({
   messages,
   inputValue,
@@ -130,6 +174,9 @@ export const CompanionChatDrawer: React.FC<CompanionChatDrawerProps> = ({
   onSend,
   onRetry,
   onSwitchToLocalAi,
+  pendingScreenshot,
+  onAttachScreenshot,
+  onClearScreenshot,
   isSending,
   sendingLabel,
   companionStatus,
@@ -151,7 +198,9 @@ export const CompanionChatDrawer: React.FC<CompanionChatDrawerProps> = ({
 }) => {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const panelRef = useRef<HTMLElement | HTMLDivElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [bodyPanelOpen, setBodyPanelOpen] = useState(true);
+  const [dragOverImage, setDragOverImage] = useState(false);
 
   const [panelSize, setPanelSize] = useState<{ w: number; h: number }>(() => {
     if (typeof window === 'undefined') {
@@ -344,10 +393,55 @@ export const CompanionChatDrawer: React.FC<CompanionChatDrawerProps> = ({
     });
   };
 
+  const attachBlob = useCallback(
+    async (blob: Blob) => {
+      try {
+        const shot = await compressScreenshotBlob(blob);
+        onAttachScreenshot(shot);
+      } catch {
+        // ignore invalid image blobs
+      }
+    },
+    [onAttachScreenshot]
+  );
+
+  const handlePaste = useCallback(
+    (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+      const items = e.clipboardData?.items;
+      if (!items) return;
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i];
+        if (item.type.startsWith('image/')) {
+          const blob = item.getAsFile();
+          if (blob) {
+            e.preventDefault();
+            void attachBlob(blob);
+            return;
+          }
+        }
+      }
+    },
+    [attachBlob]
+  );
+
+  const handleDropImage = useCallback(
+    (e: React.DragEvent) => {
+      setDragOverImage(false);
+      const files = e.dataTransfer?.files;
+      if (!files || files.length === 0) return;
+      const imgFile = Array.from(files).find((f) => f.type.startsWith('image/'));
+      if (imgFile) {
+        e.preventDefault();
+        void attachBlob(imgFile);
+      }
+    },
+    [attachBlob]
+  );
+
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
-      if (inputValue.trim()) {
+      if (inputValue.trim() || pendingScreenshot) {
         onSend();
       }
     }
@@ -411,7 +505,19 @@ export const CompanionChatDrawer: React.FC<CompanionChatDrawerProps> = ({
         width: `${panelSize.w}px`,
         height: `${panelSize.h}px`,
       }}
-      className="pointer-events-auto fixed left-0 top-0 z-30 flex flex-col rounded-xl border border-white/10 bg-slate-950/90 backdrop-blur-md shadow-2xl overflow-hidden"
+      onDragOver={(e) => {
+        if (Array.from(e.dataTransfer?.types ?? []).includes('Files')) {
+          e.preventDefault();
+          if (!dragOverImage) setDragOverImage(true);
+        }
+      }}
+      onDragLeave={() => {
+        if (dragOverImage) setDragOverImage(false);
+      }}
+      onDrop={handleDropImage}
+      className={`pointer-events-auto fixed left-0 top-0 z-30 flex flex-col rounded-xl border bg-slate-950/90 backdrop-blur-md shadow-2xl overflow-hidden ${
+        dragOverImage ? 'border-emerald-400' : 'border-white/10'
+      }`}
       aria-label="Floating Companion Chat"
     >
       {/* Multi-edge & corner drag-to-resize handles */}
@@ -658,6 +764,11 @@ export const CompanionChatDrawer: React.FC<CompanionChatDrawerProps> = ({
               }`}
             >
               <div>{msg.text}</div>
+              {msg.screenshotInspected && (
+                <div className="mt-1 text-[10px] text-emerald-100/80">
+                  Screenshot inspected &amp; auto-removed
+                </div>
+              )}
               {msg.role === 'error' && (msg.retryPrompt || onSwitchToLocalAi) && (
                 <div className="mt-2 flex flex-wrap items-center gap-1.5">
                   {msg.retryPrompt && onRetry && (
@@ -706,26 +817,81 @@ export const CompanionChatDrawer: React.FC<CompanionChatDrawerProps> = ({
         )}
       </div>
 
-      {/* Input & Model Selector (always active so user can steer or interrupt mid-task) */}
+      {/* Input & Model Selector (always active so user can add plans or paste screenshots anytime) */}
       <div className="border-t border-white/10 bg-slate-900/85 p-3">
+        {pendingScreenshot && (
+          <div className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-emerald-500/40 bg-slate-950/95 px-2.5 py-1.5">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <img
+                src={pendingScreenshot.previewUrl}
+                alt="Pending screenshot"
+                className="h-10 w-16 shrink-0 rounded border border-slate-700 object-cover"
+              />
+              <div className="min-w-0">
+                <div className="text-xs font-medium text-emerald-300 truncate">
+                  Screenshot attached
+                </div>
+                <div className="text-[10px] text-slate-400 truncate">
+                  AI inspects it on send, then auto-removes it
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onClearScreenshot}
+              className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100 cursor-pointer shrink-0"
+              title="Remove screenshot"
+              aria-label="Remove screenshot"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/*"
+          className="hidden"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            e.target.value = '';
+            if (file) void attachBlob(file);
+          }}
+        />
+
         <div className="flex items-end gap-2">
           <textarea
             ref={inputRef}
             rows={2}
             value={inputValue}
             onChange={(e) => onInputChange(e.target.value)}
+            onPaste={handlePaste}
             onKeyDown={handleKeyDown}
             placeholder={
               companionStatus.busy
-                ? 'Send new order or correction anytime (interrupts current build)...'
-                : 'Talk or command (e.g. build a furnished marble house, invent a windmill)...'
+                ? 'Add to active build, guide AI, or paste screenshot (Ctrl+V)...'
+                : 'Talk, command, or paste screenshot (Ctrl+V) to debug...'
             }
             className="min-h-[44px] max-h-28 flex-1 resize-none rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
           />
           <button
             type="button"
+            onClick={() => fileInputRef.current?.click()}
+            className={`flex h-11 w-10 shrink-0 items-center justify-center rounded-lg border transition-colors cursor-pointer ${
+              pendingScreenshot
+                ? 'border-emerald-500/60 bg-emerald-950/70 text-emerald-300'
+                : 'border-slate-700 bg-slate-950 text-slate-300 hover:border-slate-500 hover:text-white'
+            }`}
+            title="Attach screenshot (or paste Ctrl+V in chat box)"
+            aria-label="Attach screenshot"
+          >
+            <ImagePlus className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
             onClick={onSend}
-            disabled={!inputValue.trim()}
+            disabled={!inputValue.trim() && !pendingScreenshot}
             className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-emerald-600 text-white hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
             title={isSending ? 'Send now (supersedes pending request)' : 'Send message'}
           >

@@ -183,6 +183,7 @@ export class VoxelGameEngine {
   private pointerNdcY = 0;
   private hasPointerHover = false;
   private lastCoordsEmit = 0;
+  private lastCoordsKey = '';
   private companionLabelEl: HTMLElement | null = null;
 
   constructor(container: HTMLElement, callbacks: EngineCallbacks = {}) {
@@ -214,11 +215,11 @@ export class VoxelGameEngine {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
     this.renderer.setPixelRatio(
-      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2)
+      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 1.5)
     );
     this.renderer.setSize(width, height);
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
     this.renderer.domElement.style.height = '100%';
@@ -245,11 +246,11 @@ export class VoxelGameEngine {
     this.sunLight = new THREE.DirectionalLight('#fff2d6', 1.65);
     this.sunLight.position.set(52, 76, 42);
     this.sunLight.castShadow = !this.isSoftwareGl;
-    this.sunLight.shadow.mapSize.width = 2048;
-    this.sunLight.shadow.mapSize.height = 2048;
+    this.sunLight.shadow.mapSize.width = 1024;
+    this.sunLight.shadow.mapSize.height = 1024;
     this.sunLight.shadow.camera.near = 2;
-    this.sunLight.shadow.camera.far = 220;
-    const d = 88;
+    this.sunLight.shadow.camera.far = 200;
+    const d = 64;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
@@ -1032,6 +1033,7 @@ export class VoxelGameEngine {
       companionMode: this.companion.behaviorMode,
       activeQueueCount: queueInfo.count,
       activeTaskLabel: queueInfo.label,
+      activeTaskBounds: queueInfo.bounds,
       ridingVehicle:
         this.ridingInventionId
           ? this.inventions.items.find((i) => i.id === this.ridingInventionId)?.name ?? null
@@ -1616,16 +1618,14 @@ export class VoxelGameEngine {
     } else {
       _mouseNdc.set(this.pointerNdcX, this.pointerNdcY);
     }
-    this.raycaster.far = this.cameraMode === 'first' ? 9 : 26;
+    const maxDist = this.cameraMode === 'first' ? 9 : 26;
+    this.raycaster.far = maxDist;
     this.raycaster.setFromCamera(_mouseNdc, this.camera);
-    const hits = this.raycaster.intersectObjects(this.world.meshArray, false);
-    if (hits.length === 0) return null;
-
-    const hit = hits[0];
-    const block = this.world.getBlockFromRaycastHit(hit);
-    if (!block || !hit.face) return null;
-
-    return { block, normal: hit.face.normal };
+    return this.world.raycastVoxel(
+      this.raycaster.ray.origin,
+      this.raycaster.ray.direction,
+      maxDist
+    );
   }
 
   private raycastTargetInvention(maxDist: number) {
@@ -1651,17 +1651,7 @@ export class VoxelGameEngine {
       const invTargets = this.inventions.getRaycastTargets();
       if (invTargets.length > 0) {
         const farLimit = this.cameraMode === 'first' ? 9 : 26;
-        const blockHit = (() => {
-          if (this.isPointerLocked() || !this.hasPointerHover) {
-            _mouseNdc.set(0, 0);
-          } else {
-            _mouseNdc.set(this.pointerNdcX, this.pointerNdcY);
-          }
-          this.raycaster.far = farLimit;
-          this.raycaster.setFromCamera(_mouseNdc, this.camera);
-          const bh = this.raycaster.intersectObjects(this.world.meshArray, false);
-          return bh[0] ?? null;
-        })();
+        const blockHit = this.raycastTargetBlock();
         const invHit = this.raycastTargetInvention(farLimit);
         if (invHit && (!blockHit || invHit.distance <= blockHit.distance + 0.05)) {
           const removed = this.inventions.removeById(invHit.id);
@@ -2521,14 +2511,17 @@ export class VoxelGameEngine {
 
     if (elapsed - this.lastCoordsEmit > 0.12) {
       this.lastCoordsEmit = elapsed;
+      const rx = Math.round(this.playerPos.x);
+      const ry = Math.round(this.playerPos.y);
+      const rz = Math.round(this.playerPos.z);
       const dx = -Math.sin(this.yaw);
       const dz = -Math.cos(this.yaw);
-      this.callbacks.onCoordsChange?.({
-        x: Math.round(this.playerPos.x),
-        y: Math.round(this.playerPos.y),
-        z: Math.round(this.playerPos.z),
-        facing: this.getCardinalLabel(dx, dz),
-      });
+      const facing = this.getCardinalLabel(dx, dz);
+      const cKey = `${rx},${ry},${rz},${facing}`;
+      if (cKey !== this.lastCoordsKey) {
+        this.lastCoordsKey = cKey;
+        this.callbacks.onCoordsChange?.({ x: rx, y: ry, z: rz, facing });
+      }
     }
 
     this.renderer.render(this.scene, this.camera);

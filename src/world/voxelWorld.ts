@@ -104,13 +104,188 @@ function facingToYaw(facing?: BlockFacing): number {
   }
 }
 
+const GRID_SPAN_XZ = WORLD_MAX_XZ - WORLD_MIN_XZ + 1;
+const GRID_SPAN_Y = WORLD_MAX_Y + 1;
+const GRID_TOTAL = GRID_SPAN_XZ * GRID_SPAN_Y * GRID_SPAN_XZ;
+
+function inWorldBounds(x: number, y: number, z: number): boolean {
+  return (
+    x >= WORLD_MIN_XZ &&
+    x <= WORLD_MAX_XZ &&
+    z >= WORLD_MIN_XZ &&
+    z <= WORLD_MAX_XZ &&
+    y >= 0 &&
+    y <= WORLD_MAX_Y
+  );
+}
+
+function gridIndex(x: number, y: number, z: number): number {
+  return ((x - WORLD_MIN_XZ) * GRID_SPAN_XZ + (z - WORLD_MIN_XZ)) * GRID_SPAN_Y + y;
+}
+
+function idxToCoords(idx: number): [number, number, number] {
+  const y = idx % GRID_SPAN_Y;
+  const xz = (idx - y) / GRID_SPAN_Y;
+  const zOff = xz % GRID_SPAN_XZ;
+  const xOff = (xz - zOff) / GRID_SPAN_XZ;
+  return [xOff + WORLD_MIN_XZ, y, zOff + WORLD_MIN_XZ];
+}
+
+function intersectRayAABB(
+  ox: number,
+  oy: number,
+  oz: number,
+  dx: number,
+  dy: number,
+  dz: number,
+  minX: number,
+  minY: number,
+  minZ: number,
+  maxX: number,
+  maxY: number,
+  maxZ: number
+): { t: number; nx: number; ny: number; nz: number } | null {
+  let tMin = 0;
+  let tMax = Infinity;
+  let hitNx = 0;
+  let hitNy = 0;
+  let hitNz = 0;
+
+  // X slab
+  if (Math.abs(dx) < 1e-8) {
+    if (ox < minX || ox > maxX) return null;
+  } else {
+    const inv = 1 / dx;
+    let t1 = (minX - ox) * inv;
+    let t2 = (maxX - ox) * inv;
+    let n = -1;
+    if (t1 > t2) {
+      const tmp = t1;
+      t1 = t2;
+      t2 = tmp;
+      n = 1;
+    }
+    if (t1 > tMin) {
+      tMin = t1;
+      hitNx = n;
+      hitNy = 0;
+      hitNz = 0;
+    }
+    if (t2 < tMax) tMax = t2;
+    if (tMin > tMax) return null;
+  }
+
+  // Y slab
+  if (Math.abs(dy) < 1e-8) {
+    if (oy < minY || oy > maxY) return null;
+  } else {
+    const inv = 1 / dy;
+    let t1 = (minY - oy) * inv;
+    let t2 = (maxY - oy) * inv;
+    let n = -1;
+    if (t1 > t2) {
+      const tmp = t1;
+      t1 = t2;
+      t2 = tmp;
+      n = 1;
+    }
+    if (t1 > tMin) {
+      tMin = t1;
+      hitNx = 0;
+      hitNy = n;
+      hitNz = 0;
+    }
+    if (t2 < tMax) tMax = t2;
+    if (tMin > tMax) return null;
+  }
+
+  // Z slab
+  if (Math.abs(dz) < 1e-8) {
+    if (oz < minZ || oz > maxZ) return null;
+  } else {
+    const inv = 1 / dz;
+    let t1 = (minZ - oz) * inv;
+    let t2 = (maxZ - oz) * inv;
+    let n = -1;
+    if (t1 > t2) {
+      const tmp = t1;
+      t1 = t2;
+      t2 = tmp;
+      n = 1;
+    }
+    if (t1 > tMin) {
+      tMin = t1;
+      hitNx = 0;
+      hitNy = 0;
+      hitNz = n;
+    }
+    if (t2 < tMax) tMax = t2;
+    if (tMin > tMax) return null;
+  }
+
+  return { t: tMin, nx: hitNx, ny: hitNy, nz: hitNz };
+}
+
+function getEntryAABB(e: VoxelEntry): [number, number, number, number, number, number] {
+  const { x, y, z } = e;
+  if (e.shape === 'slab') {
+    return [x - 0.5, y - 0.5, z - 0.5, x + 0.5, y, z + 0.5];
+  }
+  if (e.shape === 'pillar') {
+    return [x - 0.23, y - 0.5, z - 0.23, x + 0.23, y + 0.5, z + 0.23];
+  }
+  if (e.shape === 'cube') {
+    if (e.type === 'redstone_wire') {
+      return [x - 0.5, y - 0.5, z - 0.5, x + 0.5, y - 0.4, z + 0.5];
+    }
+    if (e.type === 'redstone_plate') {
+      return [x - 0.38, y - 0.5, z - 0.38, x + 0.38, y - 0.34, z + 0.38];
+    }
+    if (e.type === 'redstone_repeater') {
+      return [x - 0.46, y - 0.5, z - 0.46, x + 0.46, y - 0.24, z + 0.46];
+    }
+    if (e.type === 'redstone_torch') {
+      return [x - 0.14, y - 0.5, z - 0.14, x + 0.14, y + 0.24, z + 0.14];
+    }
+    if (e.type === 'redstone_button') {
+      return [x - 0.24, y - 0.5, z - 0.24, x + 0.24, y - 0.2, z + 0.24];
+    }
+    if (e.type === 'redstone_lever') {
+      return [x - 0.28, y - 0.5, z - 0.28, x + 0.28, y - 0.12, z + 0.28];
+    }
+    if (e.type === 'iron_door') {
+      const f = e.facing ?? 'n';
+      const isEW = f === 'e' || f === 'w';
+      if (!e.powered) {
+        return isEW
+          ? [x - 0.14, y - 0.5, z - 0.49, x + 0.14, y + 0.5, z + 0.49]
+          : [x - 0.49, y - 0.5, z - 0.14, x + 0.49, y + 0.5, z + 0.14];
+      }
+      // Open door swung 90 deg against hinge jamb
+      const baseYaw = facingToYaw(f);
+      const cosY = Math.cos(baseYaw);
+      const sinY = Math.sin(baseYaw);
+      const offX = -0.38 * cosY + -0.38 * sinY;
+      const offZ = 0.38 * sinY + -0.38 * cosY;
+      return isEW
+        ? [x + offX - 0.49, y - 0.5, z + offZ - 0.14, x + offX + 0.49, y + 0.5, z + offZ + 0.14]
+        : [x + offX - 0.14, y - 0.5, z + offZ - 0.49, x + offX + 0.14, y + 0.5, z + offZ + 0.49];
+    }
+  }
+  return [x - 0.5, y - 0.5, z - 0.5, x + 0.5, y + 0.5, z + 0.5];
+}
+
 export class VoxelWorld {
   public readonly group = new THREE.Group();
   public readonly meshes = new Map<string, THREE.InstancedMesh>();
   public readonly meshArray: THREE.InstancedMesh[] = [];
   private readonly instanceToKey = new Map<string, string[]>();
-  private readonly blocks = new Map<string, VoxelEntry>();
-  private readonly redstoneKeys = new Set<string>();
+  private readonly blocks = new Map<number, VoxelEntry>();
+  private readonly bucketEntries = new Map<string, Map<number, VoxelEntry>>();
+  private readonly aiEntries = new Map<number, VoxelEntry>();
+  private readonly solidGrid = new Uint8Array(GRID_TOTAL);
+  private readonly opaqueGrid = new Uint8Array(GRID_TOTAL);
+  private readonly redstoneKeys = new Set<number>();
   private readonly dirtyBuckets = new Set<string>();
   private readonly materialSet: BlockMaterialSet;
 
@@ -126,7 +301,7 @@ export class VoxelWorld {
   public readonly landmarks: WorldLandmark[] = [];
   public readonly structureMemory: StructureMemoryEntry[] = [];
   public currentPreset: WorldPreset = 'classic';
-  private readonly modifiedKeys = new Set<string>();
+  private readonly modifiedKeys = new Set<number>();
   private isGenerating = false;
 
   // Lush environmental flora (wildflowers, grass tufts, lily pads)
@@ -210,6 +385,15 @@ export class VoxelWorld {
     return `${type}:${shape}:${isPoweredBucket ? '1' : '0'}`;
   }
 
+  private getBucketMap(bKey: string): Map<number, VoxelEntry> {
+    let map = this.bucketEntries.get(bKey);
+    if (!map) {
+      map = new Map<number, VoxelEntry>();
+      this.bucketEntries.set(bKey, map);
+    }
+    return map;
+  }
+
   private ensureMesh(type: BlockType, shape: BlockShape, powered = false): THREE.InstancedMesh {
     const usePowered = Boolean(powered && this.materialSet.poweredMaterials[type]);
     const key = this.bucketKey(type, shape, usePowered);
@@ -240,42 +424,55 @@ export class VoxelWorld {
   }
 
   public getBlock(x: number, y: number, z: number): VoxelEntry | undefined {
-    return this.blocks.get(coordKey(x, y, z));
+    if (!inWorldBounds(x, y, z)) return undefined;
+    return this.blocks.get(gridIndex(x, y, z));
   }
 
   public getRedstoneEntries(): VoxelEntry[] {
     const out: VoxelEntry[] = [];
-    for (const k of this.redstoneKeys) {
-      const e = this.blocks.get(k);
+    for (const idx of this.redstoneKeys) {
+      const e = this.blocks.get(idx);
       if (e) out.push(e);
     }
     return out;
   }
 
   public setBlockPowered(x: number, y: number, z: number, powered: boolean): boolean {
-    const key = coordKey(x, y, z);
-    const entry = this.blocks.get(key);
+    if (!inWorldBounds(x, y, z)) return false;
+    const idx = gridIndex(x, y, z);
+    const entry = this.blocks.get(idx);
     if (!entry) return false;
     const prev = Boolean(entry.powered);
     if (prev === powered) return false;
-    this.dirtyBuckets.add(this.bucketKey(entry.type, entry.shape, prev));
+
+    const oldBucket = this.bucketKey(entry.type, entry.shape, prev);
+    this.bucketEntries.get(oldBucket)?.delete(idx);
+    this.dirtyBuckets.add(oldBucket);
+
     entry.powered = powered;
+    if (entry.type === 'iron_door') {
+      this.solidGrid[idx] = powered ? 0 : 1;
+    }
+
     this.ensureMesh(entry.type, entry.shape, powered);
-    this.dirtyBuckets.add(this.bucketKey(entry.type, entry.shape, powered));
+    const newBucket = this.bucketKey(entry.type, entry.shape, powered);
+    this.getBucketMap(newBucket).set(idx, entry);
+    this.dirtyBuckets.add(newBucket);
     return true;
   }
 
   public isSolidAt(x: number, y: number, z: number): boolean {
-    const b = this.blocks.get(coordKey(x, y, z));
-    if (!b) return false;
-    if (b.type === 'iron_door' && b.powered) return false;
-    return BLOCK_CATALOG[b.type].solid;
+    if (!inWorldBounds(x, y, z)) return false;
+    return this.solidGrid[gridIndex(x, y, z)] === 1;
   }
 
   public getSurfaceY(x: number, z: number): number {
+    if (x < WORLD_MIN_XZ || x > WORLD_MAX_XZ || z < WORLD_MIN_XZ || z > WORLD_MAX_XZ) {
+      return 0;
+    }
+    const base = ((x - WORLD_MIN_XZ) * GRID_SPAN_XZ + (z - WORLD_MIN_XZ)) * GRID_SPAN_Y;
     for (let y = WORLD_MAX_Y; y >= 0; y--) {
-      const b = this.blocks.get(coordKey(x, y, z));
-      if (b && BLOCK_CATALOG[b.type].solid && !(b.type === 'iron_door' && b.powered)) {
+      if (this.solidGrid[base + y] === 1) {
         return y;
       }
     }
@@ -283,49 +480,62 @@ export class VoxelWorld {
   }
 
   private markNeighborBucketsDirty(x: number, y: number, z: number) {
-    const offsets: Array<[number, number, number]> = [
-      [1, 0, 0],
-      [-1, 0, 0],
-      [0, 1, 0],
-      [0, -1, 0],
-      [0, 0, 1],
-      [0, 0, -1],
-    ];
-    for (const [dx, dy, dz] of offsets) {
-      const nb = this.blocks.get(coordKey(x + dx, y + dy, z + dz));
-      if (nb) {
-        this.dirtyBuckets.add(this.bucketKey(nb.type, nb.shape, nb.powered));
-      }
+    if (x < WORLD_MAX_XZ) {
+      const nb = this.blocks.get(gridIndex(x + 1, y, z));
+      if (nb) this.dirtyBuckets.add(this.bucketKey(nb.type, nb.shape, nb.powered));
+    }
+    if (x > WORLD_MIN_XZ) {
+      const nb = this.blocks.get(gridIndex(x - 1, y, z));
+      if (nb) this.dirtyBuckets.add(this.bucketKey(nb.type, nb.shape, nb.powered));
+    }
+    if (y < WORLD_MAX_Y) {
+      const nb = this.blocks.get(gridIndex(x, y + 1, z));
+      if (nb) this.dirtyBuckets.add(this.bucketKey(nb.type, nb.shape, nb.powered));
+    }
+    if (y > 0) {
+      const nb = this.blocks.get(gridIndex(x, y - 1, z));
+      if (nb) this.dirtyBuckets.add(this.bucketKey(nb.type, nb.shape, nb.powered));
+    }
+    if (z < WORLD_MAX_XZ) {
+      const nb = this.blocks.get(gridIndex(x, y, z + 1));
+      if (nb) this.dirtyBuckets.add(this.bucketKey(nb.type, nb.shape, nb.powered));
+    }
+    if (z > WORLD_MIN_XZ) {
+      const nb = this.blocks.get(gridIndex(x, y, z - 1));
+      if (nb) this.dirtyBuckets.add(this.bucketKey(nb.type, nb.shape, nb.powered));
     }
   }
 
   private isOpaqueCubeAt(x: number, y: number, z: number): boolean {
-    const b = this.blocks.get(coordKey(x, y, z));
-    if (!b) return false;
-    return b.shape === 'cube' && !BLOCK_CATALOG[b.type].transparent;
+    if (!inWorldBounds(x, y, z)) return false;
+    return this.opaqueGrid[gridIndex(x, y, z)] === 1;
   }
 
   private isCompletelyHidden(entry: VoxelEntry): boolean {
     if (entry.shape !== 'cube' || BLOCK_CATALOG[entry.type].transparent) {
       return false;
     }
+    const { x, y, z } = entry;
     if (
-      entry.x <= WORLD_MIN_XZ ||
-      entry.x >= WORLD_MAX_XZ ||
-      entry.z <= WORLD_MIN_XZ ||
-      entry.z >= WORLD_MAX_XZ ||
-      entry.y <= 0 ||
-      entry.y >= WORLD_MAX_Y
+      x <= WORLD_MIN_XZ ||
+      x >= WORLD_MAX_XZ ||
+      z <= WORLD_MIN_XZ ||
+      z >= WORLD_MAX_XZ ||
+      y <= 0 ||
+      y >= WORLD_MAX_Y
     ) {
       return false;
     }
+    const base = ((x - WORLD_MIN_XZ) * GRID_SPAN_XZ + (z - WORLD_MIN_XZ)) * GRID_SPAN_Y + y;
+    const strideX = GRID_SPAN_XZ * GRID_SPAN_Y;
+    const strideZ = GRID_SPAN_Y;
     return (
-      this.isOpaqueCubeAt(entry.x + 1, entry.y, entry.z) &&
-      this.isOpaqueCubeAt(entry.x - 1, entry.y, entry.z) &&
-      this.isOpaqueCubeAt(entry.x, entry.y + 1, entry.z) &&
-      this.isOpaqueCubeAt(entry.x, entry.y - 1, entry.z) &&
-      this.isOpaqueCubeAt(entry.x, entry.y, entry.z + 1) &&
-      this.isOpaqueCubeAt(entry.x, entry.y, entry.z - 1)
+      this.opaqueGrid[base + strideX] === 1 &&
+      this.opaqueGrid[base - strideX] === 1 &&
+      this.opaqueGrid[base + 1] === 1 &&
+      this.opaqueGrid[base - 1] === 1 &&
+      this.opaqueGrid[base + strideZ] === 1 &&
+      this.opaqueGrid[base - strideZ] === 1
     );
   }
 
@@ -340,18 +550,11 @@ export class VoxelWorld {
     facing: BlockFacing = 'n',
     markNeighbors = true
   ): boolean {
-    if (
-      x < WORLD_MIN_XZ ||
-      x > WORLD_MAX_XZ ||
-      z < WORLD_MIN_XZ ||
-      z > WORLD_MAX_XZ ||
-      y < 0 ||
-      y > WORLD_MAX_Y
-    ) {
+    if (!inWorldBounds(x, y, z)) {
       return false;
     }
-    const key = coordKey(x, y, z);
-    const existing = this.blocks.get(key);
+    const idx = gridIndex(x, y, z);
+    const existing = this.blocks.get(idx);
     if (
       existing &&
       existing.type === type &&
@@ -370,25 +573,54 @@ export class VoxelWorld {
         prevFacing: existing?.facing,
       });
     }
+    const prevOpaque = this.opaqueGrid[idx];
     if (existing) {
-      this.dirtyBuckets.add(this.bucketKey(existing.type, existing.shape, existing.powered));
+      const oldBucket = this.bucketKey(existing.type, existing.shape, existing.powered);
+      this.bucketEntries.get(oldBucket)?.delete(idx);
+      this.dirtyBuckets.add(oldBucket);
     }
+
     const defaultPowered = type === 'redstone_torch';
-    this.blocks.set(key, { x, y, z, type, shape, facing, byAI, powered: defaultPowered });
-    if (!this.isGenerating) {
-      this.modifiedKeys.add(key);
-    }
-    if (BLOCK_CATALOG[type].redstone) {
-      this.redstoneKeys.add(key);
+    const entry: VoxelEntry = {
+      x,
+      y,
+      z,
+      type,
+      shape,
+      facing,
+      byAI,
+      powered: defaultPowered,
+    };
+    this.blocks.set(idx, entry);
+    if (byAI) {
+      this.aiEntries.set(idx, entry);
     } else {
-      this.redstoneKeys.delete(key);
+      this.aiEntries.delete(idx);
+    }
+
+    const meta = BLOCK_CATALOG[type];
+    const nextOpaque = shape === 'cube' && !meta.transparent ? 1 : 0;
+    this.opaqueGrid[idx] = nextOpaque;
+    this.solidGrid[idx] = meta.solid && !(type === 'iron_door' && defaultPowered) ? 1 : 0;
+
+    if (!this.isGenerating) {
+      this.modifiedKeys.add(idx);
+    }
+    if (meta.redstone) {
+      this.redstoneKeys.add(idx);
+    } else {
+      this.redstoneKeys.delete(idx);
     }
     this.ensureMesh(type, shape, defaultPowered);
-    this.dirtyBuckets.add(this.bucketKey(type, shape, defaultPowered));
-    if (markNeighbors) {
+    const newBucket = this.bucketKey(type, shape, defaultPowered);
+    this.getBucketMap(newBucket).set(idx, entry);
+    this.dirtyBuckets.add(newBucket);
+    if (markNeighbors && prevOpaque !== nextOpaque) {
       this.markNeighborBucketsDirty(x, y, z);
     }
-    this.pruneFloraAt(x, y, z);
+    if (!this.isGenerating) {
+      this.pruneFloraAt(x, y, z);
+    }
     return true;
   }
 
@@ -398,9 +630,9 @@ export class VoxelWorld {
     z: number,
     undoLog?: UndoRecord[]
   ): boolean {
-    if (y <= 0) return false;
-    const key = coordKey(x, y, z);
-    const existing = this.blocks.get(key);
+    if (y <= 0 || !inWorldBounds(x, y, z)) return false;
+    const idx = gridIndex(x, y, z);
+    const existing = this.blocks.get(idx);
     if (!existing) return false;
     if (undoLog) {
       undoLog.push({
@@ -412,13 +644,23 @@ export class VoxelWorld {
         prevFacing: existing.facing,
       });
     }
-    this.blocks.delete(key);
+    const prevOpaque = this.opaqueGrid[idx];
+    this.blocks.delete(idx);
+    this.aiEntries.delete(idx);
+    this.solidGrid[idx] = 0;
+    this.opaqueGrid[idx] = 0;
+
+    const oldBucket = this.bucketKey(existing.type, existing.shape, existing.powered);
+    this.bucketEntries.get(oldBucket)?.delete(idx);
+    this.dirtyBuckets.add(oldBucket);
+
     if (!this.isGenerating) {
-      this.modifiedKeys.add(key);
+      this.modifiedKeys.add(idx);
     }
-    this.redstoneKeys.delete(key);
-    this.dirtyBuckets.add(this.bucketKey(existing.type, existing.shape, existing.powered));
-    this.markNeighborBucketsDirty(x, y, z);
+    this.redstoneKeys.delete(idx);
+    if (prevOpaque === 1) {
+      this.markNeighborBucketsDirty(x, y, z);
+    }
     this.pruneFloraAt(x, y + 1, z);
     return true;
   }
@@ -445,62 +687,220 @@ export class VoxelWorld {
     if (!type || hit.instanceId === undefined) return undefined;
     const key = this.instanceToKey.get(this.bucketKey(type, shape, powered))?.[hit.instanceId];
     if (!key) return undefined;
-    return this.blocks.get(key);
+    const [kx, ky, kz] = key.split(',').map(Number);
+    return this.getBlock(kx, ky, kz);
+  }
+
+  public raycastVoxel(
+    origin: THREE.Vector3,
+    direction: THREE.Vector3,
+    maxDist: number
+  ): { block: VoxelEntry; normal: THREE.Vector3; distance: number } | null {
+    const dx = direction.x;
+    const dy = direction.y;
+    const dz = direction.z;
+    const lenSq = dx * dx + dy * dy + dz * dz;
+    if (lenSq < 1e-10) return null;
+
+    // Advance ray quickly into world bounds if starting above WORLD_MAX_Y (e.g. orbit/high fly)
+    let tCur = 0;
+    const ox = origin.x;
+    const oy = origin.y;
+    const oz = origin.z;
+
+    let ix = Math.floor(ox + 0.5);
+    let iy = Math.floor(oy + 0.5);
+    let iz = Math.floor(oz + 0.5);
+
+    const stepX = dx > 0 ? 1 : -1;
+    const stepY = dy > 0 ? 1 : -1;
+    const stepZ = dz > 0 ? 1 : -1;
+
+    const tDeltaX = Math.abs(dx) > 1e-8 ? Math.abs(1 / dx) : Infinity;
+    const tDeltaY = Math.abs(dy) > 1e-8 ? Math.abs(1 / dy) : Infinity;
+    const tDeltaZ = Math.abs(dz) > 1e-8 ? Math.abs(1 / dz) : Infinity;
+
+    let tMaxX =
+      Math.abs(dx) > 1e-8
+        ? ((dx > 0 ? ix + 0.5 - ox : ox - (ix - 0.5)) * tDeltaX)
+        : Infinity;
+    let tMaxY =
+      Math.abs(dy) > 1e-8
+        ? ((dy > 0 ? iy + 0.5 - oy : oy - (iy - 0.5)) * tDeltaY)
+        : Infinity;
+    let tMaxZ =
+      Math.abs(dz) > 1e-8
+        ? ((dz > 0 ? iz + 0.5 - oz : oz - (iz - 0.5)) * tDeltaZ)
+        : Infinity;
+
+    let lastNx = 0;
+    let lastNy = 0;
+    let lastNz = 0;
+
+    const maxSteps = Math.ceil(maxDist * 3.5) + 6;
+    for (let step = 0; step < maxSteps && tCur <= maxDist; step++) {
+      if (inWorldBounds(ix, iy, iz)) {
+        const entry = this.blocks.get(gridIndex(ix, iy, iz));
+        if (entry) {
+          if (
+            entry.shape === 'cube' &&
+            !BLOCK_CATALOG[entry.type].redstone
+          ) {
+            if (tCur > 0.0001 || (lastNx === 0 && lastNy === 0 && lastNz === 0)) {
+              const nx = lastNx || (dx > 0 ? -1 : 1);
+              const ny = lastNx === 0 && lastNz === 0 ? lastNy || (dy > 0 ? -1 : 1) : lastNy;
+              const nz = lastNz;
+              return {
+                block: entry,
+                normal: new THREE.Vector3(nx, ny, nz),
+                distance: tCur,
+              };
+            }
+          } else {
+            const [minX, minY, minZ, maxX, maxY, maxZ] = getEntryAABB(entry);
+            const hit = intersectRayAABB(
+              ox,
+              oy,
+              oz,
+              dx,
+              dy,
+              dz,
+              minX,
+              minY,
+              minZ,
+              maxX,
+              maxY,
+              maxZ
+            );
+            if (hit && hit.t <= maxDist) {
+              let nx = hit.nx;
+              let ny = hit.ny;
+              let nz = hit.nz;
+              if (nx === 0 && ny === 0 && nz === 0) {
+                if (lastNx !== 0 || lastNy !== 0 || lastNz !== 0) {
+                  nx = lastNx;
+                  ny = lastNy;
+                  nz = lastNz;
+                } else {
+                  const ax = Math.abs(dx);
+                  const ay = Math.abs(dy);
+                  const az = Math.abs(dz);
+                  if (ax >= ay && ax >= az) nx = dx > 0 ? -1 : 1;
+                  else if (ay >= ax && ay >= az) ny = dy > 0 ? -1 : 1;
+                  else nz = dz > 0 ? -1 : 1;
+                }
+              }
+              return {
+                block: entry,
+                normal: new THREE.Vector3(nx, ny, nz),
+                distance: hit.t,
+              };
+            }
+          }
+        }
+      }
+
+      if (tMaxX < tMaxY) {
+        if (tMaxX < tMaxZ) {
+          tCur = tMaxX;
+          tMaxX += tDeltaX;
+          ix += stepX;
+          lastNx = -stepX;
+          lastNy = 0;
+          lastNz = 0;
+        } else {
+          tCur = tMaxZ;
+          tMaxZ += tDeltaZ;
+          iz += stepZ;
+          lastNx = 0;
+          lastNy = 0;
+          lastNz = -stepZ;
+        }
+      } else {
+        if (tMaxY < tMaxZ) {
+          tCur = tMaxY;
+          tMaxY += tDeltaY;
+          iy += stepY;
+          lastNx = 0;
+          lastNy = -stepY;
+          lastNz = 0;
+        } else {
+          tCur = tMaxZ;
+          tMaxZ += tDeltaZ;
+          iz += stepZ;
+          lastNx = 0;
+          lastNy = 0;
+          lastNz = -stepZ;
+        }
+      }
+    }
+    return null;
   }
 
   public syncMeshes() {
     if (this.dirtyBuckets.size === 0) return;
 
-    const grouped = new Map<string, VoxelEntry[]>();
-    for (const bKey of this.dirtyBuckets) {
-      grouped.set(bKey, []);
-    }
-
-    for (const entry of this.blocks.values()) {
-      const bKey = this.bucketKey(entry.type, entry.shape, entry.powered);
-      const bucket = grouped.get(bKey);
-      if (bucket && !this.isCompletelyHidden(entry)) {
-        bucket.push(entry);
-      }
-    }
-
     for (const bKey of this.dirtyBuckets) {
       const [type, shape, pFlag] = bKey.split(':') as [BlockType, BlockShape, string];
       const powered = pFlag === '1';
       const mesh = this.ensureMesh(type, shape, powered);
-      const entries = grouped.get(bKey) ?? [];
+      const bucketMap = this.bucketEntries.get(bKey);
       const keys: string[] = [];
       const maxCap = getMaxInstances(type, shape);
-      const count = Math.min(entries.length, maxCap);
+      let count = 0;
 
-      for (let i = 0; i < count; i++) {
-        const e = entries[i];
-        let offY = 0;
-        this.dummyScale.set(1, 1, 1);
-        if (e.shape === 'cube') {
-          if (e.type === 'redstone_wire') {
-            this.dummyScale.set(1, 0.08, 1);
-            offY = -0.46;
-          } else if (e.type === 'redstone_plate') {
-            this.dummyScale.set(0.76, e.powered ? 0.07 : 0.14, 0.76);
-            offY = e.powered ? -0.465 : -0.43;
-          } else if (e.type === 'redstone_repeater') {
-            this.dummyScale.set(0.92, 0.24, 0.92);
-            offY = -0.38;
-          } else if (e.type === 'redstone_torch') {
-            this.dummyScale.set(0.24, 0.72, 0.24);
-            offY = -0.14;
-          } else if (e.type === 'iron_door') {
-            this.dummyScale.set(0.98, 1, 0.24);
+      if (bucketMap && bucketMap.size > 0) {
+        for (const e of bucketMap.values()) {
+          if (count >= maxCap) break;
+          if (this.isCompletelyHidden(e)) continue;
+
+          let offX = 0;
+          let offY = 0;
+          let offZ = 0;
+          let yaw = facingToYaw(e.facing);
+          this.dummyScale.set(1, 1, 1);
+
+          if (e.shape === 'cube') {
+            if (e.type === 'redstone_wire') {
+              this.dummyScale.set(1, 0.08, 1);
+              offY = -0.46;
+            } else if (e.type === 'redstone_plate') {
+              this.dummyScale.set(0.76, e.powered ? 0.07 : 0.14, 0.76);
+              offY = e.powered ? -0.465 : -0.43;
+            } else if (e.type === 'redstone_repeater') {
+              this.dummyScale.set(0.92, 0.24, 0.92);
+              offY = -0.38;
+            } else if (e.type === 'redstone_torch') {
+              this.dummyScale.set(0.24, 0.72, 0.24);
+              offY = -0.14;
+            } else if (e.type === 'redstone_button') {
+              this.dummyScale.set(0.46, 0.24, 0.46);
+              offY = e.powered ? -0.40 : -0.36;
+            } else if (e.type === 'redstone_lever') {
+              this.dummyScale.set(0.56, 0.36, 0.56);
+              offY = -0.32;
+            } else if (e.type === 'iron_door') {
+              this.dummyScale.set(0.98, 1, 0.24);
+              if (e.powered) {
+                const cosY = Math.cos(yaw);
+                const sinY = Math.sin(yaw);
+                offX = -0.38 * cosY + -0.38 * sinY;
+                offZ = 0.38 * sinY + -0.38 * cosY;
+                yaw += Math.PI / 2;
+              }
+            }
           }
+
+          this.dummyPos.set(e.x + offX, e.y + offY, e.z + offZ);
+          this.dummyEuler.set(0, yaw, 0);
+          this.dummyQuat.setFromEuler(this.dummyEuler);
+          this.dummyMatrix.compose(this.dummyPos, this.dummyQuat, this.dummyScale);
+          mesh.setMatrixAt(count, this.dummyMatrix);
+          keys.push(coordKey(e.x, e.y, e.z));
+          count++;
         }
-        this.dummyPos.set(e.x, e.y + offY, e.z);
-        this.dummyEuler.set(0, facingToYaw(e.facing), 0);
-        this.dummyQuat.setFromEuler(this.dummyEuler);
-        this.dummyMatrix.compose(this.dummyPos, this.dummyQuat, this.dummyScale);
-        mesh.setMatrixAt(i, this.dummyMatrix);
-        keys.push(coordKey(e.x, e.y, e.z));
       }
+
       this.dummyScale.set(1, 1, 1);
       mesh.count = count;
       mesh.instanceMatrix.needsUpdate = true;
@@ -670,13 +1070,7 @@ export class VoxelWorld {
       );
     }
 
-    const customBlocks: VoxelEntry[] = [];
-    for (const b of this.blocks.values()) {
-      if (b.byAI) {
-        customBlocks.push(b);
-      }
-    }
-    if (customBlocks.length > 0) {
+    if (this.aiEntries.size > 0) {
       let minX = Infinity,
         maxX = -Infinity,
         minY = Infinity,
@@ -684,7 +1078,7 @@ export class VoxelWorld {
         minZ = Infinity,
         maxZ = -Infinity;
       const typeCounts = new Map<BlockType, number>();
-      for (const b of customBlocks) {
+      for (const b of this.aiEntries.values()) {
         if (b.x < minX) minX = b.x;
         if (b.x > maxX) maxX = b.x;
         if (b.y < minY) minY = b.y;
@@ -699,7 +1093,7 @@ export class VoxelWorld {
         .map(([t, c]) => `${t}:${c}`)
         .join(', ');
       parts.push(
-        `${customBlocks.length} placed blocks spanning (${minX},${minY},${minZ})..(${maxX},${maxY},${maxZ}) [${topTypes}]`
+        `${this.aiEntries.size} placed blocks spanning (${minX},${minY},${minZ})..(${maxX},${maxY},${maxZ}) [${topTypes}]`
       );
     }
 
@@ -708,9 +1102,9 @@ export class VoxelWorld {
 
   public exportDiffs(): SerializedVoxelDiff[] {
     const diffs: SerializedVoxelDiff[] = [];
-    for (const key of this.modifiedKeys) {
-      const [sx, sy, sz] = key.split(',').map(Number);
-      const b = this.blocks.get(key);
+    for (const idx of this.modifiedKeys) {
+      const [sx, sy, sz] = idxToCoords(idx);
+      const b = this.blocks.get(idx);
       if (b) {
         diffs.push({
           x: b.x,
@@ -760,6 +1154,10 @@ export class VoxelWorld {
   public resetWorld(preset: WorldPreset = this.currentPreset) {
     this.currentPreset = preset;
     this.blocks.clear();
+    this.bucketEntries.clear();
+    this.aiEntries.clear();
+    this.solidGrid.fill(0);
+    this.opaqueGrid.fill(0);
     this.redstoneKeys.clear();
     this.modifiedKeys.clear();
     this.floraEntries.length = 0;
