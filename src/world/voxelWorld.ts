@@ -763,6 +763,9 @@ export class VoxelWorld {
     if (markNeighbors && prevOpaque !== nextOpaque) {
       this.markNeighborBucketsDirty(x, y, z);
     }
+    if (!this.isGenerating && nextOpaque === 0 && y <= this.undergroundTopY[colIndex(x, z)]) {
+      this.revealUndergroundNeighbors(x, y, z);
+    }
     if (!this.isGenerating) {
       this.pruneFloraAt(x, y, z);
     }
@@ -912,7 +915,10 @@ export class VoxelWorld {
     const maxSteps = Math.ceil(maxDist * 3.5) + 6;
     for (let step = 0; step < maxSteps && tCur <= maxDist; step++) {
       if (inWorldBounds(ix, iy, iz)) {
-        const entry = this.blocks.get(gridIndex(ix, iy, iz));
+        const idx = gridIndex(ix, iy, iz);
+        const entry =
+          this.blocks.get(idx) ??
+          (this.isVirtualUndergroundAt(ix, iy, iz) ? this.getBlock(ix, iy, iz) : undefined);
         if (entry) {
           if (
             entry.shape === 'cube' &&

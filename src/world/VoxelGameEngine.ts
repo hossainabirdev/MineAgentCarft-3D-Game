@@ -459,8 +459,26 @@ export class VoxelGameEngine {
     this.world = new VoxelWorld(this.materialSet);
     this.scene.add(this.world.group);
 
-    // Distant ocean skirt outside the 257x257 world so horizon looks seamless
-    const horizonGeo = new THREE.PlaneGeometry(860, 860);
+    // Distant ocean skirt strictly outside the 257x257 world so underground digging is never covered
+    const outerHalf = 430;
+    const innerMin = WORLD_MIN_XZ - 0.5;
+    const innerMax = WORLD_MAX_XZ + 0.5;
+    const horizonShape = new THREE.Shape();
+    horizonShape.moveTo(-outerHalf, -outerHalf);
+    horizonShape.lineTo(outerHalf, -outerHalf);
+    horizonShape.lineTo(outerHalf, outerHalf);
+    horizonShape.lineTo(-outerHalf, outerHalf);
+    horizonShape.closePath();
+
+    const worldHole = new THREE.Path();
+    worldHole.moveTo(innerMin, innerMin);
+    worldHole.lineTo(innerMin, innerMax);
+    worldHole.lineTo(innerMax, innerMax);
+    worldHole.lineTo(innerMax, innerMin);
+    worldHole.closePath();
+    horizonShape.holes.push(worldHole);
+
+    const horizonGeo = new THREE.ShapeGeometry(horizonShape);
     horizonGeo.rotateX(-Math.PI / 2);
     const horizonMat = new THREE.MeshStandardMaterial({
       color: '#2569b8',
@@ -3789,7 +3807,7 @@ export class VoxelGameEngine {
       this.playerVel.y = THREE.MathUtils.damp(this.playerVel.y, vy, 12, dt);
       const nextY = THREE.MathUtils.clamp(
         this.playerPos.y + this.playerVel.y * dt,
-        1,
+        0.5,
         WORLD_MAX_Y + 6
       );
       if (!this.collidesAt(this.playerPos.x, nextY, this.playerPos.z)) {
