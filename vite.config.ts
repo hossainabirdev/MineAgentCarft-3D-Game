@@ -16,12 +16,12 @@ export default defineConfig(() => {
         name: 'copy-unbundled-src-assets',
         apply: 'build',
         generateBundle(_options, bundle): void {
-          const MAX_PAGES_ASSET_BYTES = 24 * 1024 * 1024;
+          const MAX_WASM_BYTES = 20 * 1024 * 1024;
           for (const [fileName, chunk] of Object.entries(bundle)) {
             if (
               chunk.type === 'asset' &&
               fileName.endsWith('.wasm') &&
-              Buffer.byteLength(chunk.source) > MAX_PAGES_ASSET_BYTES
+              Buffer.byteLength(chunk.source) > MAX_WASM_BYTES
             ) {
               delete bundle[fileName];
             }
@@ -34,14 +34,18 @@ export default defineConfig(() => {
           const distDir = path.resolve(__dirname, 'dist');
           const distAssetsDir = path.resolve(distDir, 'assets');
           if (fs.existsSync(distAssetsDir)) {
-            const MAX_PAGES_ASSET_BYTES = 24 * 1024 * 1024;
-            for (const entry of fs.readdirSync(distAssetsDir)) {
-              if (!entry.endsWith('.wasm')) continue;
-              const full = path.join(distAssetsDir, entry);
-              if (fs.statSync(full).size > MAX_PAGES_ASSET_BYTES) {
-                fs.rmSync(full, { force: true });
+            const MAX_WASM_BYTES = 20 * 1024 * 1024;
+            const pruneLargeWasm = (dir: string): void => {
+              for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+                const full = path.join(dir, entry.name);
+                if (entry.isDirectory()) {
+                  pruneLargeWasm(full);
+                } else if (entry.name.endsWith('.wasm') && fs.statSync(full).size > MAX_WASM_BYTES) {
+                  fs.rmSync(full, { force: true });
+                }
               }
-            }
+            };
+            pruneLargeWasm(distAssetsDir);
           }
           const srcAssets = path.resolve(__dirname, 'src/assets');
           const distAssets = path.resolve(distDir, 'src/assets');

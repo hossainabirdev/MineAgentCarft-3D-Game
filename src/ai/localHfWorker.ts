@@ -2,6 +2,10 @@ import { env, pipeline } from '@huggingface/transformers';
 
 env.allowLocalModels = false;
 env.useBrowserCache = true;
+if (env.backends.onnx.wasm) {
+  env.backends.onnx.wasm.wasmPaths =
+    'https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2/dist/';
+}
 
 type ChatTurn = { role: 'system' | 'user' | 'assistant'; content: string };
 
