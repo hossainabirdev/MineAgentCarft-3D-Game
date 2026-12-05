@@ -769,6 +769,133 @@ export function createBlockMaterials(maxAnisotropy: number): BlockMaterialSet {
     ctx.fillRect(48, 32, 8, 12);
   }, 215);
 
+  // Interactive Technology & Elemental Canvases (Fire, TNT, Thruster, Weather Beacon)
+  const fireCanvas = makeHiResCanvas((ctx, rng) => {
+    ctx.clearRect(0, 0, TEX_SIZE, TEX_SIZE);
+    const drawTongue = (x: number, w: number, h: number, col: string) => {
+      ctx.fillStyle = col;
+      ctx.fillRect(x, TEX_SIZE - h, w, h);
+    };
+    // Outer deep orange flames
+    for (let x = 2; x < TEX_SIZE - 4; x += 6) {
+      const h = 24 + Math.floor(rng() * 34);
+      drawTongue(x, 6, h, '#ea580c');
+    }
+    // Mid bright orange flames
+    for (let x = 6; x < TEX_SIZE - 6; x += 6) {
+      const h = 18 + Math.floor(rng() * 28);
+      drawTongue(x, 6, h, '#f97316');
+    }
+    // Inner yellow flame core
+    for (let x = 12; x < TEX_SIZE - 12; x += 5) {
+      const h = 12 + Math.floor(rng() * 22);
+      drawTongue(x, 5, h, '#facc15');
+    }
+    // White-hot embers
+    ctx.fillStyle = '#fef9c3';
+    ctx.fillRect(24, 46, 16, 14);
+    ctx.fillRect(16, 52, 8, 10);
+    ctx.fillRect(40, 50, 8, 12);
+    for (let i = 0; i < 14; i++) {
+      ctx.fillStyle = rng() > 0.5 ? '#fde047' : '#fb923c';
+      ctx.fillRect(8 + Math.floor(rng() * 48), 6 + Math.floor(rng() * 24), 3, 4);
+    }
+  }, 216);
+
+  const makeTntCanvas = (armed: boolean) =>
+    makeHiResCanvas((ctx, rng) => {
+      // Red explosive vertical staves
+      for (let x = 0; x < TEX_SIZE; x += 8) {
+        ctx.fillStyle = armed
+          ? x % 16 === 0
+            ? '#ff4d4d'
+            : '#ef4444'
+          : x % 16 === 0
+          ? '#b91c1c'
+          : '#dc2626';
+        ctx.fillRect(x, 0, 8, TEX_SIZE);
+        ctx.fillStyle = 'rgba(0,0,0,0.22)';
+        ctx.fillRect(x + 7, 0, 1, TEX_SIZE);
+      }
+      // Top & bottom dark iron bands
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(0, 0, TEX_SIZE, 8);
+      ctx.fillRect(0, TEX_SIZE - 8, TEX_SIZE, 8);
+      // Cream paper label band
+      ctx.fillStyle = armed ? '#fff7ed' : '#f1f5f9';
+      ctx.fillRect(0, 21, TEX_SIZE, 22);
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillRect(0, 21, TEX_SIZE, 2);
+      ctx.fillRect(0, 41, TEX_SIZE, 2);
+      // Crisp pixel letters "TNT"
+      ctx.fillStyle = '#0f172a';
+      // T
+      ctx.fillRect(8, 26, 12, 3);
+      ctx.fillRect(12, 26, 4, 12);
+      // N
+      ctx.fillRect(25, 26, 3, 12);
+      ctx.fillRect(28, 29, 3, 3);
+      ctx.fillRect(31, 32, 3, 3);
+      ctx.fillRect(34, 26, 3, 12);
+      // T
+      ctx.fillRect(43, 26, 12, 3);
+      ctx.fillRect(47, 26, 4, 12);
+      // Slight texture speckling
+      for (let i = 0; i < 25; i++) {
+        ctx.fillStyle = 'rgba(255,255,255,0.12)';
+        ctx.fillRect(Math.floor(rng() * 60), Math.floor(rng() * 18), 2, 2);
+      }
+    }, armed ? 218 : 217);
+  const tntOffCanvas = makeTntCanvas(false);
+  const tntOnCanvas = makeTntCanvas(true);
+
+  const makeThrusterCanvas = (lit: boolean) =>
+    makeHiResCanvas((ctx) => {
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(0, 0, TEX_SIZE, TEX_SIZE);
+      addSubtleBevel(ctx, '#64748b', '#0f172a', 4);
+      // Copper/gold thrust ring
+      ctx.fillStyle = '#d97706';
+      ctx.fillRect(8, 8, TEX_SIZE - 16, TEX_SIZE - 16);
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(13, 13, TEX_SIZE - 26, TEX_SIZE - 26);
+      // Nozzle louvers
+      ctx.fillStyle = '#475569';
+      ctx.fillRect(0, 28, TEX_SIZE, 8);
+      ctx.fillRect(28, 0, 8, TEX_SIZE);
+      // Glowing plasma core
+      ctx.fillStyle = lit ? '#38bdf8' : '#f97316';
+      ctx.fillRect(18, 18, 28, 28);
+      ctx.fillStyle = lit ? '#e0f2fe' : '#fde047';
+      ctx.fillRect(24, 24, 16, 16);
+    }, lit ? 220 : 219);
+  const thrusterOffCanvas = makeThrusterCanvas(false);
+  const thrusterOnCanvas = makeThrusterCanvas(true);
+
+  const makeWeatherBeaconCanvas = (active: boolean) =>
+    makeHiResCanvas((ctx) => {
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(0, 0, TEX_SIZE, TEX_SIZE);
+      addSubtleBevel(ctx, active ? '#7dd3fc' : '#475569', '#020617', 4);
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(8, 8, TEX_SIZE - 16, TEX_SIZE - 16);
+      // Storm crystal core
+      ctx.fillStyle = active ? '#0284c7' : '#0369a1';
+      ctx.fillRect(14, 14, 36, 36);
+      ctx.fillStyle = active ? '#38bdf8' : '#0ea5e9';
+      ctx.fillRect(20, 20, 24, 24);
+      ctx.fillStyle = active ? '#e0f2fe' : '#7dd3fc';
+      ctx.fillRect(26, 26, 12, 12);
+      // Corner copper/gold bolts
+      ctx.fillStyle = '#eab308';
+      ctx.fillRect(6, 6, 5, 5);
+      ctx.fillRect(53, 6, 5, 5);
+      ctx.fillRect(6, 53, 5, 5);
+      ctx.fillRect(53, 53, 5, 5);
+    }, active ? 222 : 221);
+  const weatherOffCanvas = makeWeatherBeaconCanvas(false);
+  const weatherOnCanvas = makeWeatherBeaconCanvas(true);
+
   const materials: Record<BlockType, THREE.Material | THREE.Material[]> = {
     grass: [grassSideMat, grassSideMat, grassTopMat, dirtMat, grassSideMat, grassSideMat],
     dirt: dirtMat,
@@ -930,6 +1057,40 @@ export function createBlockMaterials(maxAnisotropy: number): BlockMaterialSet {
       },
       0.04
     ),
+    fire: makeMat(
+      fireCanvas,
+      {
+        transparent: true,
+        alphaTest: 0.22,
+        side: THREE.DoubleSide,
+        roughness: 0.35,
+        emissive: new THREE.Color('#ff6a00'),
+        emissiveIntensity: 1.35,
+      },
+      0,
+      true
+    ),
+    tnt: makeMat(tntOffCanvas, { roughness: 0.65, metalness: 0.08 }, 0.05),
+    thruster: makeMat(
+      thrusterOffCanvas,
+      {
+        roughness: 0.35,
+        metalness: 0.72,
+        emissive: new THREE.Color('#f97316'),
+        emissiveIntensity: 0.55,
+      },
+      0.05
+    ),
+    weather_beacon: makeMat(
+      weatherOffCanvas,
+      {
+        roughness: 0.28,
+        metalness: 0.6,
+        emissive: new THREE.Color('#0284c7'),
+        emissiveIntensity: 0.4,
+      },
+      0.05
+    ),
   };
 
   const poweredMaterials: Partial<Record<BlockType, THREE.Material | THREE.Material[]>> = {
@@ -1016,6 +1177,35 @@ export function createBlockMaterials(maxAnisotropy: number): BlockMaterialSet {
       0.045,
       true
     ),
+    tnt: makeMat(
+      tntOnCanvas,
+      {
+        roughness: 0.45,
+        emissive: new THREE.Color('#ff4500'),
+        emissiveIntensity: 0.75,
+      },
+      0.04
+    ),
+    thruster: makeMat(
+      thrusterOnCanvas,
+      {
+        roughness: 0.22,
+        metalness: 0.78,
+        emissive: new THREE.Color('#38bdf8'),
+        emissiveIntensity: 1.25,
+      },
+      0.04
+    ),
+    weather_beacon: makeMat(
+      weatherOnCanvas,
+      {
+        roughness: 0.18,
+        metalness: 0.65,
+        emissive: new THREE.Color('#38bdf8'),
+        emissiveIntensity: 1.35,
+      },
+      0.04
+    ),
   };
 
   const previewSources: Record<BlockType, HTMLCanvasElement> = {
@@ -1084,6 +1274,10 @@ export function createBlockMaterials(maxAnisotropy: number): BlockMaterialSet {
     tinted_glass: tintedGlassCanvas,
     neon_cyan: neonCyanCanvas,
     neon_magenta: neonMagentaCanvas,
+    fire: fireCanvas,
+    tnt: tntOffCanvas,
+    thruster: thrusterOffCanvas,
+    weather_beacon: weatherOnCanvas,
   };
 
   for (const type of BLOCK_TYPES) {

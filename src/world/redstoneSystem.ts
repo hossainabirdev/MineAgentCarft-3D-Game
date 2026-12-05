@@ -3,6 +3,8 @@ import { BLOCK_CATALOG, WORLD_MAX_XZ, WORLD_MAX_Y, WORLD_MIN_XZ, type BlockFacin
 import { soundEngine } from './sound';
 import { coordKey, type VoxelEntry, type VoxelWorld } from './voxelWorld';
 
+export type TechTriggerKind = 'ignite_tnt' | 'launch_thruster' | 'toggle_weather';
+
 function facingToVec(facing?: BlockFacing): { dx: number; dz: number } {
   switch (facing) {
     case 'e':
@@ -95,6 +97,12 @@ export class RedstoneSystem {
         return 'Step / Press Plate';
       case 'iron_door':
         return entry.powered || this.manualOpenDoors.has(key) ? 'Close Door' : 'Open Door';
+      case 'tnt':
+        return 'Ignite Bomb / TNT';
+      case 'thruster':
+        return 'Launch Rocket / Missile';
+      case 'weather_beacon':
+        return 'Toggle Rain / Storm';
       default:
         return null;
     }
@@ -105,7 +113,14 @@ export class RedstoneSystem {
     y: number,
     z: number,
     world: VoxelWorld
-  ): 'lever' | 'button' | 'repeater' | 'plate' | 'door' | null {
+  ):
+    | 'lever'
+    | 'button'
+    | 'repeater'
+    | 'plate'
+    | 'door'
+    | TechTriggerKind
+    | null {
     const entry = world.getBlock(x, y, z);
     if (!entry) return null;
     const key = coordKey(x, y, z);
@@ -165,6 +180,18 @@ export class RedstoneSystem {
       return 'door';
     }
 
+    if (entry.type === 'tnt') {
+      return 'ignite_tnt';
+    }
+
+    if (entry.type === 'thruster') {
+      return 'launch_thruster';
+    }
+
+    if (entry.type === 'weather_beacon') {
+      return 'toggle_weather';
+    }
+
     return null;
   }
 
@@ -172,7 +199,9 @@ export class RedstoneSystem {
     dt: number,
     world: VoxelWorld,
     actorPositions: THREE.Vector3[],
-    onSpark?: (x: number, y: number, z: number, color: string) => void
+    onSpark?: (x: number, y: number, z: number, color: string) => void,
+    onTechTrigger?: (kind: TechTriggerKind, x: number, y: number, z: number) => void,
+    weatherActive = false
   ) {
     // Decrement active push buttons and manual plate pulses
     if (this.buttonTimers.size > 0) {
@@ -348,10 +377,11 @@ export class RedstoneSystem {
       }
     }
 
-    // 3. Apply power to lamps, doors, repeaters, and pistons
+    // 3. Apply power to lamps, doors, repeaters, pistons, and technology blocks
     const nextRepeaterPowered = new Set<string>();
     const poweredPistons: VoxelEntry[] = [];
     const activePistonKeys = new Set<string>();
+    const techTriggers: Array<{ kind: TechTriggerKind; x: number; y: number; z: number }> = [];
     let visualChanged = false;
 
     for (const b of redstoneBlocks) {
@@ -377,7 +407,14 @@ export class RedstoneSystem {
         if (isPowered) {
           nextRepeaterPowered.add(k);
         }
-      } else if (b.type === 'redstone_lamp' || b.type === 'iron_door' || b.type === 'redstone_piston') {
+      } else if (
+        b.type === 'redstone_lamp' ||
+        b.type === 'iron_door' ||
+        b.type === 'redstone_piston' ||
+        b.type === 'tnt' ||
+        b.type === 'thruster' ||
+        b.type === 'weather_beacon'
+      ) {
         isPowered = strongPower.has(k) || weakPower.has(k);
         // Check block right below/above for doors (2-block tall doors share power + manual toggle!)
         if (b.type === 'iron_door') {
@@ -408,7 +445,16 @@ export class RedstoneSystem {
       }
 
       const prevPowered = Boolean(b.powered);
-      if (world.setBlockPowered(b.x, b.y, b.z, isPowered)) {
+      if (b.type === 'tnt' && isPowered && !prevPowered) {
+        techTriggers.push({ kind: 'ignite_tnt', x: b.x, y: b.y, z: b.z });
+      } else if (b.type === 'thruster' && isPowered && !prevPowered) {
+        techTriggers.push({ kind: 'launch_thruster', x: b.x, y: b.y, z: b.z });
+      } else if (b.type === 'weather_beacon' && isPowered && !prevPowered) {
+        techTriggers.push({ kind: 'toggle_weather', x: b.x, y: b.y, z: b.z });
+      }
+
+      const visualPowered = b.type === 'weather_beacon' ? isPowered || weatherActive : isPowered;
+      if (world.setBlockPowered(b.x, b.y, b.z, visualPowered)) {
         visualChanged = true;
         if (b.type === 'iron_door') {
           soundEngine.playClick(isPowered);
@@ -514,6 +560,12 @@ export class RedstoneSystem {
 
     if (visualChanged) {
       world.syncMeshes();
+    }
+
+    if (onTechTrigger && techTriggers.length > 0) {
+      for (const trig of techTriggers) {
+        onTechTrigger(trig.kind, trig.x, trig.y, trig.z);
+      }
     }
   }
 }

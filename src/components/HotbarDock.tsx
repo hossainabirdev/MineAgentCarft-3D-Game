@@ -312,10 +312,11 @@ export const HotbarDock: React.FC<HotbarDockProps> = ({
 
   const openBelow =
     typeof window !== 'undefined' ? layout.y < window.innerHeight * 0.45 : false;
-  const isSmallScreen = typeof window !== 'undefined' && window.innerWidth < 640;
-  const slotPx = Math.round((isSmallScreen ? 38 : 42) * layout.scale);
-  const iconPx = Math.round((isSmallScreen ? 22 : 24) * layout.scale);
-  const compactMode = layout.width !== null && layout.width < 560;
+  const isCompactViewport =
+    typeof window !== 'undefined' && (window.innerWidth < 640 || window.innerHeight < 520);
+  const slotPx = Math.round((isCompactViewport ? 36 : 42) * layout.scale);
+  const iconPx = Math.round((isCompactViewport ? 20 : 24) * layout.scale);
+  const compactMode = (layout.width !== null && layout.width < 680) || isCompactViewport;
 
   return (
     <div
@@ -347,7 +348,7 @@ export const HotbarDock: React.FC<HotbarDockProps> = ({
         style={{
           width: layout.width ? `${layout.width}px` : undefined,
         }}
-        className={`relative flex flex-nowrap sm:flex-wrap items-center gap-1.5 rounded-xl border bg-slate-950/92 backdrop-blur-md px-2 sm:px-2.5 py-1.5 sm:py-2 shadow-2xl select-none max-w-[calc(100vw-16px)] overflow-x-auto sm:overflow-visible ${
+        className={`relative flex flex-nowrap items-center gap-1.5 rounded-xl border bg-slate-950/92 backdrop-blur-md px-2 sm:px-2.5 py-1.5 sm:py-2 shadow-2xl select-none max-w-[calc(100vw-16px)] overflow-visible ${
           dragging || resizing ? 'border-emerald-400/70' : 'border-white/10'
         }`}
       >
@@ -415,7 +416,7 @@ export const HotbarDock: React.FC<HotbarDockProps> = ({
             }`}
           >
             <Layers className="h-3.5 w-3.5 shrink-0" />
-            {!compactMode && <span className="hidden sm:inline">Auto</span>}
+            {!compactMode && <span className="hidden lg:inline">Auto</span>}
           </button>
           <button
             type="button"
@@ -428,7 +429,7 @@ export const HotbarDock: React.FC<HotbarDockProps> = ({
             }`}
           >
             <Pickaxe className="h-3.5 w-3.5 shrink-0" />
-            {!compactMode && <span className="hidden sm:inline">Mine</span>}
+            {!compactMode && <span className="hidden lg:inline">Mine</span>}
           </button>
           <button
             type="button"
@@ -441,7 +442,7 @@ export const HotbarDock: React.FC<HotbarDockProps> = ({
             }`}
           >
             <Hammer className="h-3.5 w-3.5 shrink-0" />
-            {!compactMode && <span className="hidden sm:inline">Place</span>}
+            {!compactMode && <span className="hidden lg:inline">Place</span>}
           </button>
           <button
             type="button"
@@ -454,7 +455,7 @@ export const HotbarDock: React.FC<HotbarDockProps> = ({
             }`}
           >
             <Hand className="h-3.5 w-3.5 shrink-0" />
-            {!compactMode && <span className="hidden sm:inline">Use</span>}
+            {!compactMode && <span className="hidden lg:inline">Use</span>}
           </button>
           <button
             type="button"
@@ -472,13 +473,13 @@ export const HotbarDock: React.FC<HotbarDockProps> = ({
           >
             <PackageOpen className="h-3.5 w-3.5 shrink-0" />
             {!compactMode && (
-              <span className="hidden sm:inline">{carryingLabel ? 'Drop' : 'Pick'}</span>
+              <span className="hidden lg:inline">{carryingLabel ? 'Drop' : 'Pick'}</span>
             )}
           </button>
         </div>
 
-        {/* 9 Hotbar Slots */}
-        <div className="flex flex-1 min-w-0 flex-nowrap sm:flex-wrap items-center justify-start sm:justify-center gap-1 shrink-0 sm:shrink">
+        {/* 9 Hotbar Slots - strictly single horizontal row, scrolls inside when narrow */}
+        <div className="flex flex-1 min-w-0 flex-nowrap items-center justify-start md:justify-center gap-1 overflow-x-auto py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {HOTBAR_BLOCKS.map((type, idx) => {
             const meta = BLOCK_CATALOG[type];
             const active = selectedBlock === type;

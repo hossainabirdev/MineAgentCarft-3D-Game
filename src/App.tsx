@@ -64,6 +64,7 @@ import {
   type SerializedWorldState,
   type TaskExecutionReport,
   type ToolMode,
+  type WeatherMode,
   type WorldPreset,
   type WorldSaveSlotMeta,
 } from './types/game';
@@ -200,6 +201,7 @@ export default function App() {
   const [settings, setSettings] = useState<GameSettings>(() => loadSavedSettings());
   const [soundEnabled, setSoundEnabled] = useState(() => loadSavedSettings().soundEnabled);
   const [timeOfDay, setTimeOfDay] = useState<TimeOfDay>('day');
+  const [weatherMode, setWeatherMode] = useState<WeatherMode>('clear');
   const [showControls, setShowControls] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>('quick');
@@ -588,6 +590,7 @@ export default function App() {
         setSelectedFacing(facing);
       },
       onToolModeChange: (mode) => setToolMode(mode),
+      onWeatherChange: (wx) => setWeatherMode(wx),
       onTargetHintChange: (hint) => setTargetHint(hint),
       onPlayerCarryingChange: (item) => setPlayerCarrying(item),
       onCompanionCarryingChange: (item) => setCompanionCarrying(item),
@@ -2007,7 +2010,7 @@ export default function App() {
             if (low === 'help') {
               return [
                 'status | calc <expr> | switches on|off',
-                'time day|sunset|night | come | stop | say <prompt>',
+                'time day|sunset|night | weather clear|rain|storm | come | stop',
               ];
             }
             if (low === 'status') {
@@ -2026,6 +2029,12 @@ export default function App() {
               setTimeOfDay(tod);
               engine.setTimeOfDay(tod);
               return [`Time updated to ${tod.toUpperCase()}`];
+            }
+            if (low === 'weather clear' || low === 'weather rain' || low === 'weather storm') {
+              const wx = low.split(' ')[1] as WeatherMode;
+              setWeatherMode(wx);
+              engine.setWeatherMode(wx);
+              return [`Weather updated to ${wx.toUpperCase()}`];
             }
             if (low === 'come') {
               engine.callCompanionToPlayer();
@@ -2053,6 +2062,11 @@ export default function App() {
           onSetTimeOfDay={(tod) => {
             setTimeOfDay(tod);
             engineRef.current?.setTimeOfDay(tod);
+          }}
+          weatherMode={weatherMode}
+          onSetWeatherMode={(wx) => {
+            setWeatherMode(wx);
+            engineRef.current?.setWeatherMode(wx);
           }}
           cameraMode={cameraMode}
           onSetCameraMode={(mode) => {

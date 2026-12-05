@@ -3,6 +3,8 @@ import {
   Bot,
   Camera,
   CheckCircle2,
+  CloudLightning,
+  CloudRain,
   Compass,
   Cpu,
   Download,
@@ -40,11 +42,13 @@ import {
   X,
 } from 'lucide-react';
 import {
+  BLOCK_TYPES,
   DEFAULT_GAME_SETTINGS,
   type CompanionBehaviorMode,
   type GameSettings,
   type SerializedWorldState,
   type ToolMode,
+  type WeatherMode,
   type WorldPreset,
   type WorldSaveSlotMeta,
 } from '../types/game';
@@ -110,6 +114,8 @@ interface SettingsModalProps {
   onChange: (next: GameSettings) => void;
   timeOfDay: TimeOfDay;
   onSetTimeOfDay: (tod: TimeOfDay) => void;
+  weatherMode: WeatherMode;
+  onSetWeatherMode: (mode: WeatherMode) => void;
   cameraMode: CameraMode;
   onSetCameraMode: (mode: CameraMode) => void;
   flyMode: boolean;
@@ -147,6 +153,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onChange,
   timeOfDay,
   onSetTimeOfDay,
+  weatherMode,
+  onSetWeatherMode,
   cameraMode,
   onSetCameraMode,
   flyMode,
@@ -320,6 +328,35 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       className={`flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border px-2 py-1.5 font-medium whitespace-nowrap transition-colors cursor-pointer ${
                         timeOfDay === item.id
                           ? 'border-emerald-400 bg-emerald-950/70 text-white'
+                          : 'border-slate-800 bg-slate-900 text-slate-300 hover:border-slate-600'
+                      }`}
+                    >
+                      {item.icon}
+                      <span>{item.label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  Weather
+                </div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(
+                    [
+                      { id: 'clear', label: 'Clear', icon: <Sun className="h-3.5 w-3.5 text-amber-300" /> },
+                      { id: 'rain', label: 'Rain', icon: <CloudRain className="h-3.5 w-3.5 text-sky-300" /> },
+                      { id: 'storm', label: 'Storm', icon: <CloudLightning className="h-3.5 w-3.5 text-indigo-300" /> },
+                    ] as const
+                  ).map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => onSetWeatherMode(item.id)}
+                      className={`flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border px-2 py-1.5 font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                        weatherMode === item.id
+                          ? 'border-sky-400 bg-sky-950/70 text-white'
                           : 'border-slate-800 bg-slate-900 text-slate-300 hover:border-slate-600'
                       }`}
                     >
@@ -1004,8 +1041,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <span>World &amp; Physics</span>
                   </div>
                   <p className="text-[11px] leading-relaxed text-slate-400">
-                    65 materials, 7 block shapes, 14 procedural geometric builders, Redstone power
-                    networks, swim &amp; fly physics, World Radar teleport, and 4 biome presets.
+                    {BLOCK_TYPES.length} materials, 7 block shapes, 14 procedural geometric builders,
+                    Redstone power networks, fire/rain/TNT/rocket physics, World Radar teleport,
+                    and 4 biome presets.
                   </p>
                 </div>
 

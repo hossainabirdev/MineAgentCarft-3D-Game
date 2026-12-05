@@ -239,6 +239,9 @@ function getEntryAABB(e: VoxelEntry): [number, number, number, number, number, n
     if (e.type === 'redstone_lever') {
       return [x - 0.28, y - 0.5, z - 0.28, x + 0.28, y - 0.12, z + 0.28];
     }
+    if (e.type === 'fire') {
+      return [x - 0.36, y - 0.5, z - 0.36, x + 0.36, y + 0.28, z + 0.36];
+    }
     if (e.type === 'iron_door') {
       const f = e.facing ?? 'n';
       const isEW = f === 'e' || f === 'w';
@@ -772,7 +775,8 @@ export class VoxelWorld {
         if (entry) {
           if (
             entry.shape === 'cube' &&
-            !BLOCK_CATALOG[entry.type].redstone
+            !BLOCK_CATALOG[entry.type].redstone &&
+            entry.type !== 'fire'
           ) {
             if (tCur > 0.0001 || (lastNx === 0 && lastNy === 0 && lastNz === 0)) {
               const nx = lastNx || (dx > 0 ? -1 : 1);
@@ -909,6 +913,9 @@ export class VoxelWorld {
             } else if (e.type === 'redstone_lever') {
               this.dummyScale.set(0.56, 0.36, 0.56);
               offY = -0.32;
+            } else if (e.type === 'fire') {
+              this.dummyScale.set(0.84, 0.88, 0.84);
+              offY = -0.06;
             } else if (e.type === 'iron_door') {
               this.dummyScale.set(0.98, 1, 0.24);
               if (e.powered) {

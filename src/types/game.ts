@@ -65,6 +65,11 @@ export const BLOCK_TYPES = [
   'tinted_glass',
   'neon_cyan',
   'neon_magenta',
+  // Interactive technology & weather blocks
+  'fire',
+  'tnt',
+  'thruster',
+  'weather_beacon',
 ] as const;
 
 export type BlockType = (typeof BLOCK_TYPES)[number];
@@ -104,6 +109,9 @@ export const REDSTONE_BLOCKS: BlockType[] = [
   'redstone_repeater',
   'redstone_piston',
   'iron_door',
+  'tnt',
+  'thruster',
+  'weather_beacon',
 ];
 
 export type BlockCategory = 'terrain' | 'architecture' | 'color' | 'glow' | 'redstone';
@@ -186,6 +194,10 @@ export const BLOCK_CATALOG: Record<BlockType, BlockMeta> = {
   tinted_glass: { id: 'tinted_glass', label: 'Tinted Glass', color: '#334155', transparent: true, solid: true, category: 'glow' },
   neon_cyan: { id: 'neon_cyan', label: 'Neon Cyan', color: '#22d3ee', emissive: true, solid: true, category: 'glow' },
   neon_magenta: { id: 'neon_magenta', label: 'Neon Magenta', color: '#e879f9', emissive: true, solid: true, category: 'glow' },
+  fire: { id: 'fire', label: 'Fire', color: '#f97316', emissive: true, transparent: true, solid: false, category: 'glow' },
+  tnt: { id: 'tnt', label: 'Bomb / TNT', color: '#dc2626', solid: true, redstone: true, category: 'redstone' },
+  thruster: { id: 'thruster', label: 'Rocket Thruster', color: '#f59e0b', emissive: true, solid: true, redstone: true, category: 'redstone' },
+  weather_beacon: { id: 'weather_beacon', label: 'Weather Beacon', color: '#38bdf8', emissive: true, solid: true, redstone: true, category: 'redstone' },
 };
 
 export const WORLD_MIN_XZ = -128;
@@ -203,6 +215,7 @@ export interface BlockPlacement {
 
 export type ToolMode = 'auto' | 'mine' | 'place' | 'use' | 'pick';
 export type WorldPreset = 'classic' | 'flat' | 'alpine' | 'desert';
+export type WeatherMode = 'clear' | 'rain' | 'storm';
 
 export type InventionVehicleType = 'none' | 'car' | 'plane' | 'helicopter' | 'boat';
 export type InventionDeviceKind = 'none' | 'display' | 'calculator' | 'computer';
@@ -310,6 +323,7 @@ export interface SerializedWorldState {
   preset: WorldPreset;
   updatedAt: number;
   timeOfDay: 'day' | 'sunset' | 'night';
+  weather?: WeatherMode;
   playerPos: { x: number; y: number; z: number };
   playerYaw: number;
   companionPos: { x: number; y: number; z: number };
@@ -556,6 +570,7 @@ export interface WorldContextSnapshot {
   playerFacing: { dx: number; dz: number; cardinal: string };
   inFrontPos: { x: number; y: number; z: number };
   timeOfDay?: 'day' | 'sunset' | 'night';
+  weather?: WeatherMode;
   aimTarget?: AimTargetContext;
   companionPos: { x: number; y: number; z: number };
   companionTrapped?: boolean;
