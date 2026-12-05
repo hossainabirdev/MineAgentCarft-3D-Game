@@ -272,6 +272,10 @@ export class CompanionActor {
   private shoveYieldTimer = 0;
   private shovedThisFrame = false;
   private waterSplashCooldown = 0;
+  private builderHoverActive = false;
+  private hoverThrustCooldown = 0;
+  private isFlyingThisFrame = false;
+  private lastBuildSectorKey = '';
 
   public onStatusChange?: (status: {
     busy: boolean;
@@ -1180,6 +1184,7 @@ export class CompanionActor {
     this.activePath.length = 0;
     this.activePathGoalKey = '';
 
+    const preExistingQueued = new Set(this.queuedCoordSet);
     const newSteps: QueuedStep[] = [];
     let blockOpsCount = 0;
     const virtualBlocks = new Map<string, { type: BlockType; shape: BlockShape; facing: BlockFacing } | null>();
@@ -1669,11 +1674,23 @@ export class CompanionActor {
       }
     }
 
-    if (newSteps.length > 0) {
+    const optimizedSteps = this.optimizeBuildStepsOrder(
+      newSteps,
+      this.group.position.x,
+      this.group.position.z,
+      world,
+      preExistingQueued
+    );
+    blockOpsCount = 0;
+    for (const st of optimizedSteps) {
+      if (st.kind === 'place' || st.kind === 'remove') blockOpsCount++;
+    }
+
+    if (optimizedSteps.length > 0) {
       // Mid-task urgent/interactive/small follow-ups execute at the FRONT immediately instead of waiting behind thousands of old blocks!
       const isQuickOrInteractiveOnly =
         blockOpsCount <= 480 &&
-        newSteps.every(
+        optimizedSteps.every(
           (s) =>
             s.kind === 'move' ||
             s.kind === 'use_switch' ||
@@ -1691,9 +1708,9 @@ export class CompanionActor {
         wasRunning && (options?.priority === 'front' || (options?.priority !== 'append' && isQuickOrInteractiveOnly));
 
       if (shouldPrepend) {
-        this.queue.unshift(...newSteps);
+        this.queue.unshift(...optimizedSteps);
       } else {
-        this.queue.push(...newSteps);
+        this.queue.push(...optimizedSteps);
       }
 
       this.totalBatchBlocks += blockOpsCount;
@@ -1711,6 +1728,185 @@ export class CompanionActor {
         prog
       );
     }
+  }
+
+  private isDetailOrAttachmentBlock(type: BlockType): boolean {
+    const meta = BLOCK_CATALOG[type];
+    return (
+      !meta.solid ||
+      type === 'iron_door' ||
+      type === 'redstone_lamp' ||
+      type === 'redstone_piston' ||
+      type === 'redstone_repeater' ||
+      type === 'redstone_lever' ||
+      type === 'redstone_button' ||
+      type === 'redstone_plate' ||
+      type === 'redstone_torch' ||
+      type === 'redstone_wire' ||
+      type === 'water'
+    );
+  }
+
+  private optimizeBuildStepsOrder(
+    rawSteps: QueuedStep[],
+    startX: number,
+    startZ: number,
+    world: VoxelWorld,
+    preExistingQueued: Set<string>
+  ): QueuedStep[] {
+    if (rawSteps.length <= 1) return rawSteps;
+
+    type BlockStep = Extract<QueuedStep, { kind: 'place' | 'remove' }>;
+    const result: QueuedStep[] = [];
+    let refX = startX;
+    let refZ = startZ;
+    let segment: BlockStep[] = [];
+
+    const flushSegment = () => {
+      if (segment.length === 0) return;
+
+      // 1. Collapse repeated operations on the exact same (x, y, z) to the final intended action
+      const dedup = new Map<string, BlockStep>();
+      for (const st of segment) {
+        dedup.set(`${st.x},${st.y},${st.z}`, st);
+      }
+
+      const SECTOR_SIZE = 10;
+      interface SectorBucket {
+        cx: number;
+        cz: number;
+        steps: BlockStep[];
+      }
+
+      const removeBuckets = new Map<string, SectorBucket>();
+      const placeBuckets = new Map<string, SectorBucket>();
+
+      const addToBucket = (map: Map<string, SectorBucket>, st: BlockStep) => {
+        const sx = Math.floor(st.x / SECTOR_SIZE);
+        const sz = Math.floor(st.z / SECTOR_SIZE);
+        const key = `${sx},${sz}`;
+        let bucket = map.get(key);
+        if (!bucket) {
+          bucket = { cx: 0, cz: 0, steps: [] };
+          map.set(key, bucket);
+        }
+        bucket.steps.push(st);
+      };
+
+      for (const [coordKey, st] of dedup.entries()) {
+        if (st.kind === 'remove' && !world.getBlock(st.x, st.y, st.z) && !preExistingQueued.has(coordKey)) {
+          this.queuedCoordSet.delete(coordKey);
+          continue;
+        }
+        if (st.kind === 'remove') {
+          addToBucket(removeBuckets, st);
+        } else {
+          addToBucket(placeBuckets, st);
+        }
+      }
+
+      const tourBuckets = (
+        map: Map<string, SectorBucket>,
+        sortBucketSteps: (steps: BlockStep[]) => BlockStep[]
+      ) => {
+        if (map.size === 0) return;
+        const list = Array.from(map.values());
+        for (const b of list) {
+          let sx = 0;
+          let sz = 0;
+          for (const st of b.steps) {
+            sx += st.x;
+            sz += st.z;
+          }
+          b.cx = sx / b.steps.length;
+          b.cz = sz / b.steps.length;
+        }
+
+        // Nearest-neighbor sector tour so one whole side/zone finishes cleanly before moving on
+        while (list.length > 0) {
+          let bestIdx = 0;
+          let bestDist = Infinity;
+          for (let i = 0; i < list.length; i++) {
+            const d = Math.hypot(list[i].cx - refX, list[i].cz - refZ);
+            if (d < bestDist) {
+              bestDist = d;
+              bestIdx = i;
+            }
+          }
+          const chosen = list[bestIdx];
+          list[bestIdx] = list[list.length - 1];
+          list.pop();
+
+          const ordered = sortBucketSteps(chosen.steps);
+          for (const st of ordered) {
+            result.push(st);
+          }
+          if (ordered.length > 0) {
+            const tail = ordered[ordered.length - 1];
+            refX = tail.x;
+            refZ = tail.z;
+          } else {
+            refX = chosen.cx;
+            refZ = chosen.cz;
+          }
+        }
+      };
+
+      // Clearances first (top-to-bottom per sector)
+      tourBuckets(removeBuckets, (steps) =>
+        steps.sort((a, b) => {
+          if (b.y !== a.y) return b.y - a.y;
+          if (a.x !== b.x) return a.x - b.x;
+          return (a.x & 1) === 0 ? a.z - b.z : b.z - a.z;
+        })
+      );
+
+      // Placements per sector: bottom-to-top structural solids first, then details/redstone/liquids in the SAME sector
+      tourBuckets(placeBuckets, (steps) => {
+        const structural: BlockStep[] = [];
+        const details: BlockStep[] = [];
+        for (const st of steps) {
+          if (st.kind === 'place' && this.isDetailOrAttachmentBlock(st.type)) {
+            details.push(st);
+          } else {
+            structural.push(st);
+          }
+        }
+        const cmpBottomUpSnake = (a: BlockStep, b: BlockStep) => {
+          if (a.y !== b.y) return a.y - b.y;
+          if (a.x !== b.x) return a.x - b.x;
+          return (a.x & 1) === 0 ? a.z - b.z : b.z - a.z;
+        };
+        structural.sort(cmpBottomUpSnake);
+        details.sort(cmpBottomUpSnake);
+        return structural.length > 0 && details.length > 0
+          ? [...structural, ...details]
+          : structural.length > 0
+          ? structural
+          : details;
+      });
+
+      segment = [];
+    };
+
+    for (const st of rawSteps) {
+      if (st.kind === 'place' || st.kind === 'remove') {
+        segment.push(st);
+      } else {
+        flushSegment();
+        result.push(st);
+        if (st.kind === 'move' || st.kind === 'use_switch' || st.kind === 'pick_up' || st.kind === 'drop_item') {
+          refX = st.x;
+          refZ = st.z;
+        } else if (st.kind === 'spawn_invention' || st.kind === 'spawn_bot') {
+          refX = st.action.x;
+          refZ = st.action.z;
+        }
+      }
+    }
+    flushSegment();
+
+    return result;
   }
 
   private cleanupScaffolds(world: VoxelWorld) {
@@ -1760,6 +1956,8 @@ export class CompanionActor {
     this.progressProbeTimer = 0;
     this.activePath.length = 0;
     this.activePathGoalKey = '';
+    this.builderHoverActive = false;
+    this.isFlyingThisFrame = false;
     if (!silent) {
       this.emitStatus(false, 'Stopped', 1);
     }
@@ -1942,6 +2140,50 @@ export class CompanionActor {
     // Restore if completely wedged so higher-level breach/jump escape triggers cleanly
     this.group.position.set(startX, startY, startZ);
     return false;
+  }
+
+  private tryAirFlyMove(
+    dirX: number,
+    dirZ: number,
+    stepDist: number,
+    world: VoxelWorld
+  ): boolean {
+    const mag = Math.hypot(dirX, dirZ);
+    if (mag < 0.0001 || stepDist <= 0.0001) return false;
+    const ux = dirX / mag;
+    const uz = dirZ / mag;
+
+    const curX = this.group.position.x;
+    const curY = this.group.position.y;
+    const curZ = this.group.position.z;
+
+    const tryOffset = (ox: number, oz: number, yOffset = 0): boolean => {
+      const nx = THREE.MathUtils.clamp(curX + ox, WORLD_MIN_XZ, WORLD_MAX_XZ);
+      const ny = THREE.MathUtils.clamp(curY + yOffset, 1, WORLD_MAX_Y - 1);
+      const nz = THREE.MathUtils.clamp(curZ + oz, WORLD_MIN_XZ, WORLD_MAX_XZ);
+      if (!this.collidesAt(nx, ny, nz, world)) {
+        this.group.position.set(nx, ny, nz);
+        return true;
+      }
+      return false;
+    };
+
+    if (tryOffset(ux * stepDist, uz * stepDist)) return true;
+
+    const angles = [32, -32, 65, -65, 95, -95, 130, -130];
+    for (const deg of angles) {
+      const rad = THREE.MathUtils.degToRad(deg);
+      const cosA = Math.cos(rad);
+      const sinA = Math.sin(rad);
+      const rx = ux * cosA - uz * sinA;
+      const rz = ux * sinA + uz * cosA;
+      if (tryOffset(rx * stepDist, rz * stepDist)) return true;
+    }
+
+    // Climb smoothly over wall if all horizontal air vectors are blocked
+    const climb = Math.min(1.8, stepDist * 0.8 + 0.6);
+    if (tryOffset(ux * stepDist * 0.65, uz * stepDist * 0.65, climb)) return true;
+    return tryOffset(0, 0, climb);
   }
 
   private isTileWalkable(
@@ -2398,11 +2640,15 @@ export class CompanionActor {
     let isWalking = this.pilotWalkingThisFrame || this.shovedThisFrame;
     this.pilotWalkingThisFrame = false;
     this.shovedThisFrame = false;
+    this.isFlyingThisFrame = false;
     if (this.shoveYieldTimer > 0) {
       this.shoveYieldTimer = Math.max(0, this.shoveYieldTimer - dt);
     }
     if (this.waterSplashCooldown > 0) {
       this.waterSplashCooldown = Math.max(0, this.waterSplashCooldown - dt);
+    }
+    if (this.hoverThrustCooldown > 0) {
+      this.hoverThrustCooldown = Math.max(0, this.hoverThrustCooldown - dt);
     }
     if (this.pathReplanCooldown > 0) {
       this.pathReplanCooldown = Math.max(0, this.pathReplanCooldown - dt);
@@ -2428,6 +2674,7 @@ export class CompanionActor {
 
     const headStep = this.queue[0];
     if (!headStep) {
+      this.builderHoverActive = false;
       this.buildCursorMesh.visible = false;
       this.syncCarriedVisual();
       this.buildTargetAimY = null;
@@ -2838,75 +3085,161 @@ export class CompanionActor {
       const flatDist = Math.hypot(dx, dz);
       this.buildTargetAimY = headStep.y;
 
-      // Extended physical reach (9.2 blocks horizontal) with A* pathfinding around walls
-      if (flatDist > 9.2 && !this.approachBlocked) {
-        const speed = 13.8 * this.movementSpeedMultiplier;
-        const stepDist = Math.min(flatDist - 4.8, speed * dt);
-        const { moved, aimX, aimZ } = this.moveAlongPathOrSteer(
-          headStep.x,
-          headStep.z,
-          stepDist,
-          7.2,
-          world,
-          playerPos
-        );
-        isWalking = moved;
-        if (!moved) {
-          this.moveStuckTimer += dt;
-          if (this.moveStuckTimer > 0.4 && this.breachAttempts < 5) {
-            if (this.tryBreachEscape(dx, dz, world)) {
-              this.breachAttempts++;
-              this.moveStuckTimer = 0;
-              this.pathReplanCooldown = 0;
+      const sectorKey = `${Math.floor(headStep.x / 10)},${Math.floor(headStep.z / 10)}`;
+      if (sectorKey !== this.lastBuildSectorKey) {
+        this.lastBuildSectorKey = sectorKey;
+        this.approachBlocked = false;
+        this.moveStuckTimer = 0;
+        this.breachAttempts = 0;
+      }
+
+      // Determine whether this build target is elevated/sky-based so companion hovers stably instead of pillar-spamming & falling
+      const floorHere = this.findFloorBelow(
+        this.group.position.x,
+        this.group.position.y,
+        this.group.position.z,
+        world
+      );
+      const floorUnderTarget = this.findFloorBelow(headStep.x, headStep.y - 0.5, headStep.z, world);
+      const needsHighReach = headStep.y > this.group.position.y + 6.2;
+      const targetIsElevated = headStep.y - floorUnderTarget > 5.5;
+      const alreadyHoveringOverGap =
+        this.builderHoverActive && this.group.position.y - floorHere > 1.8;
+
+      if (needsHighReach || targetIsElevated || alreadyHoveringOverGap) {
+        this.builderHoverActive = true;
+      } else if (
+        this.builderHoverActive &&
+        headStep.y <= floorHere + 5.2 &&
+        Math.abs(headStep.y - this.group.position.y) <= 4.5
+      ) {
+        this.builderHoverActive = false;
+      }
+
+      if (this.builderHoverActive) {
+        this.isFlyingThisFrame = true;
+        this.beaconMat.color.set('#38bdf8');
+        this.beaconMat.emissive.set('#0ea5e9');
+        if (this.hoverThrustCooldown <= 0 && this.group.position.y - floorHere > 0.7) {
+          this.hoverThrustCooldown = 0.18;
+          this.onBlockEffect?.(
+            this.group.position.x,
+            this.group.position.y - 0.1,
+            this.group.position.z,
+            '#38bdf8'
+          );
+        }
+
+        // Pick a clear working altitude right beside/above the active build layer
+        let desiredWorkY = THREE.MathUtils.clamp(headStep.y + 0.65, 1.5, WORLD_MAX_Y - 1.5);
+        if (
+          this.collidesAt(
+            this.group.position.x,
+            desiredWorkY,
+            this.group.position.z,
+            world
+          )
+        ) {
+          for (const dyOff of [1.5, 3.0, -1.5, 4.5, -3.0]) {
+            const candY = THREE.MathUtils.clamp(desiredWorkY + dyOff, 1.5, WORLD_MAX_Y - 1.5);
+            if (!this.collidesAt(this.group.position.x, candY, this.group.position.z, world)) {
+              desiredWorkY = candY;
+              break;
             }
           }
-        } else {
-          this.moveStuckTimer = 0;
-          this.breachAttempts = 0;
         }
-        const targetYaw = Math.atan2(aimX, aimZ);
-        this.group.rotation.y = lerpAngle(this.group.rotation.y, targetYaw, dt * 13);
-        if (this.moveStuckTimer > 1.8) {
-          this.moveStuckTimer = 0;
-          this.breachAttempts = 0;
-          this.approachBlocked = true;
-          isWalking = false;
+
+        const vertDiff = desiredWorkY - this.group.position.y;
+        const vertSpeed = 22.0 * this.movementSpeedMultiplier;
+        const maxVertStep = vertSpeed * dt;
+        if (Math.abs(vertDiff) > maxVertStep) {
+          this.group.position.y += Math.sign(vertDiff) * maxVertStep;
+        } else {
+          this.group.position.y = desiredWorkY;
+        }
+
+        const reachH = 9.6;
+        const outOfVertReach =
+          headStep.y > this.group.position.y + 7.8 ||
+          headStep.y < this.group.position.y - 8.2;
+
+        // Fly cleanly across gaps at working altitude without dropping to the ground
+        if (flatDist > reachH && !this.approachBlocked) {
+          // If still far below sky build, ascend first so we clear trees/terrain below cleanly
+          const flySpeed =
+            (headStep.y - this.group.position.y > 9.0 ? 8.5 : 16.5) *
+            this.movementSpeedMultiplier;
+          const stepDist = Math.min(flatDist - 4.5, flySpeed * dt);
+          const moved = this.tryAirFlyMove(dx, dz, stepDist, world);
+          if (!moved) {
+            this.moveStuckTimer += dt;
+            if (this.moveStuckTimer > 1.2) {
+              this.approachBlocked = true;
+              this.moveStuckTimer = 0;
+            }
+          } else {
+            this.moveStuckTimer = 0;
+          }
+          if (flatDist > 0.18) {
+            this.group.rotation.y = lerpAngle(this.group.rotation.y, Math.atan2(dx, dz), dt * 13);
+          }
+        } else if (outOfVertReach && !this.approachBlocked) {
+          // Still smoothly ascending/descending into vertical reach — hold position & look toward target
+          if (flatDist > 0.18) {
+            this.group.rotation.y = lerpAngle(this.group.rotation.y, Math.atan2(dx, dz), dt * 13);
+          }
+        }
+      } else {
+        // Grounded walking approach with A* pathfinding around walls
+        if (flatDist > 9.2 && !this.approachBlocked) {
+          const speed = 13.8 * this.movementSpeedMultiplier;
+          const stepDist = Math.min(flatDist - 4.8, speed * dt);
+          const { moved, aimX, aimZ } = this.moveAlongPathOrSteer(
+            headStep.x,
+            headStep.z,
+            stepDist,
+            7.2,
+            world,
+            playerPos
+          );
+          isWalking = moved;
+          if (!moved) {
+            this.moveStuckTimer += dt;
+            if (this.moveStuckTimer > 0.4 && this.breachAttempts < 5) {
+              if (this.tryBreachEscape(dx, dz, world)) {
+                this.breachAttempts++;
+                this.moveStuckTimer = 0;
+                this.pathReplanCooldown = 0;
+              }
+            }
+          } else {
+            this.moveStuckTimer = 0;
+            this.breachAttempts = 0;
+          }
+          const targetYaw = Math.atan2(aimX, aimZ);
+          this.group.rotation.y = lerpAngle(this.group.rotation.y, targetYaw, dt * 13);
+          if (this.moveStuckTimer > 1.8) {
+            this.moveStuckTimer = 0;
+            this.breachAttempts = 0;
+            this.approachBlocked = true;
+            isWalking = false;
+          }
         }
       }
 
-      if (!isWalking) {
+      const inHoverReach =
+        this.builderHoverActive &&
+        flatDist <= 9.8 &&
+        headStep.y <= this.group.position.y + 8.0 &&
+        headStep.y >= this.group.position.y - 8.4;
+      const canBuildNow = this.builderHoverActive
+        ? inHoverReach || this.approachBlocked
+        : !isWalking;
+
+      if (canBuildNow) {
         if (flatDist > 0.18) {
           const targetYaw = Math.atan2(dx, dz);
           this.group.rotation.y = lerpAngle(this.group.rotation.y, targetYaw, dt * 15);
-        }
-
-        // Extended vertical reach (7.6 blocks) with scaffold climb when building high overhead
-        if (headStep.y > this.group.position.y + 7.6 && !this.approachBlocked) {
-          const curIx = Math.round(this.group.position.x);
-          const curIy = Math.round(this.group.position.y);
-          const curIz = Math.round(this.group.position.z);
-          if (
-            !this.queuedCoordSet.has(`${curIx},${curIy},${curIz}`) &&
-            !world.isSolidAt(curIx, curIy, curIz)
-          ) {
-            if (world.setBlock(curIx, curIy, curIz, 'oak_planks', true, undefined, 'cube', 'n')) {
-              this.tempScaffolds.push({ x: curIx, y: curIy, z: curIz });
-              world.syncMeshes();
-              this.group.position.y = curIy + 0.5;
-              this.swingTimer = 0.14;
-              soundEngine.playPlace(0.15);
-            }
-          } else {
-            const nx = curIx + (dx >= 0 ? -1 : 1);
-            const nz = curIz + (dz >= 0 ? -1 : 1);
-            if (!world.isSolidAt(nx, curIy, curIz) && !this.queuedCoordSet.has(`${nx},${curIy},${curIz}`)) {
-              this.group.position.x = nx;
-            } else if (!world.isSolidAt(curIx, curIy, nz) && !this.queuedCoordSet.has(`${curIx},${curIy},${nz}`)) {
-              this.group.position.z = nz;
-            } else {
-              this.group.position.y = Math.min(WORLD_MAX_Y, curIy + 0.5);
-            }
-          }
         }
 
         const remaining = this.queue.length;
@@ -2942,11 +3275,15 @@ export class CompanionActor {
 
         let changed = false;
         let opsThisFrame = 0;
+        const activeReachH = this.builderHoverActive ? 9.9 : 9.4;
         while (this.stepTimer >= interval && this.queue.length > 0 && opsThisFrame < maxOpsThisFrame) {
           const step = this.queue[0];
           if (step.kind !== 'place' && step.kind !== 'remove') break;
           const sDist = Math.hypot(step.x - this.group.position.x, step.z - this.group.position.z);
-          if ((sDist > 9.4 || step.y > this.group.position.y + 7.8) && !this.approachBlocked) {
+          const outOfReachY =
+            step.y > this.group.position.y + 8.0 ||
+            (this.builderHoverActive && step.y < this.group.position.y - 8.5);
+          if ((sDist > activeReachH || outOfReachY) && !this.approachBlocked) {
             break;
           }
 
@@ -3109,7 +3446,7 @@ export class CompanionActor {
       }
     }
 
-    // Ground & jump physics (supports manual pilot jumping + ceiling-aware floor tracking)
+    // Ground & jump physics (supports manual pilot jumping, sky-builder hover, & gentle landing)
     if (this.behaviorMode === 'pilot' && !headStep) {
       this.pilotVelY -= 21 * dt;
       const nextY = this.group.position.y + this.pilotVelY * dt;
@@ -3135,7 +3472,7 @@ export class CompanionActor {
         this.group.position.y = Math.max(0.5, nextY);
         this.pilotOnGround = false;
       }
-    } else {
+    } else if (!this.builderHoverActive) {
       let targetY = this.findFloorBelow(
         this.group.position.x,
         this.group.position.y,
@@ -3152,7 +3489,13 @@ export class CompanionActor {
           this.onBlockEffect?.(wx, footY + 0.2, wz, '#60a5fa');
         }
       }
-      this.group.position.y = THREE.MathUtils.damp(this.group.position.y, targetY, 14, dt);
+      const dampRate = this.group.position.y - targetY > 3.0 ? 5.5 : 14;
+      this.group.position.y = THREE.MathUtils.damp(this.group.position.y, targetY, dampRate, dt);
+    }
+
+    if (!this.builderHoverActive && !this.isThinking) {
+      this.beaconMat.color.set('#34d399');
+      this.beaconMat.emissive.set('#10b981');
     }
 
     // Base target poses for smooth damped animation
@@ -3170,7 +3513,15 @@ export class CompanionActor {
     let targetHeadY = this.behaviorMode === 'roam' && !isWalking ? this.curiousLookYaw : 0;
     let targetBodyY = Math.sin(elapsed * 2.2) * 0.025; // idle breath bob
 
-    if (isWalking) {
+    if (this.isFlyingThisFrame) {
+      targetLeftLegX = 0.2 + Math.sin(elapsed * 3.5) * 0.06;
+      targetRightLegX = -0.14 + Math.cos(elapsed * 3.5) * 0.06;
+      targetLeftArmX = -0.18;
+      targetLeftArmZ = -0.26;
+      targetRightArmX = -0.18;
+      targetRightArmZ = 0.26;
+      targetBodyY = Math.sin(elapsed * 4.5) * 0.11;
+    } else if (isWalking) {
       this.walkPhase += dt * 11.5;
       const swing = Math.sin(this.walkPhase) * 0.68;
       targetLeftLegX = swing;
