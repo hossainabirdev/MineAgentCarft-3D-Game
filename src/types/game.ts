@@ -213,6 +213,7 @@ export interface GameSettings {
   companionBuildSpeed: number;
   autoReportTasks: boolean;
   showNametag: boolean;
+  touchControls: 'auto' | 'on' | 'off';
 }
 
 export const DEFAULT_GAME_SETTINGS: GameSettings = {
@@ -230,6 +231,7 @@ export const DEFAULT_GAME_SETTINGS: GameSettings = {
   companionBuildSpeed: 1.0,
   autoReportTasks: true,
   showNametag: true,
+  touchControls: 'auto',
 };
 
 export interface SerializedVoxelDiff {

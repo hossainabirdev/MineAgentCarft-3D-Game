@@ -1,26 +1,47 @@
 import React, { useRef, useState } from 'react';
 import {
   Bot,
+  Camera,
+  Compass,
   Download,
+  Eye,
+  Feather,
   Gamepad2,
   Globe,
+  HelpCircle,
+  LayoutGrid,
+  Lock,
+  MapPin,
+  Moon,
+  Orbit,
   Plus,
   RotateCcw,
   Save,
   Settings,
   Sliders,
+  Smartphone,
+  Square,
+  Sun,
+  Sunset,
   Trash2,
+  Undo2,
+  Unlock,
   Upload,
+  UserCheck,
   Volume2,
   X,
 } from 'lucide-react';
 import {
   DEFAULT_GAME_SETTINGS,
+  type CompanionBehaviorMode,
   type GameSettings,
   type SerializedWorldState,
+  type ToolMode,
   type WorldPreset,
   type WorldSaveSlotMeta,
 } from '../types/game';
+import type { CameraMode, TimeOfDay } from '../world/VoxelGameEngine';
+import { soundEngine } from '../world/sound';
 
 const SLOTS_KEY = 'mineai_world_slots_v1';
 const DATA_PREFIX = 'mineai_world_data_v1_';
@@ -72,17 +93,58 @@ export function deleteWorldFromStorage(id: string): WorldSaveSlotMeta[] {
 interface SettingsModalProps {
   settings: GameSettings;
   onChange: (next: GameSettings) => void;
+  timeOfDay: TimeOfDay;
+  onSetTimeOfDay: (tod: TimeOfDay) => void;
+  cameraMode: CameraMode;
+  onSetCameraMode: (mode: CameraMode) => void;
+  flyMode: boolean;
+  onToggleFlyMode: () => void;
+  pointerLocked: boolean;
+  onTogglePointerLock: () => void;
+  toolMode: ToolMode;
+  onSetToolMode: (mode: ToolMode) => void;
+  behaviorMode: CompanionBehaviorMode;
+  onSetBehaviorMode: (mode: CompanionBehaviorMode) => void;
+  onCallCompanion: () => void;
+  onStopBuild: () => void;
+  onUndoBuild: () => void;
+  onTeleportSpawn: () => void;
+  onResetLayout: () => void;
+  onOpenWorlds: () => void;
+  onOpenControls: () => void;
+  onResetWorld: () => void;
   onClose: () => void;
 }
 
-type SettingsTab = 'graphics' | 'controls' | 'ai_audio';
+type SettingsTab = 'quick' | 'graphics' | 'controls' | 'ai_audio';
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   settings,
   onChange,
+  timeOfDay,
+  onSetTimeOfDay,
+  cameraMode,
+  onSetCameraMode,
+  flyMode,
+  onToggleFlyMode,
+  pointerLocked,
+  onTogglePointerLock,
+  toolMode,
+  onSetToolMode,
+  behaviorMode,
+  onSetBehaviorMode,
+  onCallCompanion,
+  onStopBuild,
+  onUndoBuild,
+  onTeleportSpawn,
+  onResetLayout,
+  onOpenWorlds,
+  onOpenControls,
+  onResetWorld,
   onClose,
 }) => {
-  const [tab, setTab] = useState<SettingsTab>('graphics');
+  const [tab, setTab] = useState<SettingsTab>('quick');
+  const [confirmResetTerrain, setConfirmResetTerrain] = useState(false);
 
   const update = <K extends keyof GameSettings>(key: K, val: GameSettings[K]) => {
     onChange({ ...settings, [key]: val });
@@ -90,31 +152,45 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   return (
     <div
-      className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-xs"
+      className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 p-3 sm:p-4 backdrop-blur-xs"
       role="dialog"
       aria-label="Game Settings"
     >
-      <div className="w-[460px] max-w-full rounded-xl border border-white/10 bg-slate-950/95 p-4 text-slate-100 shadow-2xl">
-        <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+      <div className="flex w-[min(560px,calc(100vw-24px))] max-h-[88vh] flex-col rounded-xl border border-white/10 bg-slate-950/95 p-4 text-slate-100 shadow-2xl">
+        <div className="flex items-center justify-between border-b border-slate-800 pb-3 shrink-0">
           <div className="flex items-center gap-2">
             <Settings className="h-4 w-4 text-emerald-400" />
-            <h3 className="font-display text-sm font-bold tracking-wide">Game Settings</h3>
+            <h3 className="font-display text-sm font-bold tracking-wide">
+              Game Settings &amp; Actions
+            </h3>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-md p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100 cursor-pointer"
+            className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-800 hover:text-slate-100 cursor-pointer"
             aria-label="Close settings"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="mt-3 grid grid-cols-3 gap-1 rounded-lg border border-slate-800 bg-slate-900/90 p-1">
+        <div className="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-1 rounded-lg border border-slate-800 bg-slate-900/90 p-1 shrink-0">
+          <button
+            type="button"
+            onClick={() => setTab('quick')}
+            className={`flex min-h-[38px] items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
+              tab === 'quick'
+                ? 'bg-emerald-600 text-white'
+                : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            <Compass className="h-3.5 w-3.5 shrink-0" />
+            <span>World &amp; Quick</span>
+          </button>
           <button
             type="button"
             onClick={() => setTab('graphics')}
-            className={`flex items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
+            className={`flex min-h-[38px] items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
               tab === 'graphics'
                 ? 'bg-emerald-600 text-white'
                 : 'text-slate-300 hover:text-white'
@@ -126,7 +202,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <button
             type="button"
             onClick={() => setTab('controls')}
-            className={`flex items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
+            className={`flex min-h-[38px] items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
               tab === 'controls'
                 ? 'bg-emerald-600 text-white'
                 : 'text-slate-300 hover:text-white'
@@ -138,7 +214,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <button
             type="button"
             onClick={() => setTab('ai_audio')}
-            className={`flex items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
+            className={`flex min-h-[38px] items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
               tab === 'ai_audio'
                 ? 'bg-emerald-600 text-white'
                 : 'text-slate-300 hover:text-white'
@@ -149,7 +225,233 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </button>
         </div>
 
-        <div className="mt-3 space-y-3 text-xs">
+        <div className="mt-3 flex-1 space-y-3.5 overflow-y-auto pr-1 text-xs">
+          {tab === 'quick' && (
+            <>
+              <div>
+                <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  Time of Day
+                </div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(
+                    [
+                      { id: 'day', label: 'Day', icon: <Sun className="h-3.5 w-3.5 text-amber-300" /> },
+                      { id: 'sunset', label: 'Sunset', icon: <Sunset className="h-3.5 w-3.5 text-orange-400" /> },
+                      { id: 'night', label: 'Night', icon: <Moon className="h-3.5 w-3.5 text-sky-300" /> },
+                    ] as const
+                  ).map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => onSetTimeOfDay(item.id)}
+                      className={`flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border px-2 py-1.5 font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                        timeOfDay === item.id
+                          ? 'border-emerald-400 bg-emerald-950/70 text-white'
+                          : 'border-slate-800 bg-slate-900 text-slate-300 hover:border-slate-600'
+                      }`}
+                    >
+                      {item.icon}
+                      <span>{item.label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  Camera View (V)
+                </div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(
+                    [
+                      { id: 'first', label: '1st Person', icon: <Eye className="h-3.5 w-3.5" /> },
+                      { id: 'third', label: '3rd Person', icon: <Camera className="h-3.5 w-3.5" /> },
+                      { id: 'orbit', label: 'Orbit', icon: <Orbit className="h-3.5 w-3.5" /> },
+                    ] as const
+                  ).map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => onSetCameraMode(item.id)}
+                      className={`flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border px-2 py-1.5 font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                        cameraMode === item.id
+                          ? 'border-indigo-400 bg-indigo-950/70 text-white'
+                          : 'border-slate-800 bg-slate-900 text-slate-300 hover:border-slate-600'
+                      }`}
+                    >
+                      {item.icon}
+                      <span>{item.label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  Active Tool (Q)
+                </div>
+                <div className="grid grid-cols-5 gap-1">
+                  {(['auto', 'mine', 'place', 'use', 'pick'] as const).map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => onSetToolMode(m)}
+                      className={`flex min-h-[38px] items-center justify-center rounded-lg border px-2 py-1.5 font-medium capitalize whitespace-nowrap transition-colors cursor-pointer ${
+                        toolMode === m
+                          ? 'border-emerald-400 bg-emerald-950/70 text-white'
+                          : 'border-slate-800 bg-slate-900 text-slate-300 hover:border-slate-600'
+                      }`}
+                    >
+                      {m}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  Player &amp; Companion Quick Actions
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={onToggleFlyMode}
+                    className={`flex min-h-[40px] items-center justify-between gap-2 rounded-lg border px-3 py-1.5 font-medium cursor-pointer ${
+                      flyMode
+                        ? 'border-sky-400/70 bg-sky-950/60 text-sky-200'
+                        : 'border-slate-800 bg-slate-900 text-slate-300 hover:border-slate-600'
+                    }`}
+                  >
+                    <span className="flex items-center gap-1.5">
+                      <Feather className="h-3.5 w-3.5" />
+                      <span>Fly Mode (F)</span>
+                    </span>
+                    <span className="font-mono-tabular text-[11px]">
+                      {flyMode ? 'ON' : 'OFF'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onTogglePointerLock();
+                      onClose();
+                    }}
+                    className="flex min-h-[40px] items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 font-medium text-slate-200 hover:border-slate-600 cursor-pointer"
+                  >
+                    <span className="flex items-center gap-1.5">
+                      {pointerLocked ? <Lock className="h-3.5 w-3.5" /> : <Unlock className="h-3.5 w-3.5" />}
+                      <span>Cursor Lock</span>
+                    </span>
+                    <span className="font-mono-tabular text-[11px] text-slate-400">
+                      {pointerLocked ? 'ON' : 'OFF'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onCallCompanion();
+                      onClose();
+                    }}
+                    className="flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 font-medium text-slate-200 hover:border-emerald-500/60 cursor-pointer"
+                  >
+                    <UserCheck className="h-3.5 w-3.5 text-emerald-400" />
+                    <span>Call Companion (C)</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={onStopBuild}
+                    className="flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 font-medium text-slate-200 hover:border-amber-500/60 cursor-pointer"
+                  >
+                    <Square className="h-3.5 w-3.5 text-amber-400" />
+                    <span>Stop AI Build (X)</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={onUndoBuild}
+                    className="flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 font-medium text-slate-200 hover:border-slate-600 cursor-pointer"
+                  >
+                    <Undo2 className="h-3.5 w-3.5 text-sky-400" />
+                    <span>Undo Last Build (Z)</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onTeleportSpawn();
+                      onClose();
+                    }}
+                    className="flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 font-medium text-slate-200 hover:border-slate-600 cursor-pointer"
+                  >
+                    <MapPin className="h-3.5 w-3.5 text-emerald-400" />
+                    <span>Return to Spawn</span>
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  World, Layout &amp; Guides
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={onOpenWorlds}
+                    className="flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 font-medium text-slate-200 hover:border-emerald-500/60 cursor-pointer"
+                  >
+                    <Globe className="h-3.5 w-3.5 text-emerald-400" />
+                    <span>Worlds &amp; Saves (O)</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={onOpenControls}
+                    className="flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 font-medium text-slate-200 hover:border-indigo-500/60 cursor-pointer"
+                  >
+                    <HelpCircle className="h-3.5 w-3.5 text-indigo-400" />
+                    <span>Controls Guide (H)</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={onResetLayout}
+                    className="flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 font-medium text-slate-200 hover:border-slate-600 cursor-pointer"
+                  >
+                    <LayoutGrid className="h-3.5 w-3.5 text-sky-400" />
+                    <span>Reset UI Positions</span>
+                  </button>
+
+                  {!confirmResetTerrain ? (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmResetTerrain(true)}
+                      className="flex min-h-[40px] items-center gap-1.5 rounded-lg border border-rose-500/30 bg-rose-950/35 px-3 py-1.5 font-medium text-rose-200 hover:border-rose-500/60 cursor-pointer"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5 text-rose-400" />
+                      <span>Reset Terrain</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onResetWorld();
+                        setConfirmResetTerrain(false);
+                        onClose();
+                      }}
+                      className="flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border border-rose-400 bg-rose-600 px-3 py-1.5 font-semibold text-white hover:bg-rose-500 cursor-pointer"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      <span>Confirm Reset?</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            </>
+          )}
+
           {tab === 'graphics' && (
             <>
               <div>
@@ -186,7 +488,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-2 pt-1">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
                 <ToggleRow
                   label="Dynamic Shadows"
                   checked={settings.shadows}
@@ -207,6 +509,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   checked={settings.headBob}
                   onToggle={() => update('headBob', !settings.headBob)}
                 />
+                <ToggleRow
+                  label="Companion 3D Nametag"
+                  checked={settings.showNametag}
+                  onToggle={() => update('showNametag', !settings.showNametag)}
+                />
               </div>
             </>
           )}
@@ -215,7 +522,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <>
               <div>
                 <div className="mb-1 flex justify-between text-slate-300">
-                  <span>Mouse Sensitivity</span>
+                  <span>Mouse &amp; Touch Look Sensitivity</span>
                   <span className="font-mono-tabular text-emerald-300">
                     {settings.mouseSensitivity.toFixed(2)}x
                   </span>
@@ -254,17 +561,51 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 checked={settings.invertY}
                 onToggle={() => update('invertY', !settings.invertY)}
               />
+
+              <div>
+                <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  <Smartphone className="h-3.5 w-3.5 text-emerald-400" />
+                  <span>Mobile On-Screen Touch Controls</span>
+                </div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(['auto', 'on', 'off'] as const).map((mode) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      onClick={() => update('touchControls', mode)}
+                      className={`flex min-h-[38px] items-center justify-center rounded-lg border px-2 py-1.5 font-medium capitalize cursor-pointer ${
+                        settings.touchControls === mode
+                          ? 'border-emerald-400 bg-emerald-950/70 text-white'
+                          : 'border-slate-800 bg-slate-900 text-slate-300 hover:border-slate-600'
+                      }`}
+                    >
+                      {mode === 'auto' ? 'Auto Detect' : mode === 'on' ? 'Always On' : 'Off'}
+                    </button>
+                  ))}
+                </div>
+              </div>
             </>
           )}
 
           {tab === 'ai_audio' && (
             <>
-              <ToggleRow
-                label="Sound Effects"
-                checked={settings.soundEnabled}
-                onToggle={() => update('soundEnabled', !settings.soundEnabled)}
-                icon={<Volume2 className="h-3.5 w-3.5 text-slate-400" />}
-              />
+              <div className="flex items-center gap-2">
+                <div className="flex-1">
+                  <ToggleRow
+                    label="Sound Effects"
+                    checked={settings.soundEnabled}
+                    onToggle={() => update('soundEnabled', !settings.soundEnabled)}
+                    icon={<Volume2 className="h-3.5 w-3.5 text-slate-400" />}
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => soundEngine.playChime()}
+                  className="min-h-[40px] rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-emerald-500/60 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  Test Sound
+                </button>
+              </div>
 
               <div>
                 <div className="mb-1 flex justify-between text-slate-300">
@@ -294,12 +635,41 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <input
                   type="range"
                   min={0.5}
-                  max={2.5}
+                  max={3.0}
                   step={0.1}
                   value={settings.companionBuildSpeed}
                   onChange={(e) => update('companionBuildSpeed', Number(e.target.value))}
                   className="w-full accent-emerald-500 cursor-pointer"
                 />
+              </div>
+
+              <div>
+                <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  Companion Behavior Mode (B)
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                  {(
+                    [
+                      { id: 'roam', label: 'Free Will' },
+                      { id: 'follow', label: 'Follow' },
+                      { id: 'stay', label: 'Stay' },
+                      { id: 'pilot', label: 'Manual' },
+                    ] as const
+                  ).map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => onSetBehaviorMode(m.id)}
+                      className={`flex min-h-[38px] items-center justify-center rounded-lg border px-2 py-1.5 font-medium whitespace-nowrap cursor-pointer ${
+                        behaviorMode === m.id
+                          ? 'border-emerald-400 bg-emerald-950/70 text-white'
+                          : 'border-slate-800 bg-slate-900 text-slate-300 hover:border-slate-600'
+                      }`}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -318,11 +688,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           )}
         </div>
 
-        <div className="mt-4 flex items-center justify-between border-t border-slate-800 pt-3">
+        <div className="mt-4 flex items-center justify-between gap-2 border-t border-slate-800 pt-3 shrink-0">
           <button
             type="button"
             onClick={() => onChange({ ...DEFAULT_GAME_SETTINGS })}
-            className="flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-300 hover:border-slate-500 hover:text-white whitespace-nowrap shrink-0 cursor-pointer"
+            className="flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-300 hover:border-slate-500 hover:text-white whitespace-nowrap shrink-0 cursor-pointer"
           >
             <RotateCcw className="h-3.5 w-3.5" />
             <span>Reset Defaults</span>
@@ -330,7 +700,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg bg-emerald-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 whitespace-nowrap shrink-0 cursor-pointer"
+            className="min-h-[40px] rounded-lg bg-emerald-600 px-5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 whitespace-nowrap shrink-0 cursor-pointer"
           >
             Done
           </button>
@@ -349,7 +719,7 @@ const ToggleRow: React.FC<{
   <button
     type="button"
     onClick={onToggle}
-    className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-left text-xs transition-colors cursor-pointer ${
+    className={`flex min-h-[40px] items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left text-xs transition-colors cursor-pointer ${
       checked
         ? 'border-emerald-500/50 bg-emerald-950/50 text-slate-100'
         : 'border-slate-800 bg-slate-900 text-slate-400 hover:border-slate-700'

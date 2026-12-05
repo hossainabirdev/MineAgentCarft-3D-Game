@@ -1961,7 +1961,7 @@ export class CompanionActor {
           this.emitStatus(false, idleLabel, 1);
         }
       } else {
-        const speed = 7.0 * this.movementSpeedMultiplier;
+        const speed = 8.8 * this.movementSpeedMultiplier;
         const stepDist = Math.min(dist, speed * dt);
         const moved = this.smartSteerMove(dx, dz, stepDist, world, playerPos);
         isWalking = moved;
@@ -2113,15 +2113,15 @@ export class CompanionActor {
       const flatDist = Math.hypot(dx, dz);
       this.buildTargetAimY = headStep.y;
 
-      // Realistic physical reach: companion walks near the exterior edge of the block (~4.4 blocks reach)
-      if (flatDist > 4.4 && !this.approachBlocked) {
-        const speed = 7.75 * this.movementSpeedMultiplier;
-        const stepDist = Math.min(flatDist - 2.6, speed * dt);
+      // Realistic physical reach: companion walks near the exterior edge of the block (~5.2 blocks reach)
+      if (flatDist > 5.2 && !this.approachBlocked) {
+        const speed = 9.8 * this.movementSpeedMultiplier;
+        const stepDist = Math.min(flatDist - 2.8, speed * dt);
         const moved = this.smartSteerMove(dx, dz, stepDist, world, playerPos);
         isWalking = moved;
         if (!moved) {
           this.moveStuckTimer += dt;
-          if (this.moveStuckTimer > 0.48 && this.breachAttempts < 4) {
+          if (this.moveStuckTimer > 0.45 && this.breachAttempts < 4) {
             if (this.tryBreachEscape(dx, dz, world)) {
               this.breachAttempts++;
               this.moveStuckTimer = 0;
@@ -2132,8 +2132,8 @@ export class CompanionActor {
           this.breachAttempts = 0;
         }
         const targetYaw = Math.atan2(dx, dz);
-        this.group.rotation.y = lerpAngle(this.group.rotation.y, targetYaw, dt * 11);
-        if (this.moveStuckTimer > 2.2) {
+        this.group.rotation.y = lerpAngle(this.group.rotation.y, targetYaw, dt * 12);
+        if (this.moveStuckTimer > 2.0) {
           this.moveStuckTimer = 0;
           this.breachAttempts = 0;
           this.approachBlocked = true;
@@ -2148,7 +2148,7 @@ export class CompanionActor {
         }
 
         // Realistic vertical reach: climb onto temporary scaffolding if building high overhead
-        if (headStep.y > this.group.position.y + 3.2 && !this.approachBlocked) {
+        if (headStep.y > this.group.position.y + 4.2 && !this.approachBlocked) {
           const curIx = Math.round(this.group.position.x);
           const curIy = Math.round(this.group.position.y);
           const curIz = Math.round(this.group.position.z);
@@ -2177,25 +2177,25 @@ export class CompanionActor {
         }
 
         const remaining = this.queue.length;
-        const speedMul = Math.max(0.4, Math.min(3.0, this.buildSpeedMultiplier));
-        // 1.25x faster default build cadence + adjustable speed multiplier
+        const speedMul = Math.max(0.4, Math.min(3.5, this.buildSpeedMultiplier));
+        // Brisk natural build cadence + adjustable speed multiplier
         const baseInterval =
           remaining > 3000
-            ? 0.011
+            ? 0.008
             : remaining > 900
-            ? 0.016
+            ? 0.012
             : remaining > 300
-            ? 0.025
-            : 0.038;
+            ? 0.018
+            : 0.025;
         const interval = baseInterval / speedMul;
         const baseMaxOps =
           remaining > 3000
-            ? 34
+            ? 48
             : remaining > 900
-            ? 18
+            ? 24
             : remaining > 300
-            ? 7
-            : 3;
+            ? 10
+            : 4;
         const maxOpsThisFrame = Math.max(1, Math.round(baseMaxOps * Math.max(0.8, speedMul)));
         this.stepTimer += dt;
 
@@ -2205,7 +2205,7 @@ export class CompanionActor {
           const step = this.queue[0];
           if (step.kind !== 'place' && step.kind !== 'remove') break;
           const sDist = Math.hypot(step.x - this.group.position.x, step.z - this.group.position.z);
-          if ((sDist > 4.6 || step.y > this.group.position.y + 3.4) && !this.approachBlocked) {
+          if ((sDist > 5.4 || step.y > this.group.position.y + 4.4) && !this.approachBlocked) {
             break;
           }
 

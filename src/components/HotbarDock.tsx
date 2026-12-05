@@ -32,6 +32,7 @@ interface HotbarDockProps {
   onChangeToolMode: (mode: ToolMode) => void;
   carryingLabel?: string | null;
   previews: Partial<Record<BlockType, string>>;
+  resetSignal?: number;
 }
 
 const SHAPE_LABEL: Record<BlockShape, string> = {
@@ -103,6 +104,7 @@ export const HotbarDock: React.FC<HotbarDockProps> = ({
   onChangeToolMode,
   carryingLabel,
   previews,
+  resetSignal,
 }) => {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [shapeOpen, setShapeOpen] = useState(false);
@@ -286,24 +288,30 @@ export const HotbarDock: React.FC<HotbarDockProps> = ({
     };
   }, [resizing, clampPos]);
 
-  const resetHotbarLayout = () => {
+  const resetHotbarLayout = useCallback(() => {
     hasUserPositionedRef.current = false;
     localStorage.removeItem(HOTBAR_LAYOUT_KEY);
     const rect = barRef.current?.getBoundingClientRect();
-    const w = Math.min(820, rect?.width ?? 760);
+    const w = Math.min(820, rect?.width ?? 760, window.innerWidth - MARGIN * 2);
     const h = rect?.height ?? 60;
     setLayout({
       x: Math.max(MARGIN, Math.round((window.innerWidth - w) / 2)),
-      y: Math.max(MARGIN, Math.round(window.innerHeight - h - 16)),
+      y: Math.max(MARGIN, Math.round(window.innerHeight - h - 12)),
       width: null,
       scale: 1,
     });
-  };
+  }, []);
+
+  useEffect(() => {
+    if (!resetSignal) return;
+    resetHotbarLayout();
+  }, [resetSignal, resetHotbarLayout]);
 
   const openBelow =
     typeof window !== 'undefined' ? layout.y < window.innerHeight * 0.45 : false;
-  const slotPx = Math.round(42 * layout.scale);
-  const iconPx = Math.round(24 * layout.scale);
+  const isSmallScreen = typeof window !== 'undefined' && window.innerWidth < 640;
+  const slotPx = Math.round((isSmallScreen ? 38 : 42) * layout.scale);
+  const iconPx = Math.round((isSmallScreen ? 22 : 24) * layout.scale);
   const compactMode = layout.width !== null && layout.width < 560;
 
   return (
@@ -336,57 +344,57 @@ export const HotbarDock: React.FC<HotbarDockProps> = ({
         style={{
           width: layout.width ? `${layout.width}px` : undefined,
         }}
-        className={`relative flex flex-wrap items-center gap-1.5 rounded-xl border bg-slate-950/95 px-2.5 py-2 shadow-2xl select-none max-w-[calc(100vw-20px)] ${
-          dragging || resizing ? 'border-emerald-400/70' : 'border-slate-800'
+        className={`relative flex flex-nowrap sm:flex-wrap items-center gap-1.5 rounded-xl border bg-slate-950/92 backdrop-blur-md px-2 sm:px-2.5 py-1.5 sm:py-2 shadow-2xl select-none max-w-[calc(100vw-16px)] overflow-x-auto sm:overflow-visible ${
+          dragging || resizing ? 'border-emerald-400/70' : 'border-white/10'
         }`}
       >
         {/* Edge & corner resize handles */}
         <div
           onPointerDown={startResize('e')}
           title="Drag edge to resize bar width"
-          className="absolute bottom-2 right-0 top-2 w-1.5 cursor-ew-resize hover:bg-emerald-400/35 rounded-r"
+          className="hidden sm:block absolute bottom-2 right-0 top-2 w-1.5 cursor-ew-resize hover:bg-emerald-400/35 rounded-r touch-none"
         />
         <div
           onPointerDown={startResize('w')}
           title="Drag edge to resize bar width"
-          className="absolute bottom-2 left-0 top-2 w-1.5 cursor-ew-resize hover:bg-emerald-400/35 rounded-l"
+          className="hidden sm:block absolute bottom-2 left-0 top-2 w-1.5 cursor-ew-resize hover:bg-emerald-400/35 rounded-l touch-none"
         />
         <div
           onPointerDown={startResize('n')}
           title="Drag top edge to scale bar size"
-          className="absolute left-2 right-2 top-0 h-1.5 cursor-ns-resize hover:bg-emerald-400/35 rounded-t"
+          className="hidden sm:block absolute left-2 right-2 top-0 h-1.5 cursor-ns-resize hover:bg-emerald-400/35 rounded-t touch-none"
         />
         <div
           onPointerDown={startResize('s')}
           title="Drag bottom edge to scale bar size"
-          className="absolute bottom-0 left-2 right-2 h-1.5 cursor-ns-resize hover:bg-emerald-400/35 rounded-b"
+          className="hidden sm:block absolute bottom-0 left-2 right-2 h-1.5 cursor-ns-resize hover:bg-emerald-400/35 rounded-b touch-none"
         />
         <div
           onPointerDown={startResize('ne')}
           title="Drag corner to resize width & size"
-          className="absolute right-0 top-0 h-3 w-3 cursor-nesw-resize"
+          className="hidden sm:block absolute right-0 top-0 h-3 w-3 cursor-nesw-resize touch-none"
         />
         <div
           onPointerDown={startResize('se')}
           title="Drag corner to resize width & size"
-          className="absolute bottom-0 right-0 h-3 w-3 cursor-nwse-resize"
+          className="hidden sm:block absolute bottom-0 right-0 h-3 w-3 cursor-nwse-resize touch-none"
         />
         <div
           onPointerDown={startResize('nw')}
           title="Drag corner to resize width & size"
-          className="absolute left-0 top-0 h-3 w-3 cursor-nwse-resize"
+          className="hidden sm:block absolute left-0 top-0 h-3 w-3 cursor-nwse-resize touch-none"
         />
         <div
           onPointerDown={startResize('sw')}
           title="Drag corner to resize width & size"
-          className="absolute bottom-0 left-0 h-3 w-3 cursor-nesw-resize"
+          className="hidden sm:block absolute bottom-0 left-0 h-3 w-3 cursor-nesw-resize touch-none"
         />
 
         {/* Drag grip */}
         <div
           onDoubleClick={resetHotbarLayout}
           title="Drag anywhere on bar to move · Drag edges/corners to resize · Double-click grip to reset"
-          className="flex items-center justify-center rounded-md px-0.5 py-1 text-slate-500 hover:text-slate-200 cursor-grab active:cursor-grabbing shrink-0"
+          className="flex items-center justify-center rounded-md px-0.5 py-1 text-slate-500 hover:text-slate-200 cursor-grab active:cursor-grabbing shrink-0 touch-none"
         >
           <GripVertical className="h-4 w-4" />
         </div>
@@ -467,7 +475,7 @@ export const HotbarDock: React.FC<HotbarDockProps> = ({
         </div>
 
         {/* 9 Hotbar Slots */}
-        <div className="flex flex-1 min-w-0 flex-wrap items-center justify-center gap-1">
+        <div className="flex flex-1 min-w-0 flex-nowrap sm:flex-wrap items-center justify-start sm:justify-center gap-1 shrink-0 sm:shrink">
           {HOTBAR_BLOCKS.map((type, idx) => {
             const meta = BLOCK_CATALOG[type];
             const active = selectedBlock === type;

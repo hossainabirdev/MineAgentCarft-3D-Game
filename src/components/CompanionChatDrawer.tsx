@@ -72,6 +72,7 @@ interface CompanionChatDrawerProps {
   unreadCount: number;
   onStopBuild: () => void;
   onCallCompanion: () => void;
+  resetSignal?: number;
   inputRef: React.RefObject<HTMLTextAreaElement | null>;
 }
 
@@ -102,13 +103,25 @@ const BEHAVIOR_MODES: Array<{
   },
 ];
 
-const PANEL_WIDTH = 376;
-const DEFAULT_PANEL_HEIGHT = 540;
+const PANEL_WIDTH = 372;
+const DEFAULT_PANEL_HEIGHT = 500;
 const MIN_PANEL_WIDTH = 272;
-const MIN_PANEL_HEIGHT = 260;
+const MIN_PANEL_HEIGHT = 250;
 const MARGIN = 12;
+const TOP_RIGHT_OFFSET_Y = 62;
 
 type ResizeDir = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw';
+
+function getDefaultPanelSize(): { w: number; h: number } {
+  if (typeof window === 'undefined') {
+    return { w: PANEL_WIDTH, h: DEFAULT_PANEL_HEIGHT };
+  }
+  const mobileCapH = window.innerWidth < 640 ? 410 : DEFAULT_PANEL_HEIGHT;
+  return clampPanelSize(
+    Math.min(PANEL_WIDTH, window.innerWidth - MARGIN * 2),
+    Math.min(mobileCapH, window.innerHeight - 154)
+  );
+}
 
 function clampFloatPos(
   x: number,
@@ -194,6 +207,7 @@ export const CompanionChatDrawer: React.FC<CompanionChatDrawerProps> = ({
   unreadCount,
   onStopBuild,
   onCallCompanion,
+  resetSignal,
   inputRef,
 }) => {
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -202,22 +216,16 @@ export const CompanionChatDrawer: React.FC<CompanionChatDrawerProps> = ({
   const [bodyPanelOpen, setBodyPanelOpen] = useState(true);
   const [dragOverImage, setDragOverImage] = useState(false);
 
-  const [panelSize, setPanelSize] = useState<{ w: number; h: number }>(() => {
-    if (typeof window === 'undefined') {
-      return { w: PANEL_WIDTH, h: DEFAULT_PANEL_HEIGHT };
-    }
-    return clampPanelSize(
-      Math.min(PANEL_WIDTH, window.innerWidth - MARGIN * 2),
-      Math.min(DEFAULT_PANEL_HEIGHT, window.innerHeight - 116)
-    );
-  });
+  const [panelSize, setPanelSize] = useState<{ w: number; h: number }>(() => getDefaultPanelSize());
 
   const [floatPos, setFloatPos] = useState<{ x: number; y: number }>(() => {
-    if (typeof window === 'undefined') return { x: 16, y: 16 };
-    const initW = Math.min(PANEL_WIDTH, window.innerWidth - MARGIN * 2);
+    if (typeof window === 'undefined') return { x: 12, y: TOP_RIGHT_OFFSET_Y };
+    const initW = minimized
+      ? 196
+      : Math.min(PANEL_WIDTH, window.innerWidth - MARGIN * 2);
     return {
-      x: Math.max(MARGIN, window.innerWidth - initW - 16),
-      y: 16,
+      x: Math.max(MARGIN, window.innerWidth - initW - MARGIN),
+      y: TOP_RIGHT_OFFSET_Y,
     };
   });
   const [isDragging, setIsDragging] = useState(false);
@@ -381,17 +389,20 @@ export const CompanionChatDrawer: React.FC<CompanionChatDrawerProps> = ({
     };
   }, [resizeDir]);
 
-  const resetPosition = () => {
-    const def = clampPanelSize(
-      Math.min(PANEL_WIDTH, window.innerWidth - MARGIN * 2),
-      Math.min(DEFAULT_PANEL_HEIGHT, window.innerHeight - 116)
-    );
+  const resetPosition = useCallback(() => {
+    const def = getDefaultPanelSize();
+    const targetW = minimized ? 196 : def.w;
     setPanelSize(def);
     setFloatPos({
-      x: Math.max(MARGIN, window.innerWidth - def.w - 16),
-      y: 16,
+      x: Math.max(MARGIN, window.innerWidth - targetW - MARGIN),
+      y: TOP_RIGHT_OFFSET_Y,
     });
-  };
+  }, [minimized]);
+
+  useEffect(() => {
+    if (!resetSignal) return;
+    resetPosition();
+  }, [resetSignal, resetPosition]);
 
   const attachBlob = useCallback(
     async (blob: Blob) => {
@@ -460,7 +471,7 @@ export const CompanionChatDrawer: React.FC<CompanionChatDrawerProps> = ({
           onPointerDown={startDrag}
           onDoubleClick={resetPosition}
           title="Drag to move floating chat (double-click to reset)"
-          className={`flex items-center px-1.5 py-2 text-slate-400 hover:text-slate-200 ${
+          className={`flex min-h-[38px] items-center px-1.5 py-2 text-slate-400 hover:text-slate-200 touch-none ${
             isDragging ? 'cursor-grabbing' : 'cursor-grab'
           }`}
         >
@@ -470,7 +481,7 @@ export const CompanionChatDrawer: React.FC<CompanionChatDrawerProps> = ({
           <button
             type="button"
             onClick={onStopBuild}
-            className="flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-950/70 px-2.5 py-2 text-xs font-medium text-amber-300 hover:bg-amber-900/80 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            className="flex min-h-[38px] items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-950/70 px-2.5 py-1.5 text-xs font-medium text-amber-300 hover:bg-amber-900/80 transition-colors cursor-pointer whitespace-nowrap shrink-0"
             title="Stop current build"
           >
             <Square className="h-3.5 w-3.5 fill-current" />
@@ -480,7 +491,7 @@ export const CompanionChatDrawer: React.FC<CompanionChatDrawerProps> = ({
         <button
           type="button"
           onClick={onToggleMinimize}
-          className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium text-slate-100 hover:bg-slate-800/80 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+          className="flex min-h-[38px] items-center gap-2 rounded-lg px-3 py-1.5 text-xs sm:text-sm font-medium text-slate-100 hover:bg-slate-800/80 transition-colors cursor-pointer whitespace-nowrap shrink-0"
           title="Open companion chat (T)"
         >
           <MessageSquare className="h-4 w-4 text-emerald-400" />
@@ -569,7 +580,7 @@ export const CompanionChatDrawer: React.FC<CompanionChatDrawerProps> = ({
         onPointerDown={startDrag}
         onDoubleClick={resetPosition}
         title="Drag header to move · Drag edges/corners to resize · Double-click to reset"
-        className={`flex items-center justify-between gap-2 border-b border-white/10 px-3.5 py-2.5 bg-slate-900/85 select-none ${
+        className={`flex items-center justify-between gap-2 border-b border-white/10 px-3.5 py-2.5 bg-slate-900/85 select-none touch-none ${
           isDragging ? 'cursor-grabbing' : 'cursor-grab'
         }`}
       >

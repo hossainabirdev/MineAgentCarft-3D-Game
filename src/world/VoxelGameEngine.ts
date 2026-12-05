@@ -173,6 +173,9 @@ export class VoxelGameEngine {
 
   // Input state
   private readonly keys = new Set<string>();
+  private readonly virtualKeys = new Set<string>();
+  private virtualMoveF = 0;
+  private virtualMoveR = 0;
   private isDraggingLook = false;
   private dragMoved = false;
   private dragStartX = 0;
@@ -223,6 +226,7 @@ export class VoxelGameEngine {
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
     this.renderer.domElement.style.height = '100%';
+    this.renderer.domElement.style.touchAction = 'none';
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
@@ -784,8 +788,17 @@ export class VoxelGameEngine {
 
     const useShadows = !this.isSoftwareGl && next.shadows;
     this.renderer.shadowMap.enabled = useShadows;
+    this.renderer.shadowMap.autoUpdate = useShadows;
+    this.renderer.shadowMap.needsUpdate = true;
     this.sunLight.castShadow = useShadows;
     this.cloudsGroup.visible = next.clouds && this.timeOfDay !== 'night';
+
+    if (!next.particles) {
+      for (let i = 0; i < MAX_PARTICLES; i++) {
+        this.particles[i].active = false;
+      }
+      this.particleMesh.count = 0;
+    }
 
     soundEngine.enabled = next.soundEnabled;
     soundEngine.volume = next.volume;
@@ -796,6 +809,46 @@ export class VoxelGameEngine {
     if (this.companionLabelEl) {
       this.companionLabelEl.style.display = next.showNametag ? '' : 'none';
     }
+  }
+
+  public setVirtualMove(forward: number, right: number) {
+    this.virtualMoveF = THREE.MathUtils.clamp(forward, -1, 1);
+    this.virtualMoveR = THREE.MathUtils.clamp(right, -1, 1);
+  }
+
+  public setVirtualKey(code: string, pressed: boolean) {
+    if (pressed) {
+      this.virtualKeys.add(code);
+    } else {
+      this.virtualKeys.delete(code);
+    }
+  }
+
+  public triggerPrimaryAction() {
+    this.hasPointerHover = false;
+    if (this.toolMode === 'use') {
+      this.performUseAction();
+    } else if (this.toolMode === 'pick') {
+      this.performPickDropAction();
+    } else if (this.toolMode === 'place') {
+      this.interactBlock('place');
+    } else {
+      this.interactBlock('mine');
+    }
+  }
+
+  public triggerSecondaryAction() {
+    this.hasPointerHover = false;
+    if (this.toolMode === 'pick' && this.playerCarriedItem) {
+      this.performPickDropAction();
+    } else {
+      this.interactBlock('place');
+    }
+  }
+
+  public teleportToSpawn() {
+    this.resetPlayerPosition();
+    this.callbacks.onFeedbackToast?.('Teleported to spawn');
   }
 
   public cycleCameraMode(): CameraMode {
@@ -1278,7 +1331,7 @@ export class VoxelGameEngine {
     }
   }
 
-  private performPickDropAction() {
+  public performPickDropAction() {
     if (this.ridingInventionId) {
       this.callbacks.onFeedbackToast?.('Exit vehicle first (press E)');
       return;
@@ -1524,6 +1577,11 @@ export class VoxelGameEngine {
 
     if (!this.isPointerLocked() && wasDragging && this.dragMoved) {
       return;
+    }
+
+    if (e.pointerType === 'touch') {
+      this.updatePointerNdc(e);
+      this.hasPointerHover = true;
     }
 
     if (e.button === 0) {
@@ -1954,12 +2012,21 @@ export class VoxelGameEngine {
     _forward.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
     _right.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
 
-    let moveF = 0;
-    let moveR = 0;
+    let moveF = this.virtualMoveF;
+    let moveR = this.virtualMoveR;
     if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) moveF += 1;
     if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) moveF -= 1;
     if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) moveR += 1;
     if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) moveR -= 1;
+    moveF = THREE.MathUtils.clamp(moveF, -1, 1);
+    moveR = THREE.MathUtils.clamp(moveR, -1, 1);
+
+    const hasJumpKey = this.keys.has('Space') || this.virtualKeys.has('Space');
+    const hasShiftKey =
+      this.keys.has('ShiftLeft') ||
+      this.keys.has('ShiftRight') ||
+      this.virtualKeys.has('ShiftLeft');
+    const hasBoostKey = this.keys.has('KeyF') || this.virtualKeys.has('KeyF');
 
     const activeVehicle = this.ridingInventionId
       ? this.inventions.items.find((i) => i.id === this.ridingInventionId)
@@ -1973,9 +2040,9 @@ export class VoxelGameEngine {
       const throttle = moveF;
       const steerInput = -moveR;
       let climbInput = 0;
-      if (this.keys.has('Space')) climbInput += 1;
-      if (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')) climbInput -= 1;
-      const boost = this.keys.has('KeyF');
+      if (hasJumpKey) climbInput += 1;
+      if (hasShiftKey) climbInput -= 1;
+      const boost = hasBoostKey;
 
       this.inventions.stepVehiclePhysics(
         activeVehicle,
@@ -2006,14 +2073,13 @@ export class VoxelGameEngine {
     const pilotingCompanion = this.companion.behaviorMode === 'pilot';
     if (pilotingCompanion) {
       _rayDir.set(0, 0, 0).addScaledVector(_forward, moveF).addScaledVector(_right, moveR);
-      const isSprintingPilot =
-        moveF > 0 && (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight'));
+      const isSprintingPilot = moveF > 0 && hasShiftKey;
       const pilotSpeed = (isSprintingPilot ? 9.5 : 6.5) * this.settings.speedMultiplier;
       this.companion.pilotMove(
         _rayDir.x,
         _rayDir.z,
         pilotSpeed,
-        this.keys.has('Space'),
+        hasJumpKey,
         dt,
         this.world
       );
@@ -2028,11 +2094,7 @@ export class VoxelGameEngine {
       this.playerVel.y *= 0.35;
     }
 
-    const isSprinting =
-      !this.flyMode &&
-      !inWater &&
-      moveF > 0 &&
-      (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight'));
+    const isSprinting = !this.flyMode && !inWater && moveF > 0 && hasShiftKey;
     const maxSpeed =
       (this.flyMode ? 13.125 : inWater ? 4.375 : isSprinting ? 10.0 : 7.0) *
       this.settings.speedMultiplier;
@@ -2101,8 +2163,8 @@ export class VoxelGameEngine {
     if (this.flyMode) {
       let vy = 0;
       if (!pilotingCompanion) {
-        if (this.keys.has('Space')) vy += 7.0;
-        if (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')) vy -= 7.0;
+        if (hasJumpKey) vy += 7.0;
+        if (hasShiftKey) vy -= 7.0;
       }
       this.playerVel.y = THREE.MathUtils.damp(this.playerVel.y, vy, 12, dt);
       const nextY = THREE.MathUtils.clamp(
@@ -2116,12 +2178,9 @@ export class VoxelGameEngine {
       this.onGround = false;
       this.airFallPeakY = this.playerPos.y;
     } else if (inWater) {
-      if (!pilotingCompanion && this.keys.has('Space')) {
+      if (!pilotingCompanion && hasJumpKey) {
         this.playerVel.y = THREE.MathUtils.damp(this.playerVel.y, 4.4, 10, dt);
-      } else if (
-        !pilotingCompanion &&
-        (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight'))
-      ) {
+      } else if (!pilotingCompanion && hasShiftKey) {
         this.playerVel.y = THREE.MathUtils.damp(this.playerVel.y, -3.4, 8, dt);
       } else {
         // Gentle water buoyancy + reduced sink rate
@@ -2159,7 +2218,7 @@ export class VoxelGameEngine {
       }
       this.airFallPeakY = this.playerPos.y;
     } else {
-      if (!pilotingCompanion && this.keys.has('Space') && this.onGround) {
+      if (!pilotingCompanion && hasJumpKey && this.onGround) {
         this.playerVel.y = 7.6;
         this.onGround = false;
       }
