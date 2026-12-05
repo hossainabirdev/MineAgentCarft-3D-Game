@@ -21,6 +21,7 @@ export interface WorldBot {
   id: string;
   name: string;
   role: BotRole;
+  color: string;
   task: string;
   group: THREE.Group;
   head: THREE.Group;
@@ -150,6 +151,7 @@ export class BotManager {
       id: `bot-${Date.now()}-${this.bots.length}`,
       name: params.name,
       role: params.role,
+      color: tunicHex,
       task: params.task || params.role,
       group,
       head,
@@ -455,6 +457,34 @@ export class BotManager {
           `${b.name}(${b.role})@(${Math.round(b.group.position.x)},${Math.round(b.group.position.z)})`
       )
       .join(', ');
+  }
+
+  public exportAll(): Array<{
+    name: string;
+    role: BotRole;
+    x: number;
+    z: number;
+    color?: string;
+    task?: string;
+  }> {
+    return this.bots.map((b) => ({
+      name: b.name,
+      role: b.role,
+      x: Math.round(b.group.position.x),
+      z: Math.round(b.group.position.z),
+      color: b.color,
+      task: b.task,
+    }));
+  }
+
+  public importAll(
+    list: Array<{ name: string; role: BotRole; x: number; z: number; color?: string; task?: string }>,
+    world: VoxelWorld
+  ) {
+    this.clearAll();
+    for (const item of list) {
+      this.spawnBot(item, world);
+    }
   }
 
   private disposeBot(bot: WorldBot) {

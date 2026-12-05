@@ -36,6 +36,8 @@ const NEIGHBORS_6: Array<[number, number, number]> = [
 export class RedstoneSystem {
   private readonly activeLevers = new Set<string>();
   private readonly buttonTimers = new Map<string, number>();
+  private readonly manualPlateTimers = new Map<string, number>();
+  private readonly manualOpenDoors = new Set<string>();
   private repeaterPrevPowered = new Set<string>();
   private readonly extendedPistons = new Map<
     string,
@@ -52,6 +54,8 @@ export class RedstoneSystem {
   public reset() {
     this.activeLevers.clear();
     this.buttonTimers.clear();
+    this.manualPlateTimers.clear();
+    this.manualOpenDoors.clear();
     this.repeaterPrevPowered.clear();
     this.extendedPistons.clear();
     this.pistonArms.clear();
@@ -59,12 +63,49 @@ export class RedstoneSystem {
     this.dirty = true;
   }
 
+  public exportState(): { levers: string[]; manualDoors: string[] } {
+    return {
+      levers: [...this.activeLevers],
+      manualDoors: [...this.manualOpenDoors],
+    };
+  }
+
+  public importState(state?: { levers?: string[]; manualDoors?: string[] }) {
+    this.reset();
+    if (state?.levers) {
+      for (const k of state.levers) this.activeLevers.add(k);
+    }
+    if (state?.manualDoors) {
+      for (const k of state.manualDoors) this.manualOpenDoors.add(k);
+    }
+    this.dirty = true;
+  }
+
+  public getInteractHint(entry: VoxelEntry | undefined): string | null {
+    if (!entry) return null;
+    const key = coordKey(entry.x, entry.y, entry.z);
+    switch (entry.type) {
+      case 'redstone_lever':
+        return this.activeLevers.has(key) ? 'Switch Lever OFF' : 'Switch Lever ON';
+      case 'redstone_button':
+        return 'Press Push Button';
+      case 'redstone_repeater':
+        return `Rotate Repeater (${(entry.facing ?? 'n').toUpperCase()})`;
+      case 'redstone_plate':
+        return 'Step / Press Plate';
+      case 'iron_door':
+        return entry.powered || this.manualOpenDoors.has(key) ? 'Close Door' : 'Open Door';
+      default:
+        return null;
+    }
+  }
+
   public interactAt(
     x: number,
     y: number,
     z: number,
     world: VoxelWorld
-  ): 'lever' | 'button' | 'repeater' | null {
+  ): 'lever' | 'button' | 'repeater' | 'plate' | 'door' | null {
     const entry = world.getBlock(x, y, z);
     if (!entry) return null;
     const key = coordKey(x, y, z);
@@ -88,6 +129,13 @@ export class RedstoneSystem {
       return 'button';
     }
 
+    if (entry.type === 'redstone_plate') {
+      this.manualPlateTimers.set(key, 1.1);
+      soundEngine.playClick(true);
+      this.dirty = true;
+      return 'plate';
+    }
+
     if (entry.type === 'redstone_repeater') {
       const order: BlockFacing[] = ['n', 'e', 's', 'w'];
       const cur = entry.facing ?? 'n';
@@ -96,6 +144,25 @@ export class RedstoneSystem {
       soundEngine.playClick(true);
       this.dirty = true;
       return 'repeater';
+    }
+
+    if (entry.type === 'iron_door') {
+      const keysToToggle = [key];
+      const below = world.getBlock(x, y - 1, z);
+      const above = world.getBlock(x, y + 1, z);
+      if (below?.type === 'iron_door') keysToToggle.push(coordKey(x, y - 1, z));
+      if (above?.type === 'iron_door') keysToToggle.push(coordKey(x, y + 1, z));
+      const nextOpen = !this.manualOpenDoors.has(key);
+      for (const dk of keysToToggle) {
+        if (nextOpen) {
+          this.manualOpenDoors.add(dk);
+        } else {
+          this.manualOpenDoors.delete(dk);
+        }
+      }
+      soundEngine.playClick(nextOpen);
+      this.dirty = true;
+      return 'door';
     }
 
     return null;
@@ -107,7 +174,7 @@ export class RedstoneSystem {
     actorPositions: THREE.Vector3[],
     onSpark?: (x: number, y: number, z: number, color: string) => void
   ) {
-    // Decrement active push buttons
+    // Decrement active push buttons and manual plate pulses
     if (this.buttonTimers.size > 0) {
       for (const [k, rem] of this.buttonTimers.entries()) {
         const next = rem - dt;
@@ -117,6 +184,18 @@ export class RedstoneSystem {
           this.dirty = true;
         } else {
           this.buttonTimers.set(k, next);
+        }
+      }
+    }
+    if (this.manualPlateTimers.size > 0) {
+      for (const [k, rem] of this.manualPlateTimers.entries()) {
+        const next = rem - dt;
+        if (next <= 0) {
+          this.manualPlateTimers.delete(k);
+          soundEngine.playClick(false);
+          this.dirty = true;
+        } else {
+          this.manualPlateTimers.set(k, next);
         }
       }
     }
@@ -143,6 +222,12 @@ export class RedstoneSystem {
     }
     for (const k of this.buttonTimers.keys()) {
       if (!existingKeys.has(k)) this.buttonTimers.delete(k);
+    }
+    for (const k of this.manualPlateTimers.keys()) {
+      if (!existingKeys.has(k)) this.manualPlateTimers.delete(k);
+    }
+    for (const k of this.manualOpenDoors) {
+      if (!existingKeys.has(k)) this.manualOpenDoors.delete(k);
     }
 
     // Map power levels across the circuit
@@ -189,15 +274,17 @@ export class RedstoneSystem {
       } else if (b.type === 'redstone_button' && this.buttonTimers.has(k)) {
         energizeFromSource(b.x, b.y, b.z);
       } else if (b.type === 'redstone_plate') {
-        let pressed = false;
-        for (const pos of actorPositions) {
-          if (
-            Math.abs(pos.x - b.x) < 0.72 &&
-            Math.abs(pos.z - b.z) < 0.72 &&
-            Math.abs(pos.y - b.y) < 1.1
-          ) {
-            pressed = true;
-            break;
+        let pressed = this.manualPlateTimers.has(k);
+        if (!pressed) {
+          for (const pos of actorPositions) {
+            if (
+              Math.abs(pos.x - b.x) < 0.72 &&
+              Math.abs(pos.z - b.z) < 0.72 &&
+              Math.abs(pos.y - b.y) < 1.1
+            ) {
+              pressed = true;
+              break;
+            }
           }
         }
         if (pressed) {
@@ -292,15 +379,26 @@ export class RedstoneSystem {
         }
       } else if (b.type === 'redstone_lamp' || b.type === 'iron_door' || b.type === 'redstone_piston') {
         isPowered = strongPower.has(k) || weakPower.has(k);
-        // Check block right below/above for doors (2-block tall doors share power!)
-        if (!isPowered && b.type === 'iron_door') {
-          const below = world.getBlock(b.x, b.y - 1, b.z);
-          const above = world.getBlock(b.x, b.y + 1, b.z);
-          if (
-            (below?.type === 'iron_door' && (strongPower.has(coordKey(b.x, b.y - 1, b.z)) || weakPower.has(coordKey(b.x, b.y - 1, b.z)))) ||
-            (above?.type === 'iron_door' && (strongPower.has(coordKey(b.x, b.y + 1, b.z)) || weakPower.has(coordKey(b.x, b.y + 1, b.z))))
-          ) {
+        // Check block right below/above for doors (2-block tall doors share power + manual toggle!)
+        if (b.type === 'iron_door') {
+          if (this.manualOpenDoors.has(k)) {
             isPowered = true;
+          }
+          if (!isPowered) {
+            const below = world.getBlock(b.x, b.y - 1, b.z);
+            const above = world.getBlock(b.x, b.y + 1, b.z);
+            if (
+              (below?.type === 'iron_door' &&
+                (this.manualOpenDoors.has(coordKey(b.x, b.y - 1, b.z)) ||
+                  strongPower.has(coordKey(b.x, b.y - 1, b.z)) ||
+                  weakPower.has(coordKey(b.x, b.y - 1, b.z)))) ||
+              (above?.type === 'iron_door' &&
+                (this.manualOpenDoors.has(coordKey(b.x, b.y + 1, b.z)) ||
+                  strongPower.has(coordKey(b.x, b.y + 1, b.z)) ||
+                  weakPower.has(coordKey(b.x, b.y + 1, b.z))))
+            ) {
+              isPowered = true;
+            }
           }
         }
         if (b.type === 'redstone_piston') {

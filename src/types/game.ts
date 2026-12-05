@@ -144,6 +144,141 @@ export interface BlockPlacement {
   facing?: BlockFacing;
 }
 
+export type ToolMode = 'auto' | 'mine' | 'place' | 'use' | 'pick';
+export type WorldPreset = 'classic' | 'flat' | 'alpine' | 'desert';
+
+export type InventionVehicleType = 'none' | 'car' | 'plane' | 'helicopter' | 'boat';
+export type InventionDeviceKind = 'none' | 'display' | 'calculator' | 'computer';
+
+export type CarriedItem =
+  | {
+      kind: 'block';
+      type: BlockType;
+      shape: BlockShape;
+      facing: BlockFacing;
+    }
+  | {
+      kind: 'invention';
+      name: string;
+      yawDeg?: number;
+      vehicleType?: InventionVehicleType;
+      deviceKind?: InventionDeviceKind;
+      screenText?: string;
+      parts: InventionPart[];
+    };
+
+export interface StructureMemoryEntry {
+  id: string;
+  name: string;
+  x1: number;
+  y1: number;
+  z1: number;
+  x2: number;
+  y2: number;
+  z2: number;
+  blocksPlaced: number;
+  totalPlanned: number;
+  status: 'in_progress' | 'completed' | 'interrupted';
+  materials: Record<string, number>;
+  updatedAt: number;
+}
+
+export interface TaskExecutionReport {
+  id: string;
+  label: string;
+  status: 'completed' | 'interrupted';
+  blocksPlaced: number;
+  blocksRemoved: number;
+  blocksReplaced: number;
+  materials: Record<string, number>;
+  bounds?: { x1: number; y1: number; z1: number; x2: number; y2: number; z2: number };
+  spawned: string[];
+  interactions: string[];
+  remainingSkipped: number;
+  timestamp: number;
+}
+
+export interface GameSettings {
+  fov: number;
+  renderDistance: number;
+  shadows: boolean;
+  headBob: boolean;
+  clouds: boolean;
+  particles: boolean;
+  mouseSensitivity: number;
+  invertY: boolean;
+  speedMultiplier: number;
+  soundEnabled: boolean;
+  volume: number;
+  companionBuildSpeed: number;
+  autoReportTasks: boolean;
+  showNametag: boolean;
+}
+
+export const DEFAULT_GAME_SETTINGS: GameSettings = {
+  fov: 72,
+  renderDistance: 135,
+  shadows: true,
+  headBob: true,
+  clouds: true,
+  particles: true,
+  mouseSensitivity: 1.0,
+  invertY: false,
+  speedMultiplier: 1.0,
+  soundEnabled: true,
+  volume: 0.85,
+  companionBuildSpeed: 1.0,
+  autoReportTasks: true,
+  showNametag: true,
+};
+
+export interface SerializedVoxelDiff {
+  x: number;
+  y: number;
+  z: number;
+  type: BlockType | null;
+  shape?: BlockShape;
+  facing?: BlockFacing;
+  byAI?: boolean;
+}
+
+export interface SerializedWorldState {
+  version: number;
+  id: string;
+  name: string;
+  preset: WorldPreset;
+  updatedAt: number;
+  timeOfDay: 'day' | 'sunset' | 'night';
+  playerPos: { x: number; y: number; z: number };
+  playerYaw: number;
+  companionPos: { x: number; y: number; z: number };
+  companionMode: CompanionBehaviorMode;
+  diffs: SerializedVoxelDiff[];
+  structuresMemory: StructureMemoryEntry[];
+  landmarks: Array<{ name: string; x: number; y: number; z: number; summary: string }>;
+  redstone: { levers: string[]; manualDoors: string[] };
+  inventions: Array<{
+    name: string;
+    x: number;
+    z: number;
+    yawDeg?: number;
+    vehicleType?: InventionVehicleType;
+    deviceKind?: InventionDeviceKind;
+    screenText?: string;
+    parts: InventionPart[];
+  }>;
+  bots: Array<{ name: string; role: BotRole; x: number; z: number; color?: string; task?: string }>;
+}
+
+export interface WorldSaveSlotMeta {
+  id: string;
+  name: string;
+  preset: WorldPreset;
+  updatedAt: number;
+  blockCount: number;
+  structureCount: number;
+}
+
 export type GestureType = 'wave' | 'nod' | 'celebrate' | 'point' | 'jump';
 export type CompanionBehaviorMode = 'roam' | 'follow' | 'stay' | 'pilot';
 export type GeometricShape = 'cylinder' | 'hollow_cylinder' | 'dome' | 'cone' | 'sphere';
@@ -167,13 +302,19 @@ export interface InventionPart {
   metalness?: number;
   roughness?: number;
   emissive?: string;
+  spinX?: number;
   spinY?: number;
+  spinZ?: number;
   bobY?: number;
+  wheel?: boolean;
+  steerable?: boolean;
+  propeller?: boolean;
+  screenFace?: boolean;
 }
 
 export type CompanionAction =
   | { kind: 'move'; x: number; z: number; reason?: string }
-  | { kind: 'place_blocks'; blocks: BlockPlacement[]; description?: string }
+  | { kind: 'place_blocks'; blocks: BlockPlacement[]; instant?: boolean; description?: string }
   | {
       kind: 'fill_box';
       x1: number;
@@ -186,6 +327,7 @@ export type CompanionAction =
       hollow?: boolean;
       shape?: BlockShape;
       facing?: BlockFacing;
+      instant?: boolean;
       description?: string;
     }
   | {
@@ -197,6 +339,7 @@ export type CompanionAction =
       margin?: number;
       baseY?: number;
       surfaceType?: BlockType;
+      instant?: boolean;
       description?: string;
     }
   | { kind: 'interrupt_task'; reason?: string }
@@ -208,6 +351,7 @@ export type CompanionAction =
       x2: number;
       y2: number;
       z2: number;
+      instant?: boolean;
       description?: string;
     }
   | {
@@ -221,6 +365,7 @@ export type CompanionAction =
       toType: BlockType;
       fromType?: BlockType;
       shape?: BlockShape;
+      instant?: boolean;
       description?: string;
     }
   | {
@@ -232,6 +377,7 @@ export type CompanionAction =
       height: number;
       type: BlockType;
       shape: GeometricShape;
+      instant?: boolean;
       description?: string;
     }
   | {
@@ -240,6 +386,9 @@ export type CompanionAction =
       x: number;
       z: number;
       yawDeg?: number;
+      vehicleType?: InventionVehicleType;
+      deviceKind?: InventionDeviceKind;
+      screenText?: string;
       parts: InventionPart[];
       description?: string;
     }
@@ -259,6 +408,28 @@ export type CompanionAction =
       x?: number;
       z?: number;
     }
+  | {
+      kind: 'use_switch';
+      x: number;
+      y: number;
+      z: number;
+      description?: string;
+    }
+  | {
+      kind: 'pick_up';
+      x: number;
+      y: number;
+      z: number;
+      description?: string;
+    }
+  | {
+      kind: 'drop_item';
+      x: number;
+      y: number;
+      z: number;
+      facing?: BlockFacing;
+      description?: string;
+    }
   | { kind: 'set_behavior_mode'; mode: CompanionBehaviorMode }
   | { kind: 'look_at_player' }
   | { kind: 'gesture'; gesture: GestureType; targetX?: number; targetZ?: number }
@@ -272,11 +443,16 @@ export interface WorldContextSnapshot {
   companionTrapped?: boolean;
   groundHeightGrid: Array<{ x: number; z: number; y: number }>;
   placedStructuresSummary: string;
+  structuresMemorySummary?: string;
+  lastTaskReportSummary?: string;
+  companionCarrying?: string | null;
+  playerCarrying?: string | null;
   activeBotsSummary?: string;
   activeInventionsSummary?: string;
   companionMode?: CompanionBehaviorMode;
   activeQueueCount?: number;
   activeTaskLabel?: string;
+  ridingVehicle?: string | null;
 }
 
 export interface ChatHistoryTurn {

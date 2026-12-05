@@ -3,11 +3,16 @@ import {
   Camera,
   Eye,
   Feather,
+  Gauge,
+  Globe,
+  GripVertical,
   HelpCircle,
   Lock,
   Moon,
   Orbit,
+  Plane,
   RotateCcw,
+  Settings,
   Sun,
   Sunset,
   Undo2,
@@ -20,18 +25,40 @@ import {
   CompanionChatDrawer,
   type ChatMessage,
 } from './components/CompanionChatDrawer';
+import {
+  DeviceTerminalModal,
+  type ActiveDeviceInfo,
+} from './components/DeviceTerminalModal';
+import {
+  SettingsModal,
+  WorldsModal,
+  deleteWorldFromStorage,
+  loadWorldFromStorage,
+  loadWorldSlots,
+  saveWorldToStorage,
+} from './components/GameModals';
 import { HotbarDock } from './components/HotbarDock';
 import {
+  BLOCK_CATALOG,
+  DEFAULT_GAME_SETTINGS,
   HOTBAR_BLOCKS,
   MODEL_OPTIONS,
   type BlockFacing,
   type BlockShape,
   type BlockType,
+  type CarriedItem,
   type CompanionBehaviorMode,
   type CompanionChatResponse,
+  type GameSettings,
+  type InventionVehicleType,
   type ModelOption,
   type ModelPreference,
   type ModelsApiResponse,
+  type SerializedWorldState,
+  type TaskExecutionReport,
+  type ToolMode,
+  type WorldPreset,
+  type WorldSaveSlotMeta,
 } from './types/game';
 import {
   VoxelGameEngine,
@@ -40,6 +67,73 @@ import {
 } from './world/VoxelGameEngine';
 import { soundEngine } from './world/sound';
 import { runLocalHfCompanionTurn } from './ai/localHfClient';
+
+const SETTINGS_STORAGE_KEY = 'mineai_settings_v1';
+const HUD_LAYOUT_KEY = 'mineai_hud_layout_v1';
+
+interface HudLayoutState {
+  x: number;
+  y: number;
+  width: number | null;
+}
+
+function loadHudLayout(): HudLayoutState {
+  try {
+    const raw = localStorage.getItem(HUD_LAYOUT_KEY);
+    if (!raw) return { x: 16, y: 16, width: null };
+    const parsed = JSON.parse(raw) as Partial<HudLayoutState>;
+    return {
+      x: typeof parsed.x === 'number' && Number.isFinite(parsed.x) ? parsed.x : 16,
+      y: typeof parsed.y === 'number' && Number.isFinite(parsed.y) ? parsed.y : 16,
+      width:
+        typeof parsed.width === 'number' && Number.isFinite(parsed.width)
+          ? Math.max(300, Math.min(980, parsed.width))
+          : null,
+    };
+  } catch {
+    return { x: 16, y: 16, width: null };
+  }
+}
+
+function loadSavedSettings(): GameSettings {
+  try {
+    const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_GAME_SETTINGS };
+    return { ...DEFAULT_GAME_SETTINGS, ...(JSON.parse(raw) as Partial<GameSettings>) };
+  } catch {
+    return { ...DEFAULT_GAME_SETTINGS };
+  }
+}
+
+function formatCarriedLabel(item: CarriedItem | null): string | null {
+  if (!item) return null;
+  if (item.kind === 'block') {
+    return BLOCK_CATALOG[item.type]?.label ?? item.type;
+  }
+  return item.name;
+}
+
+function formatTaskReportText(report: TaskExecutionReport): string {
+  const matList = Object.entries(report.materials)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 4)
+    .map(([type, count]) => `${BLOCK_CATALOG[type as BlockType]?.label ?? type}×${count}`)
+    .join(', ');
+  const parts: string[] = [];
+  if (report.blocksPlaced > 0) parts.push(`placed ${report.blocksPlaced} blocks`);
+  if (report.blocksRemoved > 0) parts.push(`removed ${report.blocksRemoved}`);
+  if (report.blocksReplaced > 0) parts.push(`replaced ${report.blocksReplaced}`);
+  if (report.spawned.length > 0) parts.push(`spawned ${report.spawned.join(', ')}`);
+  if (report.interactions.length > 0) parts.push(report.interactions.join(', '));
+  const boundsText = report.bounds
+    ? ` at (${report.bounds.x1},${report.bounds.y1},${report.bounds.z1})..(${report.bounds.x2},${report.bounds.y2},${report.bounds.z2})`
+    : '';
+  const matText = matList ? ` [${matList}]` : '';
+  if (report.status === 'interrupted') {
+    return `Paused "${report.label}": ${parts.join(', ') || 'no blocks changed'}${boundsText}${matText} (${report.remainingSkipped} queued steps stopped).`;
+  }
+  return `Verified "${report.label}": ${parts.join(', ') || 'finished'}${boundsText}${matText}.`;
+}
 
 function formatNow(): string {
   const d = new Date();
@@ -62,14 +156,44 @@ export default function App() {
   const [selectedBlock, setSelectedBlock] = useState<BlockType>('oak_planks');
   const [selectedShape, setSelectedShape] = useState<BlockShape>('cube');
   const [selectedFacing, setSelectedFacing] = useState<BlockFacing>('n');
-  const [toolMode, setToolMode] = useState<'auto' | 'place' | 'mine'>('auto');
+  const [toolMode, setToolMode] = useState<ToolMode>('auto');
   const [coords, setCoords] = useState({ x: 0, y: 4, z: 6, facing: 'North (-Z)' });
   const [pointerLocked, setPointerLocked] = useState(false);
   const [cameraMode, setCameraMode] = useState<CameraMode>('first');
   const [flyMode, setFlyMode] = useState(false);
-  const [soundEnabled, setSoundEnabled] = useState(true);
+  const [settings, setSettings] = useState<GameSettings>(() => loadSavedSettings());
+  const [soundEnabled, setSoundEnabled] = useState(() => loadSavedSettings().soundEnabled);
   const [timeOfDay, setTimeOfDay] = useState<TimeOfDay>('day');
   const [showControls, setShowControls] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
+  const [showWorlds, setShowWorlds] = useState(false);
+  const [worldSlots, setWorldSlots] = useState<WorldSaveSlotMeta[]>(() => loadWorldSlots());
+  const [activeWorldId, setActiveWorldId] = useState<string>(() => `world-${Date.now()}`);
+  const [activeWorldName, setActiveWorldName] = useState<string>('Classic World');
+  const [worldPreset, setWorldPreset] = useState<WorldPreset>('classic');
+  const [targetHint, setTargetHint] = useState<string | null>(null);
+  const [feedbackToast, setFeedbackToast] = useState<string | null>(null);
+  const [playerCarrying, setPlayerCarrying] = useState<CarriedItem | null>(null);
+  const [companionCarrying, setCompanionCarrying] = useState<CarriedItem | null>(null);
+  const [activeDevice, setActiveDevice] = useState<ActiveDeviceInfo | null>(null);
+  const [activeVehicle, setActiveVehicle] = useState<{
+    id: string;
+    name: string;
+    type: Exclude<InventionVehicleType, 'none'>;
+    speedKmh: number;
+    altitude: number;
+  } | null>(null);
+  const [hudLayout, setHudLayout] = useState<HudLayoutState>(() => loadHudLayout());
+  const [hudDragging, setHudDragging] = useState(false);
+  const [hudResizing, setHudResizing] = useState<'e' | 'w' | null>(null);
+  const hudRef = useRef<HTMLElement | null>(null);
+  const hudDragOffsetRef = useRef({ dx: 0, dy: 0 });
+  const hudResizeStartRef = useRef<{
+    dir: 'e' | 'w';
+    startX: number;
+    startPosX: number;
+    startW: number;
+  } | null>(null);
   const [webglError, setWebglError] = useState<string | null>(null);
 
   const [companionStatus, setCompanionStatus] = useState({
@@ -95,7 +219,7 @@ export default function App() {
     {
       id: 'welcome-1',
       role: 'assistant',
-      text: 'Hello! I am right here in the world with you. Tell me anything you want to talk about or build with blocks—houses, towers, bridges, pixel art, or clearing terrain—and I will walk over and build it in real time.',
+      text: 'Hello! I am right here in the world with you. Tell me anything you want to talk about or build with blocks—houses, towers, bridges, pixel art, Redstone circuits, or carrying objects—and I will walk over and build it in real time.',
       timestamp: formatNow(),
     },
   ]);
@@ -104,8 +228,21 @@ export default function App() {
   chatMinimizedRef.current = chatMinimized;
   const messagesRef = useRef(messages);
   messagesRef.current = messages;
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  const toastTimerRef = useRef<number | null>(null);
   const activeAbortRef = useRef<AbortController | null>(null);
   const requestSeqRef = useRef(0);
+
+  const pushToast = useCallback((msg: string) => {
+    setFeedbackToast(msg);
+    if (toastTimerRef.current) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setFeedbackToast(null);
+    }, 2600);
+  }, []);
 
   useEffect(() => {
     const container = canvasMountRef.current;
@@ -122,18 +259,49 @@ export default function App() {
         setSelectedShape(shape);
         setSelectedFacing(facing);
       },
+      onToolModeChange: (mode) => setToolMode(mode),
+      onTargetHintChange: (hint) => setTargetHint(hint),
+      onPlayerCarryingChange: (item) => setPlayerCarrying(item),
+      onCompanionCarryingChange: (item) => setCompanionCarrying(item),
+      onOpenDevice: (dev) => setActiveDevice(dev),
+      onVehicleStateChange: (veh) => setActiveVehicle(veh),
+      onFeedbackToast: (msg) => pushToast(msg),
+      onTaskReport: (report) => {
+        if (!settingsRef.current.autoReportTasks) return;
+        const hasVisibleAction =
+          report.blocksPlaced > 0 ||
+          report.blocksRemoved > 0 ||
+          report.blocksReplaced > 0 ||
+          report.spawned.length > 0 ||
+          report.interactions.length > 0 ||
+          report.status === 'interrupted';
+        if (!hasVisibleAction) return;
+        const reportMsg: ChatMessage = {
+          id: `report-${report.id}`,
+          role: 'assistant',
+          text: formatTaskReportText(report),
+          model: 'World Report',
+          timestamp: formatNow(),
+        };
+        setMessages((prev) => [...prev, reportMsg]);
+        if (chatMinimizedRef.current) {
+          setUnreadCount((c) => c + 1);
+        }
+      },
       onWebglError: (msg) => setWebglError(msg),
     });
 
     engineRef.current = engine;
     engine.setCompanionLabelElement(companionLabelRef.current);
+    engine.applySettings(settingsRef.current);
     setPreviews(engine.getBlockPreviews());
 
     return () => {
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
       engine.dispose();
       engineRef.current = null;
     };
-  }, []);
+  }, [pushToast]);
 
   const loadFilteredModels = useCallback(async (forceRefresh = false) => {
     if (forceRefresh) setIsRefreshingModels(true);
@@ -171,9 +339,91 @@ export default function App() {
   }, [loadFilteredModels]);
 
   useEffect(() => {
+    try {
+      localStorage.setItem(HUD_LAYOUT_KEY, JSON.stringify(hudLayout));
+    } catch {
+      // ignore quota
+    }
+  }, [hudLayout]);
+
+  useEffect(() => {
+    const clampHud = () => {
+      const rect = hudRef.current?.getBoundingClientRect();
+      const w = rect?.width ?? 560;
+      const h = rect?.height ?? 110;
+      const maxX = Math.max(10, window.innerWidth - w - 10);
+      const maxY = Math.max(10, window.innerHeight - h - 10);
+      setHudLayout((prev) => {
+        const nx = Math.max(10, Math.min(maxX, prev.x));
+        const ny = Math.max(10, Math.min(maxY, prev.y));
+        return nx === prev.x && ny === prev.y ? prev : { ...prev, x: nx, y: ny };
+      });
+    };
+    window.addEventListener('resize', clampHud);
+    return () => window.removeEventListener('resize', clampHud);
+  }, []);
+
+  useEffect(() => {
+    if (!hudDragging) return;
+    const onMove = (e: PointerEvent) => {
+      const rect = hudRef.current?.getBoundingClientRect();
+      const w = rect?.width ?? 560;
+      const h = rect?.height ?? 110;
+      const maxX = Math.max(10, window.innerWidth - w - 10);
+      const maxY = Math.max(10, window.innerHeight - h - 10);
+      setHudLayout((prev) => ({
+        ...prev,
+        x: Math.max(10, Math.min(maxX, e.clientX - hudDragOffsetRef.current.dx)),
+        y: Math.max(10, Math.min(maxY, e.clientY - hudDragOffsetRef.current.dy)),
+      }));
+    };
+    const onUp = () => setHudDragging(false);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    };
+  }, [hudDragging]);
+
+  useEffect(() => {
+    if (!hudResizing) return;
+    const onMove = (e: PointerEvent) => {
+      const st = hudResizeStartRef.current;
+      if (!st) return;
+      const dx = e.clientX - st.startX;
+      const maxW = Math.min(980, window.innerWidth - 20);
+      const rightEdge = st.startPosX + st.startW;
+      let nextW = st.startW;
+      let nextX = st.startPosX;
+      if (st.dir === 'e') {
+        nextW = Math.max(300, Math.min(maxW, st.startW + dx));
+      } else {
+        nextW = Math.max(300, Math.min(rightEdge - 10, st.startW - dx));
+        nextX = rightEdge - nextW;
+      }
+      setHudLayout((prev) => ({ ...prev, x: nextX, width: Math.round(nextW) }));
+    };
+    const onUp = () => {
+      hudResizeStartRef.current = null;
+      setHudResizing(null);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    };
+  }, [hudResizing]);
+
+  useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = document.activeElement?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
 
       if (e.key >= '1' && e.key <= '9') {
         const idx = Number(e.key) - 1;
@@ -196,18 +446,76 @@ export default function App() {
         });
       } else if (e.code === 'KeyH') {
         e.preventDefault();
+        setShowSettings(false);
+        setShowWorlds(false);
+        setActiveDevice(null);
         setShowControls((prev) => {
           const next = !prev;
           if (next) engineRef.current?.unlockPointer();
           return next;
         });
+      } else if (e.code === 'KeyK') {
+        e.preventDefault();
+        setShowControls(false);
+        setShowWorlds(false);
+        setActiveDevice(null);
+        setShowSettings((prev) => {
+          const next = !prev;
+          if (next) engineRef.current?.unlockPointer();
+          return next;
+        });
+      } else if (e.code === 'KeyO') {
+        e.preventDefault();
+        setShowControls(false);
+        setShowSettings(false);
+        setActiveDevice(null);
+        setShowWorlds((prev) => {
+          const next = !prev;
+          if (next) engineRef.current?.unlockPointer();
+          return next;
+        });
+      } else if (e.code === 'KeyZ') {
+        e.preventDefault();
+        const undone = engineRef.current?.world.undoLastBatch();
+        pushToast(undone ? 'Undid last companion build' : 'Nothing to undo');
+      } else if (e.code === 'KeyC') {
+        e.preventDefault();
+        engineRef.current?.callCompanionToPlayer();
+        pushToast('Called companion to your position');
+      } else if (e.code === 'KeyX') {
+        e.preventDefault();
+        if (engineRef.current) {
+          engineRef.current.companion.cancelQueue(engineRef.current.world);
+          pushToast('Stopped active companion build');
+        }
+      } else if (e.code === 'KeyB') {
+        e.preventDefault();
+        const modes: CompanionBehaviorMode[] = ['roam', 'follow', 'stay'];
+        const curIdx = modes.indexOf(behaviorMode);
+        const nextMode = modes[(curIdx + 1) % modes.length];
+        engineRef.current?.setCompanionBehaviorMode(nextMode);
+        pushToast(
+          `Companion Mode: ${
+            nextMode === 'roam' ? 'Free Will' : nextMode === 'follow' ? 'Follow' : 'Stay'
+          }`
+        );
+      } else if (e.code === 'KeyN') {
+        e.preventDefault();
+        const order: TimeOfDay[] = ['day', 'sunset', 'night'];
+        const nextTod = order[(order.indexOf(timeOfDay) + 1) % order.length];
+        setTimeOfDay(nextTod);
+        engineRef.current?.setTimeOfDay(nextTod);
+        pushToast(`Time of day: ${nextTod}`);
       } else if (e.key === 'Escape') {
         setShowControls(false);
+        setShowSettings(false);
+        setShowWorlds(false);
+        setActiveDevice(null);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [behaviorMode, pushToast, timeOfDay]);
 
   const handleSelectBlock = useCallback((block: BlockType) => {
     setSelectedBlock(block);
@@ -230,21 +538,33 @@ export default function App() {
       engineRef.current?.unlockPointer();
     } else {
       setShowControls(false);
+      setShowSettings(false);
+      setShowWorlds(false);
       engineRef.current?.lockPointer();
     }
   };
 
-  const handleChangeToolMode = useCallback((mode: 'auto' | 'place' | 'mine') => {
+  const handleChangeToolMode = useCallback((mode: ToolMode) => {
     setToolMode(mode);
     if (engineRef.current) {
       engineRef.current.toolMode = mode;
     }
   }, []);
 
+  const handleUpdateSettings = useCallback((next: GameSettings) => {
+    setSettings(next);
+    setSoundEnabled(next.soundEnabled);
+    try {
+      localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // ignore quota errors
+    }
+    engineRef.current?.applySettings(next);
+  }, []);
+
   const handleToggleSound = () => {
-    const next = !soundEnabled;
-    setSoundEnabled(next);
-    soundEngine.enabled = next;
+    const nextEnabled = !soundEnabled;
+    handleUpdateSettings({ ...settings, soundEnabled: nextEnabled });
   };
 
   const handleUndoAI = () => {
@@ -263,12 +583,81 @@ export default function App() {
   const handleResetWorld = () => {
     const engine = engineRef.current;
     if (!engine) return;
-    engine.companion.cancelQueue(engine.world);
+    engine.companion.cancelQueue(engine.world, true);
     engine.resetWorldEntities();
-    engine.world.resetWorld();
+    engine.world.resetWorld(worldPreset);
     engine.resetPlayerPosition();
     engine.companion.spawnAt(0, 0, engine.world);
+    pushToast(`Reset ${worldPreset} terrain`);
   };
+
+  const handleSaveWorldSlot = useCallback(
+    (name: string) => {
+      const engine = engineRef.current;
+      if (!engine) return;
+      const state = engine.exportWorldState(activeWorldId, name);
+      const nextSlots = saveWorldToStorage(state);
+      setActiveWorldName(name);
+      setWorldSlots(nextSlots);
+      pushToast(`Saved "${name}"`);
+    },
+    [activeWorldId, pushToast]
+  );
+
+  const handleLoadWorldSlot = useCallback(
+    (id: string) => {
+      const engine = engineRef.current;
+      const state = loadWorldFromStorage(id);
+      if (!engine || !state) return;
+      engine.importWorldState(state);
+      setActiveWorldId(state.id);
+      setActiveWorldName(state.name);
+      setWorldPreset(state.preset || 'classic');
+      setTimeOfDay(engine.timeOfDay);
+    },
+    []
+  );
+
+  const handleDeleteWorldSlot = useCallback((id: string) => {
+    setWorldSlots(deleteWorldFromStorage(id));
+  }, []);
+
+  const handleCreateNewWorld = useCallback((preset: WorldPreset) => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    engine.createNewWorld(preset);
+    const nextId = `world-${Date.now()}`;
+    setActiveWorldId(nextId);
+    setWorldPreset(preset);
+    setActiveWorldName(`${preset[0].toUpperCase()}${preset.slice(1)} World`);
+  }, []);
+
+  const handleExportWorldJson = useCallback(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    const state = engine.exportWorldState(activeWorldId, activeWorldName);
+    const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${activeWorldName.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'mineai-world'}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    pushToast('Exported world JSON');
+  }, [activeWorldId, activeWorldName, pushToast]);
+
+  const handleImportWorldJson = useCallback((state: SerializedWorldState) => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    const importId = state.id || `world-${Date.now()}`;
+    const normalized: SerializedWorldState = { ...state, id: importId };
+    engine.importWorldState(normalized);
+    setActiveWorldId(importId);
+    setActiveWorldName(normalized.name || 'Imported World');
+    setWorldPreset(normalized.preset || 'classic');
+    setTimeOfDay(engine.timeOfDay);
+    setWorldSlots(saveWorldToStorage(normalized));
+  }, []);
 
   const sendPromptToCompanion = useCallback(
     async (trimmed: string, retryErrorId?: string, overrideModel?: ModelPreference) => {
@@ -454,18 +843,22 @@ export default function App() {
         }
 
         if (data.actions && data.actions.length > 0 && engineRef.current) {
-          const isAdditive = /^(?:also|and\s+add|aro|r\s+ekta|finish|continue)\b/i.test(trimmed);
+          const isAdditive =
+            /^(?:also|and\s+add|add\b|aro|r\s+ekta|finish|continue|extend|fix|connect|decorate|furnish|use|press|flip|open|close|pick|carry|drop|hold)\b/i.test(
+              trimmed
+            ) || /\?$/.test(trimmed);
           const shouldInterrupt =
             Boolean(data.interrupt) ||
             data.actions.some(
               (a) =>
                 a.kind === 'interrupt_task' ||
                 a.kind === 'prepare_site' ||
-                a.kind === 'move' ||
-                a.kind === 'set_behavior_mode' ||
-                a.kind === 'spawn_invention'
+                a.kind === 'set_behavior_mode'
             ) ||
-            !isAdditive;
+            (!isAdditive &&
+              data.actions.some(
+                (a) => a.kind === 'move' || a.kind === 'spawn_invention'
+              ));
           engineRef.current.enqueueCompanionActions(data.actions, { interrupt: shouldInterrupt });
         }
         soundEngine.playChime();
@@ -566,9 +959,38 @@ export default function App() {
         </div>
       )}
 
-      {/* Top-Left Compact HUD */}
-      <header className="pointer-events-auto fixed left-4 top-4 z-20 flex flex-col gap-2 max-w-[calc(100vw-2rem)]">
-        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-800 bg-slate-950/95 px-3.5 py-2 shadow-xl w-fit">
+      {/* Top Floating, Draggable & Resizable HUD */}
+      <header
+        ref={hudRef}
+        onPointerDown={(e) => {
+          if (e.button !== 0) return;
+          const t = e.target as HTMLElement | null;
+          if (t?.closest('button, input, select')) return;
+          e.preventDefault();
+          hudDragOffsetRef.current = { dx: e.clientX - hudLayout.x, dy: e.clientY - hudLayout.y };
+          setHudDragging(true);
+        }}
+        style={{
+          transform: `translate3d(${hudLayout.x}px, ${hudLayout.y}px, 0)`,
+          width: hudLayout.width ? `${hudLayout.width}px` : undefined,
+        }}
+        className="pointer-events-auto fixed left-0 top-0 z-20 flex flex-col gap-2 max-w-[calc(100vw-20px)] select-none"
+      >
+        <div
+          className={`relative flex flex-wrap items-center gap-2.5 rounded-xl border bg-slate-950/95 px-3 py-1.5 shadow-xl w-fit max-w-full ${
+            hudDragging || hudResizing ? 'border-emerald-400/70' : 'border-slate-800'
+          }`}
+        >
+          <div
+            onDoubleClick={() => {
+              localStorage.removeItem(HUD_LAYOUT_KEY);
+              setHudLayout({ x: 16, y: 16, width: null });
+            }}
+            title="Drag HUD anywhere · Drag edges to resize · Double-click grip to reset"
+            className="flex items-center text-slate-500 hover:text-slate-200 cursor-grab active:cursor-grabbing shrink-0"
+          >
+            <GripVertical className="h-3.5 w-3.5" />
+          </div>
           <span className="font-display text-sm font-bold tracking-wide text-slate-100 whitespace-nowrap shrink-0">
             MineAI World
           </span>
@@ -578,6 +1000,23 @@ export default function App() {
           <span className="font-mono-tabular text-xs text-slate-300 whitespace-nowrap shrink-0">
             {coords.x}, {coords.y}, {coords.z} · {coords.facing}
           </span>
+          <div
+            onPointerDown={(e) => {
+              if (e.button !== 0) return;
+              e.preventDefault();
+              e.stopPropagation();
+              const rect = hudRef.current?.getBoundingClientRect();
+              hudResizeStartRef.current = {
+                dir: 'e',
+                startX: e.clientX,
+                startPosX: hudLayout.x,
+                startW: hudLayout.width ?? Math.round(rect?.width ?? 560),
+              };
+              setHudResizing('e');
+            }}
+            title="Drag right edge to resize HUD bar width"
+            className="absolute bottom-1 right-0 top-1 w-1.5 cursor-ew-resize hover:bg-emerald-400/40 rounded-r"
+          />
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
@@ -684,8 +1123,50 @@ export default function App() {
 
           <button
             type="button"
-            onClick={() => setShowControls((prev) => !prev)}
-            className={`flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
+            onClick={() => {
+              engineRef.current?.unlockPointer();
+              setShowControls(false);
+              setShowSettings(false);
+              setShowWorlds((p) => !p);
+            }}
+            className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+              showWorlds
+                ? 'border-emerald-500/60 bg-emerald-950/95 text-emerald-200'
+                : 'border-slate-800 bg-slate-950/95 text-slate-200 hover:border-slate-600'
+            }`}
+            title="Save, load, export, or create a new world"
+          >
+            <Globe className="h-3.5 w-3.5" />
+            <span>Worlds</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              engineRef.current?.unlockPointer();
+              setShowControls(false);
+              setShowWorlds(false);
+              setShowSettings((p) => !p);
+            }}
+            className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+              showSettings
+                ? 'border-emerald-500/60 bg-emerald-950/95 text-emerald-200'
+                : 'border-slate-800 bg-slate-950/95 text-slate-200 hover:border-slate-600'
+            }`}
+            title="Game Settings (FOV, Graphics, Speed, Sound, AI)"
+          >
+            <Settings className="h-3.5 w-3.5" />
+            <span>Settings</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setShowSettings(false);
+              setShowWorlds(false);
+              setShowControls((prev) => !prev);
+            }}
+            className={`flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
               showControls
                 ? 'border-emerald-500/60 bg-emerald-950/95 text-emerald-200'
                 : 'border-slate-800 bg-slate-950/95 text-slate-200 hover:border-slate-600'
@@ -698,15 +1179,43 @@ export default function App() {
         </div>
 
         <p className="text-[11px] text-slate-100/90 drop-shadow-sm hidden sm:block">
-          WASD Move · V Camera · R Rotate Shape · L Mouse Lock · H Controls · L-Click Mine · R-Click Place · T Chat
+          WASD Move · E Use/Drive · G Pick/Drop · Q Tool · Z Undo · C Call · X Stop · B Mode · N Time · H Controls · T Chat
         </p>
+        {activeVehicle && (
+          <div className="flex flex-wrap items-center gap-2.5 rounded-lg border border-sky-500/60 bg-slate-950/95 px-3 py-1.5 text-xs text-sky-100 shadow-lg w-fit">
+            {activeVehicle.type === 'plane' || activeVehicle.type === 'helicopter' ? (
+              <Plane className="h-3.5 w-3.5 text-sky-400 shrink-0" />
+            ) : (
+              <Gauge className="h-3.5 w-3.5 text-sky-400 shrink-0" />
+            )}
+            <span className="font-semibold text-white whitespace-nowrap">{activeVehicle.name}</span>
+            <span className="font-mono-tabular text-emerald-300 whitespace-nowrap">
+              {activeVehicle.speedKmh} km/h
+            </span>
+            {(activeVehicle.type === 'plane' || activeVehicle.type === 'helicopter') && (
+              <span className="font-mono-tabular text-amber-300 whitespace-nowrap">
+                ALT {activeVehicle.altitude}m
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => engineRef.current?.performUseAction()}
+              className="rounded border border-sky-400/50 bg-sky-900/70 px-2 py-0.5 text-[11px] font-medium text-sky-100 hover:bg-sky-800 cursor-pointer whitespace-nowrap"
+            >
+              Exit [E]
+            </button>
+          </div>
+        )}
         {behaviorMode === 'pilot' && (
           <div className="flex items-center gap-2 rounded-lg border border-amber-500/50 bg-amber-950/90 px-3 py-1.5 text-xs text-amber-200 shadow-lg w-fit">
-            <span>Controlling Companion Body (WASD Move · Space Jump)</span>
+            <span>
+              Controlling Companion Body (WASD Move · Space Jump · E Use · G Pick/Drop)
+              {companionCarrying ? ` · Holding ${formatCarriedLabel(companionCarrying)}` : ''}
+            </span>
             <button
               type="button"
               onClick={() => engineRef.current?.setCompanionBehaviorMode('roam')}
-              className="rounded border border-amber-400/50 bg-amber-900/70 px-2 py-0.5 text-[11px] font-medium text-amber-100 hover:bg-amber-800 cursor-pointer"
+              className="rounded border border-amber-400/50 bg-amber-900/70 px-2 py-0.5 text-[11px] font-medium text-amber-100 hover:bg-amber-800 cursor-pointer whitespace-nowrap"
             >
               Return to Player
             </button>
@@ -717,13 +1226,13 @@ export default function App() {
       {/* Interactive Controls Guide Panel */}
       {showControls && (
         <div
-          className="pointer-events-auto fixed left-4 top-28 z-30 w-[440px] max-w-[calc(100vw-2rem)] rounded-xl border border-slate-700 bg-slate-950/95 p-4 text-slate-100 shadow-2xl"
+          className="pointer-events-auto fixed left-4 top-28 z-30 w-[520px] max-w-[calc(100vw-2rem)] max-h-[82vh] overflow-y-auto rounded-xl border border-slate-700 bg-slate-950/95 p-4 text-slate-100 shadow-2xl"
           role="dialog"
           aria-label="Game Controls"
         >
           <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
             <h3 className="font-display text-sm font-bold tracking-wide text-slate-100">
-              Controls & Camera Guide
+              Controls, Vehicles &amp; Keyboard Shortcuts
             </h3>
             <button
               type="button"
@@ -738,14 +1247,14 @@ export default function App() {
           <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
             <div className="space-y-1.5 rounded-lg border border-slate-800 bg-slate-900/90 p-2.5">
               <div className="font-display text-[11px] font-bold uppercase tracking-wider text-emerald-400">
-                Movement
+                Movement &amp; Vehicles
               </div>
               <div className="flex justify-between gap-2">
-                <span className="text-slate-300">Walk / Strafe</span>
+                <span className="text-slate-300">Walk / Drive / Throttle</span>
                 <kbd className="font-mono-tabular text-slate-100">W A S D</kbd>
               </div>
               <div className="flex justify-between gap-2">
-                <span className="text-slate-300">Sprint / Fly Down</span>
+                <span className="text-slate-300">Sprint / Aircraft Down</span>
                 <kbd className="font-mono-tabular text-slate-100">Shift</kbd>
               </div>
               <div className="flex justify-between gap-2">
@@ -753,70 +1262,86 @@ export default function App() {
                 <kbd className="font-mono-tabular text-slate-100">Space</kbd>
               </div>
               <div className="flex justify-between gap-2">
-                <span className="text-slate-300">Toggle Fly</span>
+                <span className="text-slate-300">Toggle Fly / Vehicle Boost</span>
                 <kbd className="font-mono-tabular text-slate-100">F</kbd>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-300">Board / Exit Vehicle</span>
+                <kbd className="font-mono-tabular text-slate-100">E</kbd>
               </div>
             </div>
 
             <div className="space-y-1.5 rounded-lg border border-slate-800 bg-slate-900/90 p-2.5">
               <div className="font-display text-[11px] font-bold uppercase tracking-wider text-indigo-400">
-                Camera & Cursor
+                Camera, UI &amp; Hotkeys
               </div>
               <div className="flex justify-between gap-2">
                 <span className="text-slate-300">Camera Mode</span>
                 <kbd className="font-mono-tabular text-slate-100">V</kbd>
               </div>
               <div className="flex justify-between gap-2">
-                <span className="text-slate-300">Zoom (3rd / Orbit)</span>
-                <kbd className="font-mono-tabular text-slate-100">Scroll</kbd>
-              </div>
-              <div className="flex justify-between gap-2">
                 <span className="text-slate-300">Lock / Unlock Mouse</span>
                 <kbd className="font-mono-tabular text-slate-100">L / Esc</kbd>
               </div>
               <div className="flex justify-between gap-2">
-                <span className="text-slate-300">Look (Unlocked)</span>
-                <kbd className="font-mono-tabular text-slate-100">Drag</kbd>
+                <span className="text-slate-300">Cycle Day / Sunset / Night</span>
+                <kbd className="font-mono-tabular text-slate-100">N</kbd>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-300">Game Settings / Worlds</span>
+                <kbd className="font-mono-tabular text-slate-100">K / O</kbd>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-300">Zoom (3rd / Orbit)</span>
+                <kbd className="font-mono-tabular text-slate-100">Scroll</kbd>
               </div>
             </div>
 
             <div className="space-y-1.5 rounded-lg border border-slate-800 bg-slate-900/90 p-2.5">
               <div className="font-display text-[11px] font-bold uppercase tracking-wider text-amber-400">
-                Blocks & Tools
+                Blocks, Switches &amp; Devices
               </div>
               <div className="flex justify-between gap-2">
-                <span className="text-slate-300">Mine Block</span>
-                <kbd className="font-mono-tabular text-slate-100">L-Click</kbd>
+                <span className="text-slate-300">Mine / Place Block</span>
+                <kbd className="font-mono-tabular text-slate-100">L / R-Click</kbd>
               </div>
               <div className="flex justify-between gap-2">
-                <span className="text-slate-300">Place Block</span>
-                <kbd className="font-mono-tabular text-slate-100">R-Click</kbd>
+                <span className="text-slate-300">Cycle Tool Mode</span>
+                <kbd className="font-mono-tabular text-slate-100">Q</kbd>
               </div>
               <div className="flex justify-between gap-2">
-                <span className="text-slate-300">Select Hotbar</span>
-                <kbd className="font-mono-tabular text-slate-100">1 - 9</kbd>
+                <span className="text-slate-300">Use Switch / Computer / Calc</span>
+                <kbd className="font-mono-tabular text-slate-100">E</kbd>
               </div>
               <div className="flex justify-between gap-2">
-                <span className="text-slate-300">Toggle Redstone Switch</span>
-                <kbd className="font-mono-tabular text-slate-100">E / R-Click</kbd>
+                <span className="text-slate-300">Pick Up / Drop</span>
+                <kbd className="font-mono-tabular text-slate-100">G</kbd>
               </div>
               <div className="flex justify-between gap-2">
-                <span className="text-slate-300">Rotate Shape</span>
-                <kbd className="font-mono-tabular text-slate-100">R</kbd>
+                <span className="text-slate-300">Rotate Shape / Hotbar</span>
+                <kbd className="font-mono-tabular text-slate-100">R / 1-9</kbd>
               </div>
             </div>
 
             <div className="space-y-1.5 rounded-lg border border-slate-800 bg-slate-900/90 p-2.5">
               <div className="font-display text-[11px] font-bold uppercase tracking-wider text-sky-400">
-                AI Companion
+                AI Companion Hotkeys
               </div>
               <div className="flex justify-between gap-2">
-                <span className="text-slate-300">Focus Chat</span>
-                <kbd className="font-mono-tabular text-slate-100">T</kbd>
+                <span className="text-slate-300">Focus Chat / Minimize</span>
+                <kbd className="font-mono-tabular text-slate-100">T / M</kbd>
               </div>
               <div className="flex justify-between gap-2">
-                <span className="text-slate-300">Minimize Chat</span>
-                <kbd className="font-mono-tabular text-slate-100">M</kbd>
+                <span className="text-slate-300">Call Companion</span>
+                <kbd className="font-mono-tabular text-slate-100">C</kbd>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-300">Cycle Mode (Free/Follow/Stay)</span>
+                <kbd className="font-mono-tabular text-slate-100">B</kbd>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-300">Undo Last Build / Stop Build</span>
+                <kbd className="font-mono-tabular text-slate-100">Z / X</kbd>
               </div>
               <div className="flex justify-between gap-2">
                 <span className="text-slate-300">Controls Guide</span>
@@ -826,7 +1351,7 @@ export default function App() {
           </div>
 
           <p className="mt-2.5 text-[11px] text-slate-400">
-            Tip: Press <span className="text-slate-200 font-medium">L</span> anytime to lock the cursor for FPS mouse-look, or press <span className="text-slate-200 font-medium">L / Esc</span> to unlock the cursor so you can click UI buttons, chat, or point-and-build freely.
+            Tip: Walk close to any Redstone lever, button, door, computer, calculator, car, or plane for an automatic <span className="text-emerald-300 font-medium">[E]</span> prompt. Drag the top HUD or bottom dock to move them anywhere, and drag their edges/corners to resize.
           </p>
         </div>
       )}
@@ -879,6 +1404,94 @@ export default function App() {
         inputRef={chatInputRef}
       />
 
+      {(feedbackToast || targetHint) && (
+        <div className="pointer-events-auto fixed bottom-24 left-1/2 z-20 -translate-x-1/2 flex items-center gap-2 rounded-lg border border-white/15 bg-slate-950/92 px-3 py-1.5 text-xs font-medium text-slate-100 shadow-lg backdrop-blur-md whitespace-nowrap">
+          <span>{feedbackToast || targetHint}</span>
+          {!feedbackToast && targetHint?.includes('[E]') && (
+            <button
+              type="button"
+              onClick={() => engineRef.current?.performUseAction()}
+              className="rounded border border-emerald-400/50 bg-emerald-600/80 px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-emerald-500 cursor-pointer"
+            >
+              Use [E]
+            </button>
+          )}
+        </div>
+      )}
+
+      {activeDevice && (
+        <DeviceTerminalModal
+          device={activeDevice}
+          onUpdateScreen={(id, title, lines, rawText) => {
+            engineRef.current?.updateDeviceScreen(id, title, lines, rawText);
+          }}
+          onExecuteCommand={(cmd) => {
+            const engine = engineRef.current;
+            const low = cmd.trim().toLowerCase();
+            if (!engine) return ['Engine offline'];
+            if (low === 'help') {
+              return [
+                'status | calc <expr> | switches on|off',
+                'time day|sunset|night | come | stop | say <prompt>',
+              ];
+            }
+            if (low === 'status') {
+              return engine.getWorldDiagnosticLines();
+            }
+            if (low === 'switches on') {
+              const count = engine.toggleAllRedstoneLevers(true);
+              return [`Activated ${count} lever switch(es)`];
+            }
+            if (low === 'switches off') {
+              const count = engine.toggleAllRedstoneLevers(false);
+              return [`Turned OFF ${count} lever switch(es)`];
+            }
+            if (low === 'time day' || low === 'time sunset' || low === 'time night') {
+              const tod = low.split(' ')[1] as TimeOfDay;
+              setTimeOfDay(tod);
+              engine.setTimeOfDay(tod);
+              return [`Time updated to ${tod.toUpperCase()}`];
+            }
+            if (low === 'come') {
+              engine.callCompanionToPlayer();
+              return ['Called companion to player'];
+            }
+            if (low === 'stop') {
+              engine.companion.cancelQueue(engine.world);
+              return ['Stopped companion queue'];
+            }
+            return [`Unknown cmd: ${cmd} (type "help")`];
+          }}
+          onSendAiPrompt={(prompt) => {
+            void sendPromptToCompanion(prompt);
+          }}
+          onClose={() => setActiveDevice(null)}
+        />
+      )}
+
+      {showSettings && (
+        <SettingsModal
+          settings={settings}
+          onChange={handleUpdateSettings}
+          onClose={() => setShowSettings(false)}
+        />
+      )}
+
+      {showWorlds && (
+        <WorldsModal
+          currentPreset={worldPreset}
+          activeWorldName={activeWorldName}
+          slots={worldSlots}
+          onSaveWorld={handleSaveWorldSlot}
+          onLoadWorld={handleLoadWorldSlot}
+          onDeleteWorld={handleDeleteWorldSlot}
+          onCreateNewWorld={handleCreateNewWorld}
+          onExportJson={handleExportWorldJson}
+          onImportJson={handleImportWorldJson}
+          onClose={() => setShowWorlds(false)}
+        />
+      )}
+
       {/* Bottom Hotbar */}
       <HotbarDock
         selectedBlock={selectedBlock}
@@ -889,6 +1502,9 @@ export default function App() {
         onRotateFacing={handleRotateFacing}
         toolMode={toolMode}
         onChangeToolMode={handleChangeToolMode}
+        carryingLabel={formatCarriedLabel(
+          behaviorMode === 'pilot' ? companionCarrying : playerCarrying
+        )}
         previews={previews}
       />
     </div>

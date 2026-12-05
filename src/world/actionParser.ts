@@ -13,8 +13,10 @@ import {
   type CompanionBehaviorMode,
   type GeometricShape,
   type GestureType,
+  type InventionDeviceKind,
   type InventionPart,
   type InventionPartShape,
+  type InventionVehicleType,
 } from '../types/game.ts';
 
 export function clampInt(val: unknown, min: number, max: number, fallback = 0): number {
@@ -55,6 +57,33 @@ function sanitizeColorHex(val: unknown, fallback = '#cbd5e1'): string {
   const trimmed = val.trim();
   if (/^#[0-9a-fA-F]{3,8}$/.test(trimmed)) return trimmed;
   return fallback;
+}
+
+function inferVehicleType(name: string, explicit?: unknown): InventionVehicleType {
+  const valid: InventionVehicleType[] = ['none', 'car', 'plane', 'helicopter', 'boat'];
+  if (typeof explicit === 'string' && valid.includes(explicit as InventionVehicleType)) {
+    return explicit as InventionVehicleType;
+  }
+  const lower = name.toLowerCase();
+  if (/\b(helicopter|chopper|heli|drone|quadcopter)\b/.test(lower)) return 'helicopter';
+  if (/\b(plane|airplane|aircraft|jet|fighter|glider|shuttle|spaceship)\b/.test(lower)) return 'plane';
+  if (/\b(car|truck|suv|sedan|racecar|buggy|rover|jeep|van|vehicle|cart)\b/.test(lower)) return 'car';
+  if (/\b(boat|ship|yacht|speedboat|kayak)\b/.test(lower)) return 'boat';
+  return 'none';
+}
+
+function inferDeviceKind(name: string, explicit?: unknown): InventionDeviceKind {
+  const valid: InventionDeviceKind[] = ['none', 'display', 'calculator', 'computer'];
+  if (typeof explicit === 'string' && valid.includes(explicit as InventionDeviceKind)) {
+    return explicit as InventionDeviceKind;
+  }
+  const lower = name.toLowerCase();
+  if (/\b(calculator|calc)\b/.test(lower)) return 'calculator';
+  if (/\b(computer|pc|workstation|laptop|terminal|desktop)\b/.test(lower)) return 'computer';
+  if (/\b(display|monitor|screen|tv|billboard|scoreboard|dashboard|panel)\b/.test(lower)) {
+    return 'display';
+  }
+  return 'none';
 }
 
 export function parseFunctionCallToActions(
@@ -104,12 +133,27 @@ export function parseFunctionCallToActions(
       const hollow = Boolean(args.hollow);
       const shape = args.shape !== undefined ? sanitizeBlockShape(args.shape) : undefined;
       const facing = args.facing !== undefined ? sanitizeBlockFacing(args.facing) : undefined;
+      const instant = Boolean(args.instant);
       const description =
         typeof args.description === 'string' ? args.description : undefined;
 
       return {
         actions: [
-          { kind: 'fill_box', x1, y1, z1, x2, y2, z2, type, hollow, shape, facing, description },
+          {
+            kind: 'fill_box',
+            x1,
+            y1,
+            z1,
+            x2,
+            y2,
+            z2,
+            type,
+            hollow,
+            shape,
+            facing,
+            ...(instant ? { instant: true } : {}),
+            description,
+          },
         ],
         summary: `Filled ${hollow ? 'hollow ' : ''}box (${x1},${y1},${z1}) to (${x2},${y2},${z2}) with ${type}${shape && shape !== 'cube' ? ` (${shape})` : ''}`,
       };
@@ -133,10 +177,11 @@ export function parseFunctionCallToActions(
       if (blocks.length === 0) {
         return { actions: [], summary: 'No valid blocks provided.' };
       }
+      const instant = Boolean(args.instant);
       const description =
         typeof args.description === 'string' ? args.description : undefined;
       return {
-        actions: [{ kind: 'place_blocks', blocks, description }],
+        actions: [{ kind: 'place_blocks', blocks, ...(instant ? { instant: true } : {}), description }],
         summary: `Placed ${blocks.length} blocks${description ? ` (${description})` : ''}`,
       };
     }
@@ -162,11 +207,23 @@ export function parseFunctionCallToActions(
         args.baseY !== undefined ? clampInt(args.baseY, 1, WORLD_MAX_Y - 12, 3) : undefined;
       const surfaceType =
         args.surfaceType !== undefined ? sanitizeBlockType(args.surfaceType) : undefined;
+      const instant = Boolean(args.instant);
       const description =
         typeof args.description === 'string' ? args.description : undefined;
       return {
         actions: [
-          { kind: 'prepare_site', x1, z1, x2, z2, margin, baseY, surfaceType, description },
+          {
+            kind: 'prepare_site',
+            x1,
+            z1,
+            x2,
+            z2,
+            margin,
+            baseY,
+            surfaceType,
+            ...(instant ? { instant: true } : {}),
+            description,
+          },
         ],
         summary: `Cleared & leveled site (${x1},${z1})..(${x2},${z2}) +${margin} margin`,
       };
@@ -205,10 +262,11 @@ export function parseFunctionCallToActions(
         };
       }
 
+      const instant = Boolean(args.instant);
       const description =
         typeof args.description === 'string' ? args.description : undefined;
       return {
-        actions: [{ kind: 'remove_blocks', x1, y1, z1, x2, y2, z2, description }],
+        actions: [{ kind: 'remove_blocks', x1, y1, z1, x2, y2, z2, ...(instant ? { instant: true } : {}), description }],
         summary: `Cleared blocks in (${x1},${y1},${z1}) to (${x2},${y2},${z2})`,
       };
     }
@@ -243,11 +301,25 @@ export function parseFunctionCallToActions(
           ? (args.fromType as BlockType)
           : undefined;
       const shape = args.shape !== undefined ? sanitizeBlockShape(args.shape) : undefined;
+      const instant = Boolean(args.instant);
       const description =
         typeof args.description === 'string' ? args.description : undefined;
       return {
         actions: [
-          { kind: 'replace_blocks', x1, y1, z1, x2, y2, z2, toType, fromType, shape, description },
+          {
+            kind: 'replace_blocks',
+            x1,
+            y1,
+            z1,
+            x2,
+            y2,
+            z2,
+            toType,
+            fromType,
+            shape,
+            ...(instant ? { instant: true } : {}),
+            description,
+          },
         ],
         summary: `Replaced ${fromType ?? 'blocks'} with ${toType}`,
       };
@@ -271,10 +343,24 @@ export function parseFunctionCallToActions(
       const shape: GeometricShape = validShapes.includes(rawShape as GeometricShape)
         ? (rawShape as GeometricShape)
         : 'cylinder';
+      const instant = Boolean(args.instant);
       const description =
         typeof args.description === 'string' ? args.description : undefined;
       return {
-        actions: [{ kind: 'fill_shape', cx, cy, cz, radius, height, type, shape, description }],
+        actions: [
+          {
+            kind: 'fill_shape',
+            cx,
+            cy,
+            cz,
+            radius,
+            height,
+            type,
+            shape,
+            ...(instant ? { instant: true } : {}),
+            description,
+          },
+        ],
         summary: `Built ${shape} (${type}, r=${radius}, h=${height}) at (${cx},${cy},${cz})`,
       };
     }
@@ -288,6 +374,12 @@ export function parseFunctionCallToActions(
       const z = clampInt(args.z, WORLD_MIN_XZ + 2, WORLD_MAX_XZ - 2, 0);
       const yawDeg =
         args.yawDeg !== undefined ? clampFloat(args.yawDeg, -360, 360, 0) : undefined;
+      const vehicleType = inferVehicleType(nameStr, args.vehicleType);
+      const deviceKind = inferDeviceKind(nameStr, args.deviceKind);
+      const screenText =
+        typeof args.screenText === 'string' && args.screenText.trim()
+          ? args.screenText.trim().slice(0, 240)
+          : undefined;
       const rawParts = Array.isArray(args.parts) ? args.parts : [];
       const validPartShapes: InventionPartShape[] = [
         'box',
@@ -322,8 +414,14 @@ export function parseFunctionCallToActions(
           ...(typeof p.emissive === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(p.emissive.trim())
             ? { emissive: p.emissive.trim() }
             : {}),
-          ...(p.spinY !== undefined ? { spinY: clampFloat(p.spinY, -12, 12, 0) } : {}),
+          ...(p.spinX !== undefined ? { spinX: clampFloat(p.spinX, -20, 20, 0) } : {}),
+          ...(p.spinY !== undefined ? { spinY: clampFloat(p.spinY, -20, 20, 0) } : {}),
+          ...(p.spinZ !== undefined ? { spinZ: clampFloat(p.spinZ, -20, 20, 0) } : {}),
           ...(p.bobY !== undefined ? { bobY: clampFloat(p.bobY, -2, 2, 0) } : {}),
+          ...(p.wheel ? { wheel: true } : {}),
+          ...(p.steerable ? { steerable: true } : {}),
+          ...(p.propeller ? { propeller: true } : {}),
+          ...(p.screenFace ? { screenFace: true } : {}),
         });
       }
       if (parts.length === 0) {
@@ -332,7 +430,20 @@ export function parseFunctionCallToActions(
       const description =
         typeof args.description === 'string' ? args.description : undefined;
       return {
-        actions: [{ kind: 'spawn_invention', name: nameStr, x, z, yawDeg, parts, description }],
+        actions: [
+          {
+            kind: 'spawn_invention',
+            name: nameStr,
+            x,
+            z,
+            yawDeg,
+            ...(vehicleType !== 'none' ? { vehicleType } : {}),
+            ...(deviceKind !== 'none' ? { deviceKind } : {}),
+            ...(screenText ? { screenText } : {}),
+            parts,
+            description,
+          },
+        ],
         summary: `Invented ${nameStr} (${parts.length} parts) at (${x}, ${z})`,
       };
     }
@@ -377,6 +488,48 @@ export function parseFunctionCallToActions(
       return {
         actions: [{ kind: 'command_bots', command, targetName, x, z }],
         summary: `Ordered bots: ${command}${targetName ? ` (${targetName})` : ''}`,
+      };
+    }
+
+    case 'use_switch':
+    case 'interact':
+    case 'press_button':
+    case 'flip_lever':
+    case 'toggle_switch': {
+      const x = clampInt(args.x, WORLD_MIN_XZ, WORLD_MAX_XZ, 0);
+      const y = clampInt(args.y, 1, WORLD_MAX_Y, 4);
+      const z = clampInt(args.z, WORLD_MIN_XZ, WORLD_MAX_XZ, 0);
+      const description = typeof args.description === 'string' ? args.description : undefined;
+      return {
+        actions: [{ kind: 'use_switch', x, y, z, description }],
+        summary: `Interacted with block at (${x}, ${y}, ${z})`,
+      };
+    }
+
+    case 'pick_up':
+    case 'pick':
+    case 'grab': {
+      const x = clampInt(args.x, WORLD_MIN_XZ, WORLD_MAX_XZ, 0);
+      const y = clampInt(args.y, 1, WORLD_MAX_Y, 4);
+      const z = clampInt(args.z, WORLD_MIN_XZ, WORLD_MAX_XZ, 0);
+      const description = typeof args.description === 'string' ? args.description : undefined;
+      return {
+        actions: [{ kind: 'pick_up', x, y, z, description }],
+        summary: `Picked up item at (${x}, ${y}, ${z})`,
+      };
+    }
+
+    case 'drop_item':
+    case 'drop':
+    case 'place_carried': {
+      const x = clampInt(args.x, WORLD_MIN_XZ, WORLD_MAX_XZ, 0);
+      const y = clampInt(args.y, 1, WORLD_MAX_Y, 4);
+      const z = clampInt(args.z, WORLD_MIN_XZ, WORLD_MAX_XZ, 0);
+      const facing = args.facing !== undefined ? sanitizeBlockFacing(args.facing) : undefined;
+      const description = typeof args.description === 'string' ? args.description : undefined;
+      return {
+        actions: [{ kind: 'drop_item', x, y, z, facing, description }],
+        summary: `Dropped carried item at (${x}, ${y}, ${z})`,
       };
     }
 

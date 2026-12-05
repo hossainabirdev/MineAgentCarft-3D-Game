@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import {
   BLOCK_CATALOG,
-  BLOCK_SHAPES,
   BLOCK_TYPES,
   WORLD_MAX_XZ,
   WORLD_MAX_Y,
@@ -9,6 +8,9 @@ import {
   type BlockFacing,
   type BlockShape,
   type BlockType,
+  type SerializedVoxelDiff,
+  type StructureMemoryEntry,
+  type WorldPreset,
 } from '../types/game';
 import type { BlockMaterialSet } from './textures';
 
@@ -122,6 +124,10 @@ export class VoxelWorld {
 
   public readonly undoStack: UndoRecord[][] = [];
   public readonly landmarks: WorldLandmark[] = [];
+  public readonly structureMemory: StructureMemoryEntry[] = [];
+  public currentPreset: WorldPreset = 'classic';
+  private readonly modifiedKeys = new Set<string>();
+  private isGenerating = false;
 
   // Lush environmental flora (wildflowers, grass tufts, lily pads)
   private readonly floraStalkGeo = new THREE.BoxGeometry(0.14, 0.34, 0.14);
@@ -194,7 +200,7 @@ export class VoxelWorld {
 
     this.group.add(this.floraStalkMesh, this.floraPetalsMesh, this.lilyMesh);
 
-    this.generateInitialWorld();
+    this.generateInitialWorld('classic');
     this.syncMeshes();
     this.syncFlora();
   }
@@ -369,6 +375,9 @@ export class VoxelWorld {
     }
     const defaultPowered = type === 'redstone_torch';
     this.blocks.set(key, { x, y, z, type, shape, facing, byAI, powered: defaultPowered });
+    if (!this.isGenerating) {
+      this.modifiedKeys.add(key);
+    }
     if (BLOCK_CATALOG[type].redstone) {
       this.redstoneKeys.add(key);
     } else {
@@ -404,6 +413,9 @@ export class VoxelWorld {
       });
     }
     this.blocks.delete(key);
+    if (!this.isGenerating) {
+      this.modifiedKeys.add(key);
+    }
     this.redstoneKeys.delete(key);
     this.dirtyBuckets.add(this.bucketKey(existing.type, existing.shape, existing.powered));
     this.markNeighborBucketsDirty(x, y, z);
@@ -620,6 +632,33 @@ export class VoxelWorld {
     return grid;
   }
 
+  public recordStructureMemory(entry: StructureMemoryEntry) {
+    const idx = this.structureMemory.findIndex((s) => s.id === entry.id);
+    if (idx >= 0) {
+      this.structureMemory[idx] = entry;
+    } else {
+      this.structureMemory.push(entry);
+      if (this.structureMemory.length > 24) {
+        this.structureMemory.shift();
+      }
+    }
+  }
+
+  public getStructuresMemorySummary(): string {
+    if (this.structureMemory.length === 0) return 'None yet';
+    return this.structureMemory
+      .slice(-12)
+      .map((s) => {
+        const mats = Object.entries(s.materials)
+          .sort((a, b) => b[1] - a[1])
+          .slice(0, 4)
+          .map(([t, c]) => `${t}:${c}`)
+          .join(',');
+        return `- "${s.name}" [${s.status}, ${s.blocksPlaced}/${s.totalPlanned} blocks] bounds=(${s.x1},${s.y1},${s.z1})..(${s.x2},${s.y2},${s.z2}) mats=[${mats}]`;
+      })
+      .join('\n');
+  }
+
   public getPlacedStructuresSummary(): string {
     const parts: string[] = [];
     if (this.landmarks.length > 0) {
@@ -667,23 +706,106 @@ export class VoxelWorld {
     return parts.join(' | ');
   }
 
-  public resetWorld() {
-    this.blocks.clear();
-    this.redstoneKeys.clear();
-    this.floraEntries.length = 0;
-    this.undoStack.length = 0;
-    this.landmarks.length = 0;
+  public exportDiffs(): SerializedVoxelDiff[] {
+    const diffs: SerializedVoxelDiff[] = [];
+    for (const key of this.modifiedKeys) {
+      const [sx, sy, sz] = key.split(',').map(Number);
+      const b = this.blocks.get(key);
+      if (b) {
+        diffs.push({
+          x: b.x,
+          y: b.y,
+          z: b.z,
+          type: b.type,
+          shape: b.shape !== 'cube' ? b.shape : undefined,
+          facing: b.facing && b.facing !== 'n' ? b.facing : undefined,
+          byAI: b.byAI || undefined,
+        });
+      } else {
+        diffs.push({ x: sx, y: sy, z: sz, type: null });
+      }
+    }
+    return diffs;
+  }
+
+  public applyDiffs(diffs: SerializedVoxelDiff[]) {
+    for (const d of diffs) {
+      if (d.type === null) {
+        this.removeBlock(d.x, d.y, d.z);
+      } else {
+        this.setBlock(
+          d.x,
+          d.y,
+          d.z,
+          d.type,
+          Boolean(d.byAI),
+          undefined,
+          d.shape ?? 'cube',
+          d.facing ?? 'n',
+          false
+        );
+      }
+    }
     for (const key of this.meshes.keys()) {
       this.dirtyBuckets.add(key);
     }
-    this.generateInitialWorld();
     this.syncMeshes();
     this.syncFlora();
   }
 
-  private generateInitialWorld() {
+  public getModifiedBlockCount(): number {
+    return this.modifiedKeys.size;
+  }
+
+  public resetWorld(preset: WorldPreset = this.currentPreset) {
+    this.currentPreset = preset;
+    this.blocks.clear();
+    this.redstoneKeys.clear();
+    this.modifiedKeys.clear();
+    this.floraEntries.length = 0;
+    this.undoStack.length = 0;
+    this.landmarks.length = 0;
+    this.structureMemory.length = 0;
+    for (const key of this.meshes.keys()) {
+      this.dirtyBuckets.add(key);
+    }
+    this.generateInitialWorld(preset);
+    this.syncMeshes();
+    this.syncFlora();
+  }
+
+  private generateInitialWorld(preset: WorldPreset = 'classic') {
+    this.isGenerating = true;
     const treePositions: Array<[number, number, number, boolean]> = [];
     const flowerPalette = ['#ef4444', '#facc15', '#38bdf8', '#f472b6', '#ffffff'];
+
+    if (preset === 'flat') {
+      for (let x = WORLD_MIN_XZ; x <= WORLD_MAX_XZ; x++) {
+        for (let z = WORLD_MIN_XZ; z <= WORLD_MAX_XZ; z++) {
+          this.setBlock(x, 0, z, 'stone', false, undefined, 'cube', 'n', false);
+          this.setBlock(x, 1, z, 'dirt', false, undefined, 'cube', 'n', false);
+          this.setBlock(x, 2, z, 'dirt', false, undefined, 'cube', 'n', false);
+          this.setBlock(x, 3, z, 'grass', false, undefined, 'cube', 'n', false);
+          const hash = Math.abs(Math.sin(x * 12.9898 + z * 78.233) * 43758.5453) % 1;
+          if (Math.hypot(x, z) > 8 && hash > 0.94 && this.floraEntries.length < MAX_FLORA) {
+            this.floraEntries.push({
+              x,
+              y: 4,
+              z,
+              kind: hash > 0.97 ? 'flower' : 'tuft',
+              petalColor: flowerPalette[Math.floor((hash * 100) % flowerPalette.length)],
+              rot: hash * Math.PI * 2,
+              scale: 0.9,
+            });
+          }
+        }
+      }
+      for (const key of this.meshes.keys()) {
+        this.dirtyBuckets.add(key);
+      }
+      this.isGenerating = false;
+      return;
+    }
 
     for (let x = WORLD_MIN_XZ; x <= WORLD_MAX_XZ; x++) {
       for (let z = WORLD_MIN_XZ; z <= WORLD_MAX_XZ; z++) {
@@ -691,10 +813,10 @@ export class VoxelWorld {
         const edgeDist = Math.max(Math.abs(x), Math.abs(z));
         const hash = Math.abs(Math.sin(x * 12.9898 + z * 78.233) * 43758.5453) % 1;
 
-        const isAlpine = x < -26 && z < -24;
-        const isDesert = x > 24 && z > 18;
-        const isWoodland = x > 22 && z < -20;
-        const isHarborCove = x < -26 && z > 28;
+        const isAlpine = preset === 'alpine' ? distCenter > 10 : preset === 'classic' && x < -26 && z < -24;
+        const isDesert = preset === 'desert' ? distCenter > 6 : preset === 'classic' && x > 24 && z > 18;
+        const isWoodland = preset === 'classic' && x > 22 && z < -20;
+        const isHarborCove = preset === 'classic' && x < -26 && z > 28;
 
         // Winding river through western side into SW harbor cove
         const riverCenterX = -24 + Math.sin(z * 0.065) * 6.0;
@@ -916,86 +1038,91 @@ export class VoxelWorld {
       }
     }
 
-    // Two arched wooden bridges across the western river (z = -1..1 and z = -39..-37)
-    for (const zCenter of [0, -38]) {
-      const midX = Math.round(-24 + Math.sin(zCenter * 0.065) * 6.0);
-      for (let bx = midX - 6; bx <= midX + 6; bx++) {
-        const distFromMid = Math.abs(bx - midX);
-        const bridgeY = distFromMid <= 2 ? 4 : 3;
-        for (let bz = zCenter - 1; bz <= zCenter + 1; bz++) {
-          this.setBlock(bx, bridgeY, bz, 'oak_planks', false, undefined, 'cube', 'n', false);
-          if (Math.abs(bz - zCenter) === 1 && distFromMid % 3 === 0) {
-            this.setBlock(bx, bridgeY + 1, bz, 'oak_log', false, undefined, 'pillar', 'n', false);
-            if (distFromMid === 3) {
-              this.setBlock(bx, bridgeY + 2, bz, 'lantern', false, undefined, 'cube', 'n', false);
+    if (preset === 'classic') {
+      // Two arched wooden bridges across the western river (z = -1..1 and z = -39..-37)
+      for (const zCenter of [0, -38]) {
+        const midX = Math.round(-24 + Math.sin(zCenter * 0.065) * 6.0);
+        for (let bx = midX - 6; bx <= midX + 6; bx++) {
+          const distFromMid = Math.abs(bx - midX);
+          const bridgeY = distFromMid <= 2 ? 4 : 3;
+          for (let bz = zCenter - 1; bz <= zCenter + 1; bz++) {
+            this.setBlock(bx, bridgeY, bz, 'oak_planks', false, undefined, 'cube', 'n', false);
+            if (Math.abs(bz - zCenter) === 1 && distFromMid % 3 === 0) {
+              this.setBlock(bx, bridgeY + 1, bz, 'oak_log', false, undefined, 'pillar', 'n', false);
+              if (distFromMid === 3) {
+                this.setBlock(bx, bridgeY + 2, bz, 'lantern', false, undefined, 'cube', 'n', false);
+              }
             }
           }
         }
       }
-    }
 
-    // Wooden pier at SW Harbor Bay (-42, 60)
-    for (let px = -50; px <= -38; px++) {
-      for (let pz = 59; pz <= 61; pz++) {
-        this.setBlock(px, 3, pz, 'birch_planks', false, undefined, 'slab', 'n', false);
-        if (px % 4 === 0 && Math.abs(pz - 60) === 1) {
-          this.setBlock(px, 2, pz, 'dark_oak', false, undefined, 'pillar', 'n', false);
-          this.setBlock(px, 3, pz, 'dark_oak', false, undefined, 'pillar', 'n', false);
-          if (px === -50) {
-            this.setBlock(px, 4, pz, 'lantern', false, undefined, 'cube', 'n', false);
+      // Wooden pier at SW Harbor Bay (-42, 60)
+      for (let px = -50; px <= -38; px++) {
+        for (let pz = 59; pz <= 61; pz++) {
+          this.setBlock(px, 3, pz, 'birch_planks', false, undefined, 'slab', 'n', false);
+          if (px % 4 === 0 && Math.abs(pz - 60) === 1) {
+            this.setBlock(px, 2, pz, 'dark_oak', false, undefined, 'pillar', 'n', false);
+            this.setBlock(px, 3, pz, 'dark_oak', false, undefined, 'pillar', 'n', false);
+            if (px === -50) {
+              this.setBlock(px, 4, pz, 'lantern', false, undefined, 'cube', 'n', false);
+            }
           }
         }
       }
-    }
 
-    // Ancient mossy watchtower ruin in NE woodland (44, -40)
-    const rx = 44;
-    const rz = -40;
-    const baseRuinY = this.getSurfaceY(rx, rz);
-    for (let dx = -3; dx <= 3; dx++) {
-      for (let dz = -3; dz <= 3; dz++) {
-        this.setBlock(rx + dx, baseRuinY, rz + dz, 'mossy_stone', false, undefined, 'cube', 'n', false);
-        const isEdge = Math.abs(dx) === 3 || Math.abs(dz) === 3;
-        const isCorner = Math.abs(dx) === 3 && Math.abs(dz) === 3;
-        if (isEdge && !(dx === 0 && dz === 3)) {
-          const wallH = isCorner ? 5 : (dx + dz) % 2 === 0 ? 4 : 2;
-          for (let h = 1; h <= wallH; h++) {
-            this.setBlock(
-              rx + dx,
-              baseRuinY + h,
-              rz + dz,
-              isCorner && h === 5 ? 'slate' : 'mossy_stone',
-              false,
-              undefined,
-              isCorner && h === 5 ? 'cone' : 'cube',
-              'n',
-              false
-            );
+      // Ancient mossy watchtower ruin in NE woodland (44, -40)
+      const rx = 44;
+      const rz = -40;
+      const baseRuinY = this.getSurfaceY(rx, rz);
+      for (let dx = -3; dx <= 3; dx++) {
+        for (let dz = -3; dz <= 3; dz++) {
+          this.setBlock(rx + dx, baseRuinY, rz + dz, 'mossy_stone', false, undefined, 'cube', 'n', false);
+          const isEdge = Math.abs(dx) === 3 || Math.abs(dz) === 3;
+          const isCorner = Math.abs(dx) === 3 && Math.abs(dz) === 3;
+          if (isEdge && !(dx === 0 && dz === 3)) {
+            const wallH = isCorner ? 5 : (dx + dz) % 2 === 0 ? 4 : 2;
+            for (let h = 1; h <= wallH; h++) {
+              this.setBlock(
+                rx + dx,
+                baseRuinY + h,
+                rz + dz,
+                isCorner && h === 5 ? 'slate' : 'mossy_stone',
+                false,
+                undefined,
+                isCorner && h === 5 ? 'cone' : 'cube',
+                'n',
+                false
+              );
+            }
           }
         }
       }
+      this.setBlock(rx, baseRuinY + 1, rz, 'dark_oak', false, undefined, 'pillar', 'n', false);
+      this.setBlock(rx, baseRuinY + 2, rz, 'lantern', false, undefined, 'cube', 'n', false);
     }
-    this.setBlock(rx, baseRuinY + 1, rz, 'dark_oak', false, undefined, 'pillar', 'n', false);
-    this.setBlock(rx, baseRuinY + 2, rz, 'lantern', false, undefined, 'cube', 'n', false);
 
     // Welcoming town plaza path & lantern hearths near spawn
     const postY = this.getSurfaceY(4, -3);
-    this.setBlock(4, postY, -3, 'cobblestone', false, undefined, 'cube', 'n', false);
+    this.setBlock(4, postY, -3, preset === 'desert' ? 'terracotta' : 'cobblestone', false, undefined, 'cube', 'n', false);
     this.setBlock(4, postY + 1, -3, 'dark_oak', false, undefined, 'pillar', 'n', false);
     this.setBlock(4, postY + 2, -3, 'dark_oak', false, undefined, 'pillar', 'n', false);
     this.setBlock(4, postY + 3, -3, 'lantern', false, undefined, 'cube', 'n', false);
 
-    for (let px = -18; px <= 8; px++) {
-      if (px >= -2 && px <= 2) continue;
-      const py = this.getSurfaceY(px, 0);
-      if (py >= 2 && this.getBlock(px, py, 0)?.type === 'grass') {
-        this.setBlock(px, py, 0, 'cobblestone', false, undefined, 'cube', 'n', false);
+    if (preset === 'classic') {
+      for (let px = -18; px <= 8; px++) {
+        if (px >= -2 && px <= 2) continue;
+        const py = this.getSurfaceY(px, 0);
+        if (py >= 2 && this.getBlock(px, py, 0)?.type === 'grass') {
+          this.setBlock(px, py, 0, 'cobblestone', false, undefined, 'cube', 'n', false);
+        }
       }
     }
 
     for (const key of this.meshes.keys()) {
       this.dirtyBuckets.add(key);
     }
+    this.isGenerating = false;
   }
 
   public dispose() {

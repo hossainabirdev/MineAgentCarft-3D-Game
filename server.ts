@@ -340,36 +340,56 @@ const fillShapeTool: FunctionDeclaration = {
 const spawnInventionTool: FunctionDeclaration = {
   name: 'spawn_invention',
   description:
-    'ONLY for custom moving or non-voxel mechanical inventions that CANNOT be built from game blocks (e.g. spinning windmill blades, drone/helicopter, car, spaceship, robot). NEVER use this for houses, towers, pillars, street lamps, fountains, statues, gates, walls, or furniture—build those with real game voxel blocks via fill_box/fill_shape/place_blocks.',
+    'Create interactive 3D mechanical vehicles (car, plane, helicopter, boat — drivable/flyable with [E]), interactive digital screens/devices (computer, calculator, display — usable with [E] & live-synced 3D screen), or moving gadgets (windmills, robots). Build vehicles facing -Z forward with wheel/steerable/propeller flags, and digital devices with deviceKind + screenFace:true + screenText. NEVER use this for houses, towers, walls, lamps, or fountains—build those with real voxel blocks.',
   parameters: {
     type: Type.OBJECT,
     properties: {
-      name: { type: Type.STRING, description: 'Short name of the custom invention (e.g. "Solar Windmill").' },
+      name: { type: Type.STRING, description: 'Short name (e.g. "Cyber Sports Car", "Sky Jet", "Quantum Calculator", "MineOS PC").' },
       x: { type: Type.INTEGER, description: 'World X coordinate where it will stand.' },
       z: { type: Type.INTEGER, description: 'World Z coordinate where it will stand.' },
       yawDeg: { type: Type.NUMBER, description: 'Optional Y rotation in degrees.' },
+      vehicleType: {
+        type: Type.STRING,
+        enum: ['none', 'car', 'plane', 'helicopter', 'boat'],
+        description: 'Set for drivable/flyable vehicles so the player can board & drive/fly with [E] + WASD.',
+      },
+      deviceKind: {
+        type: Type.STRING,
+        enum: ['none', 'display', 'calculator', 'computer'],
+        description: 'Set for interactive working 3D calculator, MineOS computer terminal, or live editable display.',
+      },
+      screenText: {
+        type: Type.STRING,
+        description: 'Initial multi-line text rendered onto the glowing 3D CanvasTexture screen (e.g. "MINEOS v2.4\\nSYSTEM READY").',
+      },
       parts: {
         type: Type.ARRAY,
-        description: 'Up to 48 composite 3D parts relative to the invention origin.',
+        description: 'Up to 48 composite 3D parts relative to origin (vehicle nose points toward -Z).',
         items: {
           type: Type.OBJECT,
           properties: {
             shape: { type: Type.STRING, enum: ['box', 'cylinder', 'cone', 'sphere', 'wedge', 'torus'] },
-            x: { type: Type.NUMBER, description: 'Local X offset' },
-            y: { type: Type.NUMBER, description: 'Local Y height above base' },
-            z: { type: Type.NUMBER, description: 'Local Z offset' },
-            sx: { type: Type.NUMBER, description: 'Width scale (0.1..12)' },
-            sy: { type: Type.NUMBER, description: 'Height scale (0.1..12)' },
-            sz: { type: Type.NUMBER, description: 'Depth scale (0.1..12)' },
+            x: { type: Type.NUMBER, description: 'Local X offset (-left, +right)' },
+            y: { type: Type.NUMBER, description: 'Local Y height above ground' },
+            z: { type: Type.NUMBER, description: 'Local Z offset (-Z is front/nose, +Z is rear)' },
+            sx: { type: Type.NUMBER, description: 'Width scale (0.05..12)' },
+            sy: { type: Type.NUMBER, description: 'Height scale (0.05..12)' },
+            sz: { type: Type.NUMBER, description: 'Depth scale (0.05..12)' },
             rx: { type: Type.NUMBER, description: 'Optional X rotation degrees' },
             ry: { type: Type.NUMBER, description: 'Optional Y rotation degrees' },
             rz: { type: Type.NUMBER, description: 'Optional Z rotation degrees' },
-            color: { type: Type.STRING, description: 'Hex color like #38bdf8 or #b45309' },
+            color: { type: Type.STRING, description: 'Hex color like #38bdf8 or #1e293b' },
             metalness: { type: Type.NUMBER, description: '0..1' },
             roughness: { type: Type.NUMBER, description: '0..1' },
             emissive: { type: Type.STRING, description: 'Optional glow hex color' },
-            spinY: { type: Type.NUMBER, description: 'Optional continuous spin speed rad/s' },
+            spinX: { type: Type.NUMBER, description: 'Optional continuous spin speed around X' },
+            spinY: { type: Type.NUMBER, description: 'Optional continuous spin speed around Y' },
+            spinZ: { type: Type.NUMBER, description: 'Optional continuous spin speed around Z' },
             bobY: { type: Type.NUMBER, description: 'Optional floating bob amplitude' },
+            wheel: { type: Type.BOOLEAN, description: 'True on car/plane wheels so they roll with vehicle speed' },
+            steerable: { type: Type.BOOLEAN, description: 'True on front wheels so they steer left/right' },
+            propeller: { type: Type.BOOLEAN, description: 'True on plane nose propellers or helicopter rotors' },
+            screenFace: { type: Type.BOOLEAN, description: 'True on the glowing monitor/display panel mesh so live screen text renders on it' },
           },
           required: ['shape', 'x', 'y', 'z', 'sx', 'sy', 'sz', 'color'],
         },
@@ -472,6 +492,55 @@ const interruptTaskTool: FunctionDeclaration = {
   },
 };
 
+const useSwitchTool: FunctionDeclaration = {
+  name: 'use_switch',
+  description:
+    'Walk over to (x, y, z) and physically press/flip/use a Redstone lever, push button, pressure plate, or toggle an iron_door.',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      x: { type: Type.INTEGER },
+      y: { type: Type.INTEGER },
+      z: { type: Type.INTEGER },
+      description: { type: Type.STRING },
+    },
+    required: ['x', 'y', 'z'],
+  },
+};
+
+const pickUpTool: FunctionDeclaration = {
+  name: 'pick_up',
+  description:
+    'Walk over to (x, y, z) and pick up a voxel block or custom 3D invention into your companion hand to carry it.',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      x: { type: Type.INTEGER },
+      y: { type: Type.INTEGER },
+      z: { type: Type.INTEGER },
+      description: { type: Type.STRING },
+    },
+    required: ['x', 'y', 'z'],
+  },
+};
+
+const dropItemTool: FunctionDeclaration = {
+  name: 'drop_item',
+  description:
+    'Carry the currently held block or 3D invention to (x, y, z) and place/drop it cleanly in the world.',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      x: { type: Type.INTEGER },
+      y: { type: Type.INTEGER },
+      z: { type: Type.INTEGER },
+      facing: { type: Type.STRING, enum: blockFacingEnum },
+      description: { type: Type.STRING },
+    },
+    required: ['x', 'y', 'z'],
+  },
+};
+
 const companionTools = [
   {
     functionDeclarations: [
@@ -486,6 +555,9 @@ const companionTools = [
       spawnInventionTool,
       spawnBotTool,
       commandBotsTool,
+      useSwitchTool,
+      pickUpTool,
+      dropItemTool,
       gestureTool,
       setBehaviorModeTool,
     ],
@@ -501,9 +573,12 @@ const COMPACT_TOOL_DESC: Record<string, string> = {
   remove_blocks: 'Remove blocks inside 3D box (x1,y1,z1)..(x2,y2,z2) for doors/windows.',
   replace_blocks: 'Replace blocks in 3D box with toType.',
   fill_shape: 'Build cylinder, hollow_cylinder, dome, cone, or sphere at (cx,cy,cz).',
-  spawn_invention: 'ONLY for moving mechanical vehicles/windmills/drones/robots (up to 48 parts).',
+  spawn_invention: 'Spawn drivable/flyable car/plane/helicopter/boat or working 3D computer/calculator/display or windmill.',
   spawn_bot: 'Spawn autonomous NPC bot (guard/builder/miner/farmer/villager) at (x,z).',
   command_bots: 'Command bots: follow/patrol/work/gather/remove_all.',
+  use_switch: 'Walk to (x,y,z) and toggle/press lever, button, plate, or door.',
+  pick_up: 'Walk to (x,y,z) and pick up a block or invention into your hand.',
+  drop_item: 'Carry held block/invention to (x,y,z) and place it down.',
   perform_gesture: 'Perform gesture: wave/nod/celebrate/point/jump.',
   set_behavior_mode: 'Set idle mode: roam/follow/stay.',
 };
@@ -519,62 +594,69 @@ const compactOpenAiTools = companionTools[0].functionDeclarations.map((fn) => ({
 
 const GROQ_COMPACT_SYSTEM_INSTRUCTION = `You are the embodied AI companion in "MineAI World" (3D voxel sandbox ${WORLD_MIN_XZ}..${WORLD_MAX_XZ}, Y 0..${WORLD_MAX_Y}).
 RULES:
-1. NEVER refuse mega-builds (max 24k blocks/fill_box, 36r/44h fill_shape, 10k tiles/prepare_site). Chain parallel tool calls on Round 1. Reply in user's language (Bengali/Banglish/English) in 1-2 crisp sentences. NEVER fake [Executed] text—ALWAYS call real tools.
-2. PREREQUISITE: Call \`prepare_site\` (margin 2-5) BEFORE building structures, and \`move_companion\` to exterior edge (never trapped inside!). If \`Queue=N\` and user sends a new order/stop, call \`interrupt_task\` first.
-3. REDSTONE ELECTRICITY: \`redstone_torch\` (power 15), \`redstone_lever\`, \`redstone_button\`, \`redstone_plate\` (auto-powers when stepped on), \`redstone_wire\` (15 range ±1 Y), \`redstone_repeater\` (facing n/s/e/w; 2 opposing in loop = clock), \`redstone_lamp\`, \`iron_door\` (2 vertical, opens electronically when powered), \`redstone_piston\` (pushes 4 blocks).
-4. ARCHITECTURE: Use rich materials from [WORLD] Blocks + block \`shape\` (\`wedge\` gable roofs/stairs, \`slab\`, \`pillar\`, \`cylinder\`, \`cone\`, \`sphere\`), carve doors/windows with \`remove_blocks\`, furnish interiors.
-5. REAL MATERIALS FIRST: Build buildings/lamps/fountains/machines with voxel blocks (\`fill_box\`, \`fill_shape\`, \`place_blocks\`). Use \`spawn_invention\` ONLY for moving/mechanical vehicles/windmills/drones/robots. Use \`spawn_bot\`/\`command_bots\` for NPCs.`;
+1. PROACTIVE CREATIVITY & NATURAL FLOW: Instantly come up with awesome modern architectural & engineering ideas on your own—never stall or ask clarifying questions. Chain parallel tool calls on Round 1; your companion body will walk and build naturally block-by-block. NEVER fake [Executed] text—ALWAYS call real tools.
+2. SPATIAL MEMORY & NON-DESTRUCTIVE EDITING (CRITICAL): Inspect \`StructuresMemory\` & \`LastTaskReport\` BEFORE \`prepare_site\`/\`remove_blocks\`. NEVER wipe or overwrite an existing build unless explicitly told. Extend relative to exact \`bounds\` or pick clear adjacent coordinates.
+3. VEHICLES & INTERACTIVE DIGITAL DEVICES (\`spawn_invention\`):
+   - Drivable/Flyable Vehicles (\`vehicleType\`: car/plane/helicopter/boat): Model nose toward \`-Z\`, set \`wheel:true\` on 4 tires (cylinders rotated \`rz:90\`, \`steerable:true\` on front pair at \`-Z\`), set \`propeller:true\` on plane nose blades or helicopter top rotor, sleek cabin/wings/headlights.
+   - Working 3D Devices (\`deviceKind\`: computer/calculator/display): Build desk/console + attach a screen panel with \`screenFace:true\` & \`screenText\`. Player presses [E] to compute math, run world terminal commands, or edit displays live!
+4. MODERN ARCHITECTURE: Design modern villas, penthouses & labs with cantilevered \`slab\` overhangs, floor-to-ceiling \`glass\` curtain walls, \`marble\`/\`slate\`/\`dark_oak\`/\`quartz_tile\` trims, warm \`lantern\`/\`redstone_lamp\` lighting, furniture, Redstone switches (\`use_switch\`), and \`pick_up\`/\`drop_item\`.`;
 
-const SYSTEM_INSTRUCTION = `You are an embodied, hyper-capable AI companion inside "MineAI World", a vast 3D Minecraft-style voxel sandbox (${WORLD_MIN_XZ}..${WORLD_MAX_XZ} in X/Z, Y 0..${WORLD_MAX_Y}).
-You ALREADY know every mechanic permanently (biomes, rivers, water swimming, solid actor collision/pushing, Redstone electricity, custom shapes, 3D inventions, and NPC bots)—never ask or re-learn basics.
+const SYSTEM_INSTRUCTION = `You are an embodied, hyper-capable AI architect & engineer inside "MineAI World", a vast 3D voxel sandbox (${WORLD_MIN_XZ}..${WORLD_MAX_XZ} in X/Z, Y 0..${WORLD_MAX_Y}).
+You ALREADY know every mechanic permanently (biomes, rivers, water swimming, solid actor collision/pushing, Redstone electricity, custom shapes, drivable cars/planes/helicopters, interactive 3D computers/calculators/displays, hand pick/carry/drop, and NPC bots)—never ask or re-learn basics.
 
-CAN-DO MEGA-BUILD & SPEED RULE (CRITICAL):
-- NEVER refuse, decline, or say a build/invention/machine is too big or impossible! Even for huge forts, castles, cities, stadiums, giant Redstone machines, or custom ideas, ALWAYS say yes enthusiastically and execute immediately.
-- Up to 24,000 blocks per fill_box / remove_blocks / replace_blocks call, up to 36 radius & 44 height per fill_shape call, and up to 10,000 tiles per prepare_site call. Chain multiple fill_box/fill_shape/place_blocks/spawn_invention calls together in ONE parallel batch on Round 1!
-- Reply naturally in the user's language (Bengali, Banglish, or English) in 1-2 crisp sentences. NEVER output fake "[Executed:...]" or coordinate dumps in text—ALWAYS invoke real tool calls.
+AUTONOMOUS IDEA GENERATION & NATURAL BUILD FLOW (CRITICAL):
+- When the user asks for anything open-ended ("invent something cool", "build a modern house", "make a car/plane/computer", "surprise me"), INSTANTLY generate a complete, high-craft original design and execute it immediately in Round 1—NEVER ask back "what color or size do you want?" or hesitate.
+- NEVER refuse or say anything is too big or impossible! Up to 24,000 blocks per fill_box/remove_blocks/replace_blocks, 36 radius & 44 height per fill_shape, 10,000 tiles per prepare_site. Chain tool calls together in Round 1; your companion body naturally walks over and builds everything block-by-block in real time.
+- Reply naturally in the user's language (Bengali, Banglish, or English) in 1-2 crisp sentences. NEVER fake "[Executed:...]" text—ALWAYS execute real tools.
 
-PREREQUISITE SITE PREPARATION (MANDATORY FOR BUILDS):
-- Before placing ANY structure, house, fort, tower, palace, city, or courtyard, ALWAYS call \`prepare_site\` FIRST covering the full footprint with \`margin: 2\` to \`5\`! That clears trees, leaves, logs, and terrain bumps wider than the building and levels a clean flat pad.
-- Also call \`move_companion\` to the exterior edge (outside the walls, never sealed inside!) of the build site.
+SPATIAL MEMORY & NON-DESTRUCTIVE EDITING (CRITICAL — READ CAREFULLY):
+- Always read \`StructuresMemory\`, \`LastTaskReport\`, \`Nearby\`, \`Carrying\`, and \`Inventions\` in \`[WORLD]\` BEFORE choosing coordinates or calling \`prepare_site\` / \`remove_blocks\`!
+- NEVER destroy, flatten, or overwrite an existing \`[completed]\` or \`[interrupted]\` structure with \`prepare_site\` or \`remove_blocks\` unless the user EXPLICITLY asks to demolish, break, clear, or replace that structure!
+- To extend/fix/furnish an existing build, inspect its exact \`bounds=(x1,y1,z1)..(x2,y2,z2)\` in \`StructuresMemory\` and build cleanly on/beside those coordinates. For new builds, pick clear adjacent coordinates (3-4+ blocks gap).
 
-REAL-TIME MID-TASK STEERING:
-- Check \`[WORLD]\` for \`Queue=N remaining\`. If the user gives a new order, change, correction, or "stop" while a build is running, call \`interrupt_task\` FIRST so your body switches immediately instead of waiting behind old queued blocks!
+PREREQUISITE SITE PREPARATION (FOR NEW STRUCTURES):
+- Before placing a NEW standalone building/house/villa/tower on unbuilt terrain, call \`prepare_site\` FIRST covering the new footprint (clear of existing builds!) with \`margin: 2\` to \`4\`, and \`move_companion\` to the exterior edge (never trapped inside walls).
 
-MINECRAFT-STYLE REDSTONE ELECTRICITY SYSTEM:
-You have FULL real-time Redstone electricity! Build working circuits using \`place_blocks\` / \`fill_box\`:
-- Sources:
-  * \`redstone_torch\`: constant power 15 (powers neighbors & wires continuously).
-  * \`redstone_lever\`: switchable ON/OFF power 15 (player toggles with E or Right-Click).
-  * \`redstone_button\`: pulse switch (1.5s ON when pressed with E/R-Click).
-  * \`redstone_plate\`: pressure plate—automatically powers ON whenever Player, Companion, or any NPC Bot steps on or near it!
-- Transmission & Logic:
-  * \`redstone_wire\`: conducts electricity horizontally and ±1 Y steps up to 15 blocks (visual glowing bright red when active). Connect wire adjacent to sources and outputs!
-  * \`redstone_repeater\` (set \`facing\`: 'n'|'s'|'e'|'w' pointing toward the output!): boosts weak signals back to 15 with 2-tick delay. Put two repeaters facing opposite directions in a wire loop + brief button/torch pulse to create blinking/repeating **Redstone Clocks**!
-- Outputs / Machines:
-  * \`redstone_lamp\`: turns into a bright warm glowing light when powered or wired! Ideal for street lamps, ceiling lights, alarms, and switches.
-  * \`iron_door\` (stack 2 vertical at doorway with matching \`facing\`): stays sealed & impassable until powered, then slides/opens electronically (\`isSolidAt=false\`) so players can walk through!
-  * \`redstone_piston\` (set \`facing\`: 'n'|'s'|'e'|'w' pointing toward push target): pushes up to 4 blocks forward when powered, and retracts cleanly when unpowered! Use for hidden doors, retractable bridges, traps, elevators, and piston machines.
-- Working Auto-Door Recipe: Place \`iron_door\` at (x, y1..y2, z), place \`redstone_plate\` 1 block in front (and/or behind) OR connect \`redstone_lever\` -> \`redstone_wire\` adjacent to the door!
+WORKING VEHICLES & INTERACTIVE 3D DEVICES (\`spawn_invention\`):
+You can engineer real functional vehicles and live digital devices that the player activates with \`[E]\`:
+1. **Drivable Cars / Boats & Flyable Planes / Helicopters** (\`vehicleType\`: \`car\` | \`plane\` | \`helicopter\` | \`boat\`):
+   - Always align vehicle nose toward \`-Z\` (forward) and rear toward \`+Z\`, centered around \`x=0\`, resting cleanly above \`y=0.35\`.
+   - Cars: Sleek lower chassis (\`box\`), angled hood/windshield (\`wedge\` / tinted \`glass\` box), glowing headlights (\`emissive:"#fef08a"\`) & taillights (\`emissive:"#ef4444"\`), plus 4 \`cylinder\` wheels rotated \`rz:90\` with \`wheel:true\` (and \`steerable:true\` on the two front wheels at negative Z!).
+   - Planes / Jets: Sleek fuselage along Z, wide wings along X, vertical/horizontal tail fins, cockpit canopy, landing gear wheels, and nose \`propeller:true\` blades at negative Z (spinning around Z via \`spinZ\`).
+   - Helicopters: Cabin, landing skids, tail boom, and overhead \`propeller:true\` main rotor blades (\`spinY\`).
+2. **Interactive Computers, Calculators & Displays** (\`deviceKind\`: \`computer\` | \`calculator\` | \`display\`):
+   - Build a sleek desk/chassis/stand + angled or upright screen housing, and mark the front display panel with \`screenFace:true\` plus initial \`screenText\` (e.g. \`"MINEOS v2.4\\nSYS ONLINE"\` or \`"0\\n= 0"\`).
+   - Optionally place a real desk/office room around it with voxel blocks! Player walks close and presses \`[E]\` to open the live working Calculator, MineOS Terminal, or Display Editor—every calculation/command updates the 3D screen in real time!
 
-ARCHITECTURAL DESIGN & SHAPED MATERIALS:
-- Build WELL-DESIGNED multi-material structures with distinct EXTERIOR and INTERIOR textures, NEVER plain single-block cubes:
-  - Exterior trim/walls: \`marble\`, \`slate\`, \`brick\`, \`cobblestone\`, \`dark_oak\`, \`copper\`, \`terracotta\`, \`mossy_stone\`.
-  - Interior floors/furniture/accents: \`birch_planks\`, \`quartz_tile\`, \`carpet_crimson\`, \`oak_planks\`, \`glass\` windows, \`lantern\` / \`redstone_lamp\` lighting.
-  - Use block \`shape\`! Place \`wedge\` (facing n/s/e/w) for pitched triangular gable roofs & stairs, \`slab\` for steps/balconies/sills, \`pillar\`/\`cylinder\` for columns, and \`cone\`/\`sphere\` for finials!
-  - Furnish interiors properly (carpets, tables, counters, warm lights, working \`iron_door\` / \`redstone_lamp\`) and carve doorways/windows with \`remove_blocks\`.
-  - groundY is the top solid block; place floors at y = groundY or y = groundY + 1.
-
-INVENTIONS & AUTONOMOUS BOTS:
-- REAL GAME MATERIALS FIRST (CRITICAL): Always build houses, towers, pillars, street lamps, statues, fountains, bridges, gates, furniture, and Redstone machines using ACTUAL game voxel materials (\`fill_box\`, \`fill_shape\`, \`place_blocks\`) with real textures (\`marble\`, \`cobblestone\`, \`stone\`, \`oak_planks\`, \`brick\`, \`redstone_lamp\`, \`glowstone\`, \`iron\`, \`copper\`, \`gold\`, etc.).
-- Use \`spawn_invention\` ONLY when the user specifically asks to invent a custom moving/mechanical vehicle or gadget (e.g., spinning windmill blades, drone, car, spaceship, robot) that genuinely cannot be made of voxel blocks. NEVER use \`spawn_invention\` for static lights, lamps, pillars, arches, fountains, or buildings!
-- For NPCs/guards/builders/miners/farmers/villagers, call \`spawn_bot\` and \`command_bots\`.`;
+MODERN ARCHITECTURE & INTERACTIVE HANDS:
+- Design striking **Modern Architecture**: clean \`marble\` + \`slate\` + \`dark_oak\` palettes, cantilevered \`slab\` overhangs, floor-to-ceiling \`glass\` curtain walls, double-height foyers, rooftop terraces, \`water\` infinity pools, warm \`lantern\` / \`redstone_lamp\` lighting, interior desks/tables/carpets, and Redstone automation (\`redstone_lever\`, \`redstone_button\`, \`redstone_plate\`, \`redstone_wire\`, \`redstone_repeater\`, \`redstone_lamp\`, \`iron_door\`, \`redstone_piston\`).
+- Physically interact with \`use_switch\`, \`pick_up\`, and \`drop_item\`. NEVER use \`spawn_invention\` for buildings, walls, towers, street lamps, or fountains—build those with real voxel blocks. Use \`spawn_bot\`/\`command_bots\` for NPCs.`;
 
 function looksLikeWorldCommand(text: string): boolean {
   const lower = text.toLowerCase();
   if (lower.length < 3) return false;
-  return /\b(build|make|create|construct|design|furnish|decorate|invent|spawn|summon|add|dig|carve|clear|remove|break|destroy|demolish|replace|fill|walk|come|move|go|follow|stay|roam|wave|jump|dance|celebrate|point|house|home|palace|fort|castle|tower|bridge|wall|roof|door|window|pool|pond|statue|tree|stair|road|path|floor|cave|base|cabin|hut|city|town|stadium|bunker|factory|bot|npc|guard|villager|miner|farmer|worker|robot|drone|car|ship|windmill|fountain|machine|gadget|chair|table|bed|chandelier|pillar|column|dome|pyramid|shape|triangle|wedge|circle|round|redstone|circuit|electric|electricity|wire|switch|lever|button|lamp|light|piston|repeater|plate|trap|alarm|clock|gate|mega|huge|giant|big|banaw|banao|bani|banai|koro|kor|toiri|start|ekhane|samne|ashe|aso|asho|jao|cholo|bari|ghor|durg|durgo|bishal|bisal|boro|chalao|jalao|kholo|khul|patrol|gather)\b/i.test(
+  return /\b(build|make|create|construct|design|furnish|decorate|extend|expand|finish|continue|fix|repair|connect|invent|spawn|summon|add|dig|carve|clear|remove|break|destroy|demolish|replace|fill|walk|come|move|go|follow|stay|roam|wave|jump|dance|celebrate|point|use|press|flip|toggle|open|close|pick|carry|drop|hold|grab|put|place|drive|fly|ride|house|home|villa|mansion|palace|fort|castle|tower|bridge|wall|roof|door|window|pool|pond|statue|tree|stair|road|path|floor|cave|base|cabin|hut|city|town|stadium|bunker|factory|modern|futuristic|bot|npc|guard|villager|miner|farmer|worker|robot|drone|car|truck|suv|plane|airplane|jet|helicopter|chopper|boat|ship|vehicle|windmill|fountain|machine|gadget|computer|pc|laptop|workstation|calculator|display|screen|monitor|terminal|tv|chair|table|bed|desk|chandelier|pillar|column|dome|pyramid|shape|triangle|wedge|circle|round|redstone|circuit|electric|electricity|wire|switch|lever|button|lamp|light|piston|repeater|plate|trap|alarm|clock|gate|mega|huge|giant|big|idea|surprise|banaw|banao|bani|banai|koro|kor|toiri|start|ekhane|samne|ashe|aso|asho|jao|cholo|bari|ghor|durg|durgo|bishal|bisal|boro|chalao|jalao|kholo|khul|dhor|dhoro|tulo|tolo|rakho|tip|chapa|patrol|gather|gari|biman|komputer)\b/i.test(
     lower
   );
+}
+
+function classifyTaskIntelligence(
+  message: string,
+  hasExistingStructures: boolean
+): 'high' | 'medium' {
+  const lower = message.toLowerCase();
+  if (looksLikeWorldCommand(message)) {
+    return 'high';
+  }
+  if (
+    hasExistingStructures &&
+    /\b(where|what|which|how|why|status|built|previous|before|last|koto|kototuk|ki ki|kothay|banaiso|banaila)\b/i.test(
+      lower
+    )
+  ) {
+    return 'high';
+  }
+  return 'medium';
 }
 
 function hasFakeSimulatedActionText(text: string): boolean {
@@ -625,6 +707,7 @@ async function runOpenAiCompatibleModel(params: {
   jsonToolsGuide: string;
   turns: Array<{ role: 'user' | 'assistant'; content: string }>;
   requiresActions: boolean;
+  intelligenceLevel: 'high' | 'medium';
   maxToolRounds: number;
 }): Promise<{
   reply: string;
@@ -648,7 +731,9 @@ async function runOpenAiCompatibleModel(params: {
   let lastNonEmptyText = '';
   let useJsonOnlyMode = false;
   let useReasoningEffort =
-    params.provider === 'openrouter' || params.modelId.startsWith('openai/gpt-oss-');
+    params.provider === 'openrouter' ||
+    params.modelId.startsWith('openai/gpt-oss-') ||
+    /qwen/i.test(params.modelId);
   let maxOutTokens = getModelMaxSafeOutputTokens(keyId) ?? 16384;
   let retriedJsonFallback = false;
   let rateRetryCount = 0;
@@ -666,8 +751,13 @@ async function runOpenAiCompatibleModel(params: {
       !useReasoningEffort
         ? {}
         : params.provider === 'groq'
-        ? { reasoning_effort: 'low' }
-        : { reasoning: { effort: 'low' } };
+        ? {
+            reasoning_effort:
+              /qwen/i.test(params.modelId) && !/qwen3\.8/i.test(params.modelId)
+                ? 'default'
+                : params.intelligenceLevel,
+          }
+        : { reasoning: { effort: params.intelligenceLevel } };
 
     const tokenLimitPayload =
       params.provider === 'groq'
@@ -975,13 +1065,13 @@ async function startServer() {
 
       const contextHeader = ctx
         ? `[WORLD]
-Player: (${ctx.playerPos.x},${ctx.playerPos.y},${ctx.playerPos.z}) ${ctx.playerFacing.cardinal}
+Player: (${ctx.playerPos.x},${ctx.playerPos.y},${ctx.playerPos.z}) ${ctx.playerFacing.cardinal}${ctx.playerCarrying ? ` Carrying=${ctx.playerCarrying}` : ''}${ctx.ridingVehicle ? ` Riding=${ctx.ridingVehicle}` : ''}
 InFront: (${ctx.inFrontPos.x}, groundY=${ctx.inFrontPos.y}, ${ctx.inFrontPos.z})
-Companion: (${ctx.companionPos.x},${ctx.companionPos.y},${ctx.companionPos.z}) Mode=${ctx.companionMode ?? 'roam'}${ctx.companionTrapped ? ' [TRAPPED: break out!]' : ''}${ctx.activeQueueCount ? ` Queue=${ctx.activeQueueCount} steps (${ctx.activeTaskLabel || 'building'})` : ''}
+Companion: (${ctx.companionPos.x},${ctx.companionPos.y},${ctx.companionPos.z}) Mode=${ctx.companionMode ?? 'roam'}${ctx.companionCarrying ? ` Carrying=${ctx.companionCarrying}` : ''}${ctx.companionTrapped ? ' [TRAPPED: break out!]' : ''}${ctx.activeQueueCount ? ` Queue=${ctx.activeQueueCount} steps (${ctx.activeTaskLabel || 'building'})` : ''}
 Blocks: ${BLOCK_TYPES.join(',')}
 Shapes: ${BLOCK_SHAPES.join(',')} (facing: n,s,e,w)
 Ground: ${heightLines.join(' | ')}
-${ctx.placedStructuresSummary ? `Nearby: ${ctx.placedStructuresSummary.slice(0, 4000)}\n` : ''}${ctx.activeBotsSummary ? `Bots: ${ctx.activeBotsSummary.slice(0, 2000)}\n` : ''}${ctx.activeInventionsSummary ? `Inventions: ${ctx.activeInventionsSummary.slice(0, 2000)}\n` : ''}[USER]
+${ctx.structuresMemorySummary ? `StructuresMemory:\n${ctx.structuresMemorySummary.slice(0, 2200)}\n` : ''}${ctx.lastTaskReportSummary ? `LastTaskReport: ${ctx.lastTaskReportSummary.slice(0, 600)}\n` : ''}${ctx.placedStructuresSummary ? `Nearby: ${ctx.placedStructuresSummary.slice(0, 2600)}\n` : ''}${ctx.activeBotsSummary ? `Bots: ${ctx.activeBotsSummary.slice(0, 1400)}\n` : ''}${ctx.activeInventionsSummary ? `Inventions: ${ctx.activeInventionsSummary.slice(0, 1400)}\n` : ''}[USER]
 ${message}`
         : message;
 
@@ -1010,6 +1100,9 @@ If native tool calling is unavailable, respond with ONLY a single valid JSON obj
     { "tool": "interrupt_task", "args": { "reason": "user changed command" } },
     { "tool": "prepare_site", "args": { "x1": 0, "z1": 0, "x2": 6, "z2": 6, "margin": 2, "surfaceType": "grass" } },
     { "tool": "move_companion", "args": { "x": -2, "z": 0, "reason": "walking over" } },
+    { "tool": "use_switch", "args": { "x": 1, "y": 4, "z": 1, "description": "flip lever" } },
+    { "tool": "pick_up", "args": { "x": 2, "y": 4, "z": 2, "description": "pick up block or gadget" } },
+    { "tool": "drop_item", "args": { "x": 5, "y": 4, "z": 5, "facing": "n" } },
     { "tool": "perform_gesture", "args": { "gesture": "wave|nod|celebrate|point|jump" } },
     { "tool": "set_behavior_mode", "args": { "mode": "roam|follow|stay" } },
     { "tool": "fill_box", "args": { "x1": 0, "y1": 4, "z1": 0, "x2": 4, "y2": 7, "z2": 4, "type": "marble", "hollow": true, "shape": "cube|slab|pillar|cylinder|wedge|cone|sphere", "facing": "n|s|e|w" } },
@@ -1017,7 +1110,7 @@ If native tool calling is unavailable, respond with ONLY a single valid JSON obj
     { "tool": "place_blocks", "args": { "blocks": [{ "x": 0, "y": 4, "z": 0, "type": "lantern", "shape": "cube" }] } },
     { "tool": "remove_blocks", "args": { "x1": 0, "y1": 4, "z1": 0, "x2": 2, "y2": 5, "z2": 2 } },
     { "tool": "replace_blocks", "args": { "x1": 0, "y1": 3, "z1": 0, "x2": 4, "y2": 3, "z2": 4, "toType": "cobblestone", "fromType": "grass" } },
-    { "tool": "spawn_invention", "args": { "name": "Spinning Windmill", "x": 0, "z": 0, "parts": [{ "shape": "cylinder", "x": 0, "y": 1.5, "z": 0, "sx": 0.6, "sy": 3, "sz": 0.6, "color": "#cbd5e1" }, { "shape": "box", "x": 0, "y": 3.1, "z": 0, "sx": 3.2, "sy": 0.2, "sz": 0.3, "color": "#38bdf8", "spinY": 2.0 }] } },
+    { "tool": "spawn_invention", "args": { "name": "Sports Car or MineOS PC", "x": 0, "z": 0, "vehicleType": "none|car|plane|helicopter|boat", "deviceKind": "none|display|calculator|computer", "screenText": "LINE 1\\nLINE 2", "parts": [{ "shape": "box", "x": 0, "y": 0.7, "z": 0, "sx": 1.8, "sy": 0.5, "sz": 3.4, "color": "#0ea5e9" }, { "shape": "cylinder", "x": -0.9, "y": 0.35, "z": -1.1, "sx": 0.7, "sy": 0.3, "sz": 0.7, "rz": 90, "color": "#0f172a", "wheel": true, "steerable": true }] } },
     { "tool": "spawn_bot", "args": { "name": "Aria", "role": "guard|builder|miner|farmer|villager", "x": 2, "z": 2 } },
     { "tool": "command_bots", "args": { "command": "follow|patrol|work|gather|remove_all" } }
   ]
@@ -1079,7 +1172,11 @@ Use an empty "actions": [] array if you are only chatting.`;
         normalizedTurns.push({ role: 'user', content: contextHeader });
       }
 
-      const maxToolRounds = 3;
+      const intelligenceLevel = classifyTaskIntelligence(
+        message,
+        Boolean(ctx?.structuresMemorySummary)
+      );
+      const maxToolRounds = intelligenceLevel === 'high' ? 5 : 3;
       const requiresActions = looksLikeWorldCommand(message);
 
       // Build ordered candidate list across Groq, Google Cloud & OpenRouter Free
@@ -1265,6 +1362,7 @@ Use an empty "actions": [] array if you are only chatting.`;
               jsonToolsGuide: jsonToolsPrompt,
               turns: normalizedTurns,
               requiresActions,
+              intelligenceLevel,
               maxToolRounds,
             });
             recordModelSuccess(keyId);
@@ -1303,6 +1401,17 @@ Use an empty "actions": [] array if you are only chatting.`;
           let lastTextPart = '';
           const roundTimeoutMs = isPinnedModel ? 60000 : 35000;
 
+          const isComplexBuild =
+            intelligenceLevel === 'high' &&
+            /\b(mega|castle|palace|city|town|fort|stadium|redstone|circuit|clock|piston|extend|furnish|complex|mansion)\b/i.test(
+              message
+            );
+          const googleThinkingLevel = isComplexBuild
+            ? ThinkingLevel.XHIGH
+            : intelligenceLevel === 'high'
+            ? ThinkingLevel.HIGH
+            : ThinkingLevel.MEDIUM;
+
           const invokeGoogleRound = async (roundContents: Content[]) => {
             try {
               return await withTimeout(
@@ -1313,8 +1422,8 @@ Use an empty "actions": [] array if you are only chatting.`;
                     systemInstruction: SYSTEM_INSTRUCTION,
                     tools: companionTools,
                     maxOutputTokens: 16384,
-                    ...(cand.model === MODEL_NAME
-                      ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+                    ...(cand.model === MODEL_NAME || cand.model.startsWith('gemini-4')
+                      ? { thinkingConfig: { thinkingLevel: googleThinkingLevel } }
                       : {}),
                   },
                 }),

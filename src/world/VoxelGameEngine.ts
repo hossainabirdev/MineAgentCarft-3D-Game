@@ -2,19 +2,28 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
   BLOCK_CATALOG,
+  DEFAULT_GAME_SETTINGS,
   WORLD_MAX_XZ,
   WORLD_MAX_Y,
   WORLD_MIN_XZ,
   type BlockFacing,
   type BlockShape,
   type BlockType,
+  type CarriedItem,
   type CompanionAction,
   type CompanionBehaviorMode,
+  type GameSettings,
+  type InventionDeviceKind,
+  type InventionVehicleType,
+  type SerializedWorldState,
+  type TaskExecutionReport,
+  type ToolMode,
   type WorldContextSnapshot,
+  type WorldPreset,
 } from '../types/game';
 import { BotManager } from './botManager';
 import { CompanionActor } from './companionActor';
-import { InventionManager } from './customObjects';
+import { InventionManager, type ActiveInvention } from './customObjects';
 import { RedstoneSystem } from './redstoneSystem';
 import { soundEngine } from './sound';
 import { createBlockMaterials, type BlockMaterialSet } from './textures';
@@ -59,6 +68,27 @@ export interface EngineCallbacks {
   onFlyModeChange?: (flying: boolean) => void;
   onCameraModeChange?: (mode: CameraMode) => void;
   onShapeChange?: (shape: BlockShape, facing: BlockFacing) => void;
+  onToolModeChange?: (mode: ToolMode) => void;
+  onTaskReport?: (report: TaskExecutionReport) => void;
+  onTargetHintChange?: (hint: string | null) => void;
+  onPlayerCarryingChange?: (item: CarriedItem | null) => void;
+  onCompanionCarryingChange?: (item: CarriedItem | null) => void;
+  onOpenDevice?: (device: {
+    id: string;
+    name: string;
+    kind: Exclude<InventionDeviceKind, 'none'>;
+    screenText?: string;
+  }) => void;
+  onVehicleStateChange?: (
+    vehicle: {
+      id: string;
+      name: string;
+      type: Exclude<InventionVehicleType, 'none'>;
+      speedKmh: number;
+      altitude: number;
+    } | null
+  ) => void;
+  onFeedbackToast?: (msg: string) => void;
   onWebglError?: (msg: string | null) => void;
 }
 
@@ -131,8 +161,15 @@ export class VoxelGameEngine {
   public selectedBlock: BlockType = 'oak_planks';
   public selectedShape: BlockShape = 'cube';
   public selectedFacing: BlockFacing = 'n';
-  public toolMode: 'auto' | 'place' | 'mine' = 'auto';
+  public toolMode: ToolMode = 'auto';
   public timeOfDay: TimeOfDay = 'day';
+  public settings: GameSettings = { ...DEFAULT_GAME_SETTINGS };
+  public playerCarriedItem: CarriedItem | null = null;
+  public ridingInventionId: string | null = null;
+  private carriedInvPreviewMat = new THREE.MeshStandardMaterial({ color: '#38bdf8', roughness: 0.45 });
+  private lastTaskReportSummary = '';
+  private lastTargetHint: string | null = null;
+  private lastVehicleEmit = 0;
 
   // Input state
   private readonly keys = new Set<string>();
@@ -340,6 +377,44 @@ export class VoxelGameEngine {
     this.companion.onBehaviorModeChange = (mode) => {
       this.callbacks.onBehaviorModeChange?.(mode);
     };
+    this.companion.onCarryingChange = (item) => {
+      this.callbacks.onCompanionCarryingChange?.(item);
+    };
+    this.companion.onUseBlock = (x, y, z) => {
+      return this.interactRedstoneWithLabel(x, y, z);
+    };
+    this.companion.onPickUpInventionNear = (x, _y, z) => {
+      const nearest = this.inventions.items.find(
+        (inv) => Math.hypot(inv.x - x, inv.z - z) <= 3.0
+      );
+      if (!nearest) return null;
+      const removed = this.inventions.removeById(nearest.id);
+      if (!removed) return null;
+      return {
+        kind: 'invention',
+        name: removed.name,
+        yawDeg: removed.yawDeg,
+        vehicleType: removed.vehicleType,
+        deviceKind: removed.deviceKind,
+        screenText: removed.screenText,
+        parts: removed.parts,
+      };
+    };
+    this.companion.onDropInvention = (item, x, z) => {
+      this.inventions.spawnInvention(
+        {
+          name: item.name,
+          x,
+          z,
+          yawDeg: item.yawDeg,
+          vehicleType: item.vehicleType,
+          deviceKind: item.deviceKind,
+          screenText: item.screenText,
+          parts: item.parts,
+        },
+        this.world
+      );
+    };
     this.companion.onBlockEffect = (x, y, z, color) => {
       this.spawnBlockParticles(x, y, z, color, 7);
       this.redstone.markDirty();
@@ -355,6 +430,18 @@ export class VoxelGameEngine {
     };
     this.companion.onBuildComplete = (label, x, y, z) => {
       this.world.registerLandmark(label, x, y, z, label);
+    };
+    this.companion.onTaskReport = (report) => {
+      const mats = Object.entries(report.materials)
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 4)
+        .map(([t, c]) => `${t}:${c}`)
+        .join(', ');
+      const b = report.bounds
+        ? `bounds=(${report.bounds.x1},${report.bounds.y1},${report.bounds.z1})..(${report.bounds.x2},${report.bounds.y2},${report.bounds.z2})`
+        : '';
+      this.lastTaskReportSummary = `[${report.status}] "${report.label}": placed=${report.blocksPlaced}, removed=${report.blocksRemoved}, replaced=${report.blocksReplaced}${mats ? `, mats=[${mats}]` : ''}${b ? `, ${b}` : ''}${report.spawned.length ? `, spawned=[${report.spawned.join(',')}]` : ''}${report.interactions.length ? `, actions=[${report.interactions.join(',')}]` : ''}`;
+      this.callbacks.onTaskReport?.(report);
     };
     this.companion.extraCollidesAt = (px, py, pz, r, h) =>
       this.inventions.collidesWithCapsule(px, py, pz, r, h);
@@ -492,9 +579,35 @@ export class VoxelGameEngine {
 
   public setSelectedBlock(block: BlockType) {
     this.selectedBlock = block;
-    const mat = this.materialSet.materials[block];
+    this.syncPlayerHeldVisual();
+  }
+
+  private syncPlayerHeldVisual() {
+    if (this.playerCarriedItem) {
+      if (this.playerCarriedItem.kind === 'block') {
+        const mat = this.materialSet.materials[this.playerCarriedItem.type];
+        this.heldBlockViewMesh.material = mat;
+        this.playerHeldMesh.material = mat;
+      } else {
+        this.carriedInvPreviewMat.color.set(
+          this.playerCarriedItem.parts[0]?.color ?? '#38bdf8'
+        );
+        this.heldBlockViewMesh.material = this.carriedInvPreviewMat;
+        this.playerHeldMesh.material = this.carriedInvPreviewMat;
+      }
+      return;
+    }
+    const mat = this.materialSet.materials[this.selectedBlock];
     this.heldBlockViewMesh.material = mat;
     this.playerHeldMesh.material = mat;
+  }
+
+  public getPlayerCarriedLabel(): string | null {
+    if (!this.playerCarriedItem) return null;
+    if (this.playerCarriedItem.kind === 'block') {
+      return BLOCK_CATALOG[this.playerCarriedItem.type]?.label ?? this.playerCarriedItem.type;
+    }
+    return this.playerCarriedItem.name;
   }
 
   public setSelectedShape(shape: BlockShape) {
@@ -509,10 +622,179 @@ export class VoxelGameEngine {
     return this.selectedFacing;
   }
 
+  public cycleToolMode(): ToolMode {
+    const order: ToolMode[] = ['auto', 'mine', 'place', 'use', 'pick'];
+    const next = order[(order.indexOf(this.toolMode) + 1) % order.length];
+    this.toolMode = next;
+    this.callbacks.onToolModeChange?.(next);
+    return next;
+  }
+
+  public updateDeviceScreen(id: string, title: string, lines: string[], rawText?: string) {
+    this.inventions.updateDeviceScreen(id, title, lines, rawText);
+  }
+
+  public toggleAllRedstoneLevers(turnOn?: boolean): number {
+    const activeSet = new Set(this.redstone.exportState().levers);
+    let changed = 0;
+    for (const b of this.world.getRedstoneEntries()) {
+      if (b.type !== 'redstone_lever') continue;
+      const key = `${b.x},${b.y},${b.z}`;
+      const isCurrentlyOn = activeSet.has(key);
+      if (turnOn === undefined || isCurrentlyOn !== turnOn) {
+        this.redstone.interactAt(b.x, b.y, b.z, this.world);
+        changed++;
+      }
+    }
+    if (changed > 0) {
+      this.world.syncMeshes();
+      soundEngine.playChime();
+    }
+    return changed;
+  }
+
+  public getWorldDiagnosticLines(): string[] {
+    const mem = this.world.structureMemory.slice(-3).map((s) => `${s.name}(${s.blocksPlaced})`);
+    const leversOn = this.redstone.exportState().levers.length;
+    return [
+      `POS ${Math.round(this.playerPos.x)},${Math.round(this.playerPos.y)},${Math.round(this.playerPos.z)} TIME:${this.timeOfDay.toUpperCase()}`,
+      `STRUCTURES:${this.world.structureMemory.length} INVENTIONS:${this.inventions.items.length} BOTS:${this.bots.bots.length}`,
+      `LEVERS_ON:${leversOn} COMP:${this.companion.behaviorMode.toUpperCase()}`,
+      mem.length > 0 ? `RECENT:${mem.join(' ').slice(0, 32)}` : 'NO RECENT STRUCTURES',
+    ];
+  }
+
   public resetWorldEntities() {
+    this.ridingInventionId = null;
+    this.callbacks.onVehicleStateChange?.(null);
     this.inventions.clearAll();
     this.bots.clearAll();
     this.redstone.reset();
+    this.playerCarriedItem = null;
+    this.companion.setCarriedItem(null);
+    this.syncPlayerHeldVisual();
+    this.callbacks.onPlayerCarryingChange?.(null);
+    this.lastTaskReportSummary = '';
+  }
+
+  public createNewWorld(preset: WorldPreset) {
+    this.companion.cancelQueue(this.world, true);
+    this.resetWorldEntities();
+    this.world.resetWorld(preset);
+    this.resetPlayerPosition();
+    this.yaw = 0;
+    this.targetYaw = 0;
+    this.pitch = -0.08;
+    this.targetPitch = -0.08;
+    this.companion.spawnAt(0, 0, this.world);
+    this.companion.setBehaviorMode('roam');
+    this.callbacks.onFeedbackToast?.(`Created new ${preset} world`);
+  }
+
+  public exportWorldState(id: string, name: string): SerializedWorldState {
+    return {
+      version: 1,
+      id,
+      name,
+      preset: this.world.currentPreset,
+      updatedAt: Date.now(),
+      timeOfDay: this.timeOfDay,
+      playerPos: {
+        x: Number(this.playerPos.x.toFixed(2)),
+        y: Number(this.playerPos.y.toFixed(2)),
+        z: Number(this.playerPos.z.toFixed(2)),
+      },
+      playerYaw: Number(this.yaw.toFixed(3)),
+      companionPos: {
+        x: Number(this.companion.group.position.x.toFixed(2)),
+        y: Number(this.companion.group.position.y.toFixed(2)),
+        z: Number(this.companion.group.position.z.toFixed(2)),
+      },
+      companionMode: this.companion.behaviorMode,
+      diffs: this.world.exportDiffs(),
+      structuresMemory: [...this.world.structureMemory],
+      landmarks: [...this.world.landmarks],
+      redstone: this.redstone.exportState(),
+      inventions: this.inventions.exportAll(),
+      bots: this.bots.exportAll(),
+    };
+  }
+
+  public importWorldState(state: SerializedWorldState) {
+    this.companion.cancelQueue(this.world, true);
+    this.resetWorldEntities();
+    this.world.resetWorld(state.preset || 'classic');
+    if (Array.isArray(state.diffs) && state.diffs.length > 0) {
+      this.world.applyDiffs(state.diffs);
+    }
+    if (Array.isArray(state.structuresMemory)) {
+      for (const s of state.structuresMemory) {
+        this.world.recordStructureMemory(s);
+      }
+    }
+    if (Array.isArray(state.landmarks)) {
+      for (const l of state.landmarks) {
+        this.world.registerLandmark(l.name, l.x, l.y, l.z, l.summary);
+      }
+    }
+    this.redstone.importState(state.redstone);
+    if (Array.isArray(state.inventions)) {
+      this.inventions.importAll(state.inventions, this.world);
+    }
+    if (Array.isArray(state.bots)) {
+      this.bots.importAll(state.bots, this.world);
+    }
+    if (state.timeOfDay) {
+      this.setTimeOfDay(state.timeOfDay);
+    }
+    if (state.playerPos) {
+      this.playerPos.set(state.playerPos.x, state.playerPos.y, state.playerPos.z);
+      this.playerVel.set(0, 0, 0);
+      this.visualEyeY = this.playerPos.y + 1.62;
+    }
+    if (typeof state.playerYaw === 'number') {
+      this.yaw = state.playerYaw;
+      this.targetYaw = state.playerYaw;
+    }
+    if (state.companionPos) {
+      this.companion.group.position.set(
+        state.companionPos.x,
+        state.companionPos.y,
+        state.companionPos.z
+      );
+    }
+    if (state.companionMode) {
+      this.companion.setBehaviorMode(state.companionMode);
+    }
+    this.redstone.markDirty();
+    this.callbacks.onFeedbackToast?.(`Loaded world "${state.name}"`);
+  }
+
+  public applySettings(next: GameSettings) {
+    this.settings = { ...next };
+    this.camera.fov = next.fov;
+    this.camera.far = Math.max(260, next.renderDistance * 2.1);
+    this.camera.updateProjectionMatrix();
+
+    if (this.scene.fog instanceof THREE.Fog) {
+      this.scene.fog.near = Math.max(28, next.renderDistance * 0.45);
+      this.scene.fog.far = Math.max(85, next.renderDistance * 1.45);
+    }
+
+    const useShadows = !this.isSoftwareGl && next.shadows;
+    this.renderer.shadowMap.enabled = useShadows;
+    this.sunLight.castShadow = useShadows;
+    this.cloudsGroup.visible = next.clouds && this.timeOfDay !== 'night';
+
+    soundEngine.enabled = next.soundEnabled;
+    soundEngine.volume = next.volume;
+
+    this.companion.buildSpeedMultiplier = next.companionBuildSpeed;
+    this.companion.movementSpeedMultiplier = next.speedMultiplier;
+
+    if (this.companionLabelEl) {
+      this.companionLabelEl.style.display = next.showNametag ? '' : 'none';
+    }
   }
 
   public cycleCameraMode(): CameraMode {
@@ -528,8 +810,8 @@ export class VoxelGameEngine {
       this.targetPitch = Math.min(this.targetPitch, -0.45);
       this.unlockPointer();
     }
-    this.viewmodelGroup.visible = mode === 'first';
-    this.playerAvatar.visible = mode !== 'first';
+    this.viewmodelGroup.visible = mode === 'first' && !this.ridingInventionId;
+    this.playerAvatar.visible = mode !== 'first' && !this.ridingInventionId;
     this.callbacks.onCameraModeChange?.(mode);
   }
 
@@ -545,7 +827,7 @@ export class VoxelGameEngine {
       this.hemiLight.intensity = 0.85;
       this.starsMat.opacity = 0;
       this.hearthLight.intensity = 1.4;
-      this.cloudsGroup.visible = true;
+      this.cloudsGroup.visible = this.settings.clouds;
     } else if (tod === 'sunset') {
       this.skyColor.set('#d9876c');
       this.sunLight.color.set('#ff9e5e');
@@ -556,7 +838,7 @@ export class VoxelGameEngine {
       this.hemiLight.intensity = 0.72;
       this.starsMat.opacity = 0.25;
       this.hearthLight.intensity = 3.2;
-      this.cloudsGroup.visible = true;
+      this.cloudsGroup.visible = this.settings.clouds;
     } else {
       this.skyColor.set('#0c1528');
       this.sunLight.color.set('#93c5fd');
@@ -582,6 +864,7 @@ export class VoxelGameEngine {
     color: string,
     count = 9
   ) {
+    if (!this.settings.particles) return;
     let spawned = 0;
     for (let i = 0; i < MAX_PARTICLES && spawned < count; i++) {
       const p = this.particles[i];
@@ -740,11 +1023,19 @@ export class VoxelGameEngine {
       companionTrapped: this.companion.isTrapped(this.world),
       groundHeightGrid,
       placedStructuresSummary: this.world.getPlacedStructuresSummary(),
+      structuresMemorySummary: this.world.getStructuresMemorySummary(),
+      lastTaskReportSummary: this.lastTaskReportSummary || undefined,
+      companionCarrying: this.companion.getCarriedLabel(),
+      playerCarrying: this.getPlayerCarriedLabel(),
       activeBotsSummary: this.bots.getSummary(),
       activeInventionsSummary: this.inventions.getSummary(),
       companionMode: this.companion.behaviorMode,
       activeQueueCount: queueInfo.count,
       activeTaskLabel: queueInfo.label,
+      ridingVehicle:
+        this.ridingInventionId
+          ? this.inventions.items.find((i) => i.id === this.ridingInventionId)?.name ?? null
+          : null,
     };
   }
 
@@ -755,9 +1046,385 @@ export class VoxelGameEngine {
     return dz > 0 ? 'South (+Z)' : 'North (-Z)';
   }
 
+  private interactRedstoneWithLabel(x: number, y: number, z: number): string | null {
+    const kind = this.redstone.interactAt(x, y, z, this.world);
+    if (!kind) return null;
+    this.world.syncMeshes();
+    this.viewSwingTimer = 0.16;
+    if (kind === 'lever') return 'Toggled Lever';
+    if (kind === 'button') return 'Pressed Button';
+    if (kind === 'repeater') return 'Adjusted Repeater';
+    if (kind === 'plate') return 'Pressed Pressure Plate';
+    return 'Toggled Door';
+  }
+
+  private enterVehicle(inv: ActiveInvention) {
+    if (inv.vehicleType === 'none') return;
+    this.ridingInventionId = inv.id;
+    this.playerVel.set(0, 0, 0);
+    this.targetYaw = inv.heading;
+    this.yaw = inv.heading;
+    if (this.cameraMode === 'first') {
+      this.setCameraMode('third');
+    }
+    this.callbacks.onVehicleStateChange?.({
+      id: inv.id,
+      name: inv.name,
+      type: inv.vehicleType,
+      speedKmh: Math.round(Math.abs(inv.speed) * 3.6),
+      altitude: Math.max(0, Math.round(inv.group.position.y - this.world.getSurfaceY(inv.x, inv.z))),
+    });
+    soundEngine.playChime();
+    const hint =
+      inv.vehicleType === 'plane' || inv.vehicleType === 'helicopter'
+        ? `Piloting ${inv.name} · W/S Throttle · A/D Turn · Space/Shift Alt · F Boost · E Exit`
+        : `Driving ${inv.name} · W/S Drive · A/D Steer · F Boost · E Exit`;
+    this.callbacks.onFeedbackToast?.(hint);
+  }
+
+  private exitVehicle() {
+    const inv = this.inventions.items.find((i) => i.id === this.ridingInventionId);
+    this.ridingInventionId = null;
+    this.callbacks.onVehicleStateChange?.(null);
+    if (!inv) return;
+
+    this.inventions.rebuildColliders(inv);
+    // Find clean ground dismount spot beside the vehicle
+    const sideAngles = [Math.PI / 2, -Math.PI / 2, Math.PI, 0];
+    let placed = false;
+    for (const a of sideAngles) {
+      const ang = inv.heading + a;
+      const sx = THREE.MathUtils.clamp(
+        inv.group.position.x + Math.sin(ang) * (inv.footprintRadius + 1.15),
+        WORLD_MIN_XZ,
+        WORLD_MAX_XZ
+      );
+      const sz = THREE.MathUtils.clamp(
+        inv.group.position.z + Math.cos(ang) * (inv.footprintRadius + 1.15),
+        WORLD_MIN_XZ,
+        WORLD_MAX_XZ
+      );
+      const sy = this.world.getSurfaceY(Math.round(sx), Math.round(sz)) + 0.55;
+      if (!this.collidesAt(sx, sy, sz)) {
+        this.playerPos.set(sx, sy, sz);
+        placed = true;
+        break;
+      }
+    }
+    if (!placed) {
+      this.playerPos.set(
+        inv.group.position.x,
+        Math.min(WORLD_MAX_Y + 4, inv.group.position.y + 2.4),
+        inv.group.position.z
+      );
+    }
+    this.playerVel.set(0, 0, 0);
+    this.visualEyeY = this.playerPos.y + 1.62;
+    this.callbacks.onFeedbackToast?.(`Exited ${inv.name}`);
+  }
+
+  private findNearestProximityInteractable():
+    | { kind: 'device'; inv: ActiveInvention; hint: string; dist: number }
+    | { kind: 'vehicle'; inv: ActiveInvention; hint: string; dist: number }
+    | { kind: 'redstone'; x: number; y: number; z: number; hint: string; dist: number }
+    | null {
+    const origin =
+      this.companion.behaviorMode === 'pilot' ? this.companion.group.position : this.playerPos;
+
+    let bestDist = Infinity;
+    let bestResult:
+      | { kind: 'device'; inv: ActiveInvention; hint: string; dist: number }
+      | { kind: 'vehicle'; inv: ActiveInvention; hint: string; dist: number }
+      | { kind: 'redstone'; x: number; y: number; z: number; hint: string; dist: number }
+      | null = null;
+
+    if (this.companion.behaviorMode !== 'pilot') {
+      for (const inv of this.inventions.items) {
+        if (inv.deviceKind === 'none' && inv.vehicleType === 'none') continue;
+        const dist = Math.hypot(inv.group.position.x - origin.x, inv.group.position.z - origin.z);
+        const dy = Math.abs(inv.group.position.y - origin.y);
+        if (dist <= 3.9 && dy <= 3.2 && dist < bestDist) {
+          bestDist = dist;
+          if (inv.deviceKind !== 'none') {
+            const label =
+              inv.deviceKind === 'calculator'
+                ? `Use Calculator (${inv.name})`
+                : inv.deviceKind === 'computer'
+                ? `Open Computer (${inv.name})`
+                : `View Display (${inv.name})`;
+            bestResult = { kind: 'device', inv, hint: label, dist };
+          } else {
+            const verb =
+              inv.vehicleType === 'plane' || inv.vehicleType === 'helicopter'
+                ? 'Fly'
+                : inv.vehicleType === 'boat'
+                ? 'Sail'
+                : 'Drive';
+            bestResult = { kind: 'vehicle', inv, hint: `${verb} ${inv.name}`, dist };
+          }
+        }
+      }
+    }
+
+    const cx = Math.round(origin.x);
+    const cy = Math.round(origin.y);
+    const cz = Math.round(origin.z);
+    for (let dy = -1; dy <= 2; dy++) {
+      const y = cy + dy;
+      if (y < 1 || y > WORLD_MAX_Y) continue;
+      for (let dx = -2; dx <= 2; dx++) {
+        for (let dz = -2; dz <= 2; dz++) {
+          const x = cx + dx;
+          const z = cz + dz;
+          const block = this.world.getBlock(x, y, z);
+          if (!block) continue;
+          const rHint = this.redstone.getInteractHint(block);
+          if (!rHint) continue;
+          const d = Math.hypot(x - origin.x, y - (origin.y + 0.8), z - origin.z);
+          if (d <= 3.15 && d < bestDist) {
+            bestDist = d;
+            bestResult = { kind: 'redstone', x, y, z, hint: rHint, dist: d };
+          }
+        }
+      }
+    }
+
+    return bestResult;
+  }
+
+  public performUseAction() {
+    if (this.ridingInventionId) {
+      this.exitVehicle();
+      return;
+    }
+
+    const invHit = this.raycastTargetInvention(7.5);
+    const target = this.raycastTargetBlock();
+
+    if (invHit && this.companion.behaviorMode !== 'pilot') {
+      const invObj = this.inventions.items.find((i) => i.id === invHit.id);
+      if (invObj) {
+        if (invObj.deviceKind !== 'none') {
+          this.unlockPointer();
+          this.callbacks.onOpenDevice?.({
+            id: invObj.id,
+            name: invObj.name,
+            kind: invObj.deviceKind,
+            screenText: invObj.screenText,
+          });
+          soundEngine.playChime();
+          return;
+        }
+        if (invObj.vehicleType !== 'none') {
+          this.enterVehicle(invObj);
+          return;
+        }
+      }
+    }
+
+    if (target) {
+      const { block } = target;
+      if (this.companion.behaviorMode === 'pilot') {
+        const msg = this.companion.pilotUseOrPick('use', block.x, block.y, block.z, this.world);
+        if (msg) {
+          this.callbacks.onFeedbackToast?.(msg);
+          return;
+        }
+      } else {
+        const msg = this.interactRedstoneWithLabel(block.x, block.y, block.z);
+        if (msg) {
+          this.callbacks.onFeedbackToast?.(msg);
+          return;
+        }
+      }
+    }
+
+    // Proximity auto-interaction fallback (walk close to a switch, door, computer, calculator, car, or plane & press E!)
+    const prox = this.findNearestProximityInteractable();
+    if (prox) {
+      if (prox.kind === 'device' && prox.inv.deviceKind !== 'none') {
+        this.unlockPointer();
+        this.callbacks.onOpenDevice?.({
+          id: prox.inv.id,
+          name: prox.inv.name,
+          kind: prox.inv.deviceKind,
+          screenText: prox.inv.screenText,
+        });
+        soundEngine.playChime();
+        return;
+      }
+      if (prox.kind === 'vehicle') {
+        this.enterVehicle(prox.inv);
+        return;
+      }
+      if (prox.kind === 'redstone') {
+        if (this.companion.behaviorMode === 'pilot') {
+          const msg = this.companion.pilotUseOrPick('use', prox.x, prox.y, prox.z, this.world);
+          if (msg) this.callbacks.onFeedbackToast?.(msg);
+        } else {
+          const msg = this.interactRedstoneWithLabel(prox.x, prox.y, prox.z);
+          if (msg) this.callbacks.onFeedbackToast?.(msg);
+        }
+        return;
+      }
+    }
+
+    if (target) {
+      this.callbacks.onFeedbackToast?.(`${BLOCK_CATALOG[target.block.type].label} has no switch`);
+    } else {
+      this.callbacks.onFeedbackToast?.('Move near or aim at a switch, door, device, or vehicle');
+    }
+  }
+
+  private performPickDropAction() {
+    if (this.ridingInventionId) {
+      this.callbacks.onFeedbackToast?.('Exit vehicle first (press E)');
+      return;
+    }
+    if (this.companion.behaviorMode === 'pilot') {
+      const target = this.raycastTargetBlock();
+      const invHit = this.raycastTargetInvention(this.cameraMode === 'first' ? 9 : 26);
+      if (!this.companion.carriedItem && invHit) {
+        const msg = this.companion.pilotUseOrPick(
+          'pick',
+          Math.round(invHit.point.x),
+          Math.round(invHit.point.y),
+          Math.round(invHit.point.z),
+          this.world
+        );
+        if (msg) this.callbacks.onFeedbackToast?.(msg);
+        return;
+      }
+      if (!target) {
+        this.callbacks.onFeedbackToast?.(
+          this.companion.carriedItem ? 'Aim at ground to drop' : 'Aim at a block or invention'
+        );
+        return;
+      }
+      const { block, normal } = target;
+      const dropX = this.companion.carriedItem ? block.x + Math.round(normal.x) : block.x;
+      const dropY = this.companion.carriedItem ? block.y + Math.round(normal.y) : block.y;
+      const dropZ = this.companion.carriedItem ? block.z + Math.round(normal.z) : block.z;
+      const msg = this.companion.pilotUseOrPick('pick', dropX, dropY, dropZ, this.world);
+      if (msg) this.callbacks.onFeedbackToast?.(msg);
+      return;
+    }
+
+    // Player Pick / Carry / Drop
+    if (this.playerCarriedItem) {
+      const target = this.raycastTargetBlock();
+      if (!target) {
+        this.callbacks.onFeedbackToast?.('Aim at a surface to drop carried item');
+        return;
+      }
+      const { block, normal } = target;
+      const nx = block.x + Math.round(normal.x);
+      const ny = block.y + Math.round(normal.y);
+      const nz = block.z + Math.round(normal.z);
+      const carried = this.playerCarriedItem;
+
+      if (carried.kind === 'invention') {
+        this.inventions.spawnInvention(
+          {
+            name: carried.name,
+            x: nx,
+            z: nz,
+            yawDeg: carried.yawDeg,
+            vehicleType: carried.vehicleType,
+            deviceKind: carried.deviceKind,
+            screenText: carried.screenText,
+            parts: carried.parts,
+          },
+          this.world
+        );
+        soundEngine.playChime();
+        this.spawnBlockParticles(nx, ny, nz, '#38bdf8', 10);
+        this.playerCarriedItem = null;
+        this.syncPlayerHeldVisual();
+        this.callbacks.onPlayerCarryingChange?.(null);
+        this.callbacks.onFeedbackToast?.(`Placed ${carried.name}`);
+        this.viewSwingTimer = 0.2;
+        return;
+      }
+
+      if (
+        this.world.setBlock(
+          nx,
+          ny,
+          nz,
+          carried.type,
+          false,
+          undefined,
+          carried.shape,
+          carried.facing
+        )
+      ) {
+        this.world.syncMeshes();
+        this.redstone.markDirty();
+        soundEngine.playPlace(0.15);
+        this.spawnBlockParticles(nx, ny, nz, BLOCK_CATALOG[carried.type].color, 6);
+        this.playerCarriedItem = null;
+        this.syncPlayerHeldVisual();
+        this.callbacks.onPlayerCarryingChange?.(null);
+        this.callbacks.onFeedbackToast?.(`Dropped ${BLOCK_CATALOG[carried.type].label}`);
+        this.viewSwingTimer = 0.2;
+      }
+      return;
+    }
+
+    // Pick up invention or block
+    const farLimit = this.cameraMode === 'first' ? 9 : 26;
+    const invHit = this.raycastTargetInvention(farLimit);
+    const target = this.raycastTargetBlock();
+    if (invHit && (!target || invHit.distance <= farLimit)) {
+      const picked = this.inventions.removeById(invHit.id);
+      if (picked) {
+        this.playerCarriedItem = {
+          kind: 'invention',
+          name: picked.name,
+          yawDeg: picked.yawDeg,
+          vehicleType: picked.vehicleType,
+          deviceKind: picked.deviceKind,
+          screenText: picked.screenText,
+          parts: picked.parts,
+        };
+        this.syncPlayerHeldVisual();
+        this.callbacks.onPlayerCarryingChange?.(this.playerCarriedItem);
+        this.callbacks.onFeedbackToast?.(`Carrying ${picked.name} · Press G or click to drop`);
+        soundEngine.playChime();
+        this.viewSwingTimer = 0.2;
+        return;
+      }
+    }
+
+    if (!target || target.block.y <= 0) {
+      this.callbacks.onFeedbackToast?.('Aim at a block or invention to pick up');
+      return;
+    }
+    const { block } = target;
+    if (this.world.removeBlock(block.x, block.y, block.z)) {
+      this.world.syncMeshes();
+      this.redstone.markDirty();
+      soundEngine.playBreak();
+      this.spawnBlockParticles(block.x, block.y, block.z, BLOCK_CATALOG[block.type].color, 8);
+      this.playerCarriedItem = {
+        kind: 'block',
+        type: block.type,
+        shape: block.shape,
+        facing: block.facing ?? 'n',
+      };
+      this.syncPlayerHeldVisual();
+      this.callbacks.onPlayerCarryingChange?.(this.playerCarriedItem);
+      this.callbacks.onFeedbackToast?.(
+        `Carrying ${BLOCK_CATALOG[block.type].label} · Press G or click to drop`
+      );
+      this.viewSwingTimer = 0.2;
+    }
+  }
+
   private onKeyDown = (e: KeyboardEvent) => {
     const activeTag = document.activeElement?.tagName;
-    if (activeTag === 'INPUT' || activeTag === 'TEXTAREA') {
+    if (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT') {
       if (e.key === 'Escape') {
         (document.activeElement as HTMLElement).blur();
       }
@@ -768,16 +1435,20 @@ export class VoxelGameEngine {
     }
     this.keys.add(e.code);
     if (e.code === 'KeyF') {
-      this.toggleFlyMode();
+      if (!this.ridingInventionId) {
+        this.toggleFlyMode();
+      }
     } else if (e.code === 'KeyV') {
       this.cycleCameraMode();
     } else if (e.code === 'KeyR') {
       this.rotateFacing();
     } else if (e.code === 'KeyE') {
-      const target = this.raycastTargetBlock();
-      if (target) {
-        this.redstone.interactAt(target.block.x, target.block.y, target.block.z, this.world);
-      }
+      this.performUseAction();
+    } else if (e.code === 'KeyG') {
+      this.performPickDropAction();
+    } else if (e.code === 'KeyQ') {
+      const nextMode = this.cycleToolMode();
+      this.callbacks.onFeedbackToast?.(`Tool Mode: ${nextMode.toUpperCase()}`);
     } else if (e.code === 'KeyL') {
       if (this.isPointerLocked()) {
         this.unlockPointer();
@@ -808,11 +1479,13 @@ export class VoxelGameEngine {
   };
 
   private onPointerMove = (e: PointerEvent) => {
+    const ySign = this.settings.invertY ? -1 : 1;
+    const sensScale = this.settings.mouseSensitivity;
     if (this.isPointerLocked()) {
-      const sens = 0.0022;
+      const sens = 0.0022 * sensScale;
       this.targetYaw -= e.movementX * sens;
       this.targetPitch = THREE.MathUtils.clamp(
-        this.targetPitch - e.movementY * sens,
+        this.targetPitch - e.movementY * sens * ySign,
         -Math.PI / 2 + 0.05,
         Math.PI / 2 - 0.05
       );
@@ -831,10 +1504,10 @@ export class VoxelGameEngine {
       }
       this.lastPointerX = e.clientX;
       this.lastPointerY = e.clientY;
-      const sens = 0.0044;
+      const sens = 0.0044 * sensScale;
       this.targetYaw -= dx * sens;
       this.targetPitch = THREE.MathUtils.clamp(
-        this.targetPitch - dy * sens,
+        this.targetPitch - dy * sens * ySign,
         -Math.PI / 2 + 0.05,
         Math.PI / 2 - 0.05
       );
@@ -852,13 +1525,21 @@ export class VoxelGameEngine {
     }
 
     if (e.button === 0) {
-      if (this.toolMode === 'place' || e.shiftKey) {
+      if (this.toolMode === 'use') {
+        this.performUseAction();
+      } else if (this.toolMode === 'pick') {
+        this.performPickDropAction();
+      } else if (this.toolMode === 'place' || e.shiftKey) {
         this.interactBlock('place');
       } else {
         this.interactBlock('mine');
       }
     } else if (e.button === 2) {
-      this.interactBlock('place');
+      if (this.toolMode === 'pick' && this.playerCarriedItem) {
+        this.performPickDropAction();
+      } else {
+        this.interactBlock('place');
+      }
     }
   };
 
@@ -1014,15 +1695,35 @@ export class VoxelGameEngine {
         this.viewSwingTimer = 0.2;
       }
     } else {
-      // Right-clicking a Redstone switch/button/repeater interacts with it directly
+      // Right-clicking (or Auto-clicking) an interactive invention or Redstone switch uses it directly
+      if (this.toolMode === 'auto') {
+        const invHit = this.raycastTargetInvention(7.5);
+        if (invHit) {
+          const invObj = this.inventions.items.find((i) => i.id === invHit.id);
+          if (invObj && (invObj.deviceKind !== 'none' || invObj.vehicleType !== 'none')) {
+            this.performUseAction();
+            return;
+          }
+        }
+      }
+
+      const targetPre = this.raycastTargetBlock();
       if (
+        targetPre &&
         this.toolMode === 'auto' &&
-        (block.type === 'redstone_lever' ||
-          block.type === 'redstone_button' ||
-          block.type === 'redstone_repeater')
+        (targetPre.block.type === 'redstone_lever' ||
+          targetPre.block.type === 'redstone_button' ||
+          targetPre.block.type === 'redstone_repeater' ||
+          targetPre.block.type === 'redstone_plate' ||
+          targetPre.block.type === 'iron_door')
       ) {
-        if (this.redstone.interactAt(block.x, block.y, block.z, this.world)) {
-          this.viewSwingTimer = 0.16;
+        const msg = this.interactRedstoneWithLabel(
+          targetPre.block.x,
+          targetPre.block.y,
+          targetPre.block.z
+        );
+        if (msg) {
+          this.callbacks.onFeedbackToast?.(msg);
           return;
         }
       }
@@ -1097,7 +1798,16 @@ export class VoxelGameEngine {
         }
       }
     }
-    if (this.inventions.collidesWithCapsule(px, py, pz, r, h)) {
+    if (
+      this.inventions.collidesWithCapsule(
+        px,
+        py,
+        pz,
+        r,
+        h,
+        this.ridingInventionId ?? undefined
+      )
+    ) {
       return true;
     }
     return false;
@@ -1261,12 +1971,54 @@ export class VoxelGameEngine {
     if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) moveR += 1;
     if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) moveR -= 1;
 
+    const activeVehicle = this.ridingInventionId
+      ? this.inventions.items.find((i) => i.id === this.ridingInventionId)
+      : undefined;
+    if (this.ridingInventionId && !activeVehicle) {
+      this.ridingInventionId = null;
+      this.callbacks.onVehicleStateChange?.(null);
+    }
+
+    if (activeVehicle) {
+      const throttle = moveF;
+      const steerInput = -moveR;
+      let climbInput = 0;
+      if (this.keys.has('Space')) climbInput += 1;
+      if (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')) climbInput -= 1;
+      const boost = this.keys.has('KeyF');
+
+      this.inventions.stepVehiclePhysics(
+        activeVehicle,
+        throttle,
+        steerInput,
+        climbInput,
+        boost,
+        dt,
+        this.world
+      );
+
+      this.playerPos.set(
+        activeVehicle.group.position.x,
+        activeVehicle.group.position.y + 0.55,
+        activeVehicle.group.position.z
+      );
+      this.playerVel.set(0, 0, 0);
+      this.onGround = activeVehicle.grounded;
+      this.visualEyeY = THREE.MathUtils.damp(this.visualEyeY, this.playerPos.y + 1.45, 22, dt);
+
+      if (!this.isDraggingLook && !this.isPointerLocked()) {
+        // Gently align chase camera behind vehicle heading when steering with keyboard
+        this.targetYaw = lerpAngle(this.targetYaw, activeVehicle.heading, dt * 3.4);
+      }
+      return;
+    }
+
     const pilotingCompanion = this.companion.behaviorMode === 'pilot';
     if (pilotingCompanion) {
       _rayDir.set(0, 0, 0).addScaledVector(_forward, moveF).addScaledVector(_right, moveR);
       const isSprintingPilot =
         moveF > 0 && (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight'));
-      const pilotSpeed = isSprintingPilot ? 7.6 : 5.2;
+      const pilotSpeed = (isSprintingPilot ? 9.5 : 6.5) * this.settings.speedMultiplier;
       this.companion.pilotMove(
         _rayDir.x,
         _rayDir.z,
@@ -1291,7 +2043,9 @@ export class VoxelGameEngine {
       !inWater &&
       moveF > 0 &&
       (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight'));
-    const maxSpeed = this.flyMode ? 10.5 : inWater ? 3.5 : isSprinting ? 8.0 : 5.6;
+    const maxSpeed =
+      (this.flyMode ? 13.125 : inWater ? 4.375 : isSprinting ? 10.0 : 7.0) *
+      this.settings.speedMultiplier;
 
     _rayDir.set(0, 0, 0).addScaledVector(_forward, moveF).addScaledVector(_right, moveR);
     if (_rayDir.lengthSq() > 0) {
@@ -1306,7 +2060,8 @@ export class VoxelGameEngine {
 
     // Dynamic FOV widening while sprinting or flying fast
     const flatSpeed = Math.hypot(this.playerVel.x, this.playerVel.z);
-    const targetFov = isSprinting || (this.flyMode && flatSpeed > 6) ? 76 : 70;
+    const baseFov = this.settings.fov;
+    const targetFov = isSprinting || (this.flyMode && flatSpeed > 7.5) ? baseFov + 6 : baseFov;
     if (Math.abs(this.camera.fov - targetFov) > 0.05) {
       this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 10, dt);
       this.camera.updateProjectionMatrix();
@@ -1479,6 +2234,8 @@ export class VoxelGameEngine {
     this.visualEyeY = THREE.MathUtils.damp(this.visualEyeY, targetEyeY, 22, dt);
 
     // Sync 3D player avatar transform & limb animation
+    this.playerAvatar.visible = this.cameraMode !== 'first' && !this.ridingInventionId;
+    this.viewmodelGroup.visible = this.cameraMode === 'first' && !this.ridingInventionId;
     this.playerAvatar.position.set(this.playerPos.x, this.playerPos.y, this.playerPos.z);
     this.playerAvatar.rotation.y = this.yaw;
     this.playerHead.rotation.x = THREE.MathUtils.clamp(this.pitch * 0.6, -0.5, 0.5);
@@ -1534,8 +2291,14 @@ export class VoxelGameEngine {
         swingFrac * 0.2
       );
     } else {
-      const targetDist =
+      const ridingVehicle = this.ridingInventionId
+        ? this.inventions.items.find((i) => i.id === this.ridingInventionId)
+        : undefined;
+      const baseTargetDist =
         this.cameraMode === 'third' ? this.thirdPersonDist : this.orbitDist;
+      const targetDist = ridingVehicle
+        ? Math.max(baseTargetDist, ridingVehicle.footprintRadius + 3.4)
+        : baseTargetDist;
       this.smoothCamDist = THREE.MathUtils.damp(this.smoothCamDist, targetDist, 14, dt);
 
       const usePitch =
@@ -1637,9 +2400,11 @@ export class VoxelGameEngine {
 
     this.updatePlayer(dt);
     this.companion.update(dt, this.world, this.playerPos, elapsed);
-    this.inventions.update(dt, elapsed);
+    this.inventions.update(dt, elapsed, this.ridingInventionId);
     this.bots.update(dt, this.world, this.playerPos, elapsed, this.companion.group.position);
-    this.resolvePlayerActorCollisions(false);
+    if (!this.ridingInventionId) {
+      this.resolvePlayerActorCollisions(false);
+    }
     this.actorPositionsScratch.length = 0;
     this.actorPositionsScratch.push(this.playerPos, this.companion.group.position);
     for (const bot of this.bots.bots) {
@@ -1648,7 +2413,7 @@ export class VoxelGameEngine {
     this.redstone.update(dt, this.world, this.actorPositionsScratch, (x, y, z, color) => {
       this.spawnBlockParticles(x, y, z, color, 5);
     });
-    this.syncCamera(dt);
+    this.syncCamera(dt, this.settings.headBob);
     this.updateParticles(dt);
 
     // Subtle lantern warmth flicker
@@ -1664,11 +2429,14 @@ export class VoxelGameEngine {
     });
 
     // Update target block wireframe highlight & placement ghost
-    const target = this.raycastTargetBlock();
+    const target = this.ridingInventionId ? null : this.raycastTargetBlock();
+    const invHit = this.ridingInventionId
+      ? null
+      : this.raycastTargetInvention(this.cameraMode === 'first' ? 9 : 26);
     if (target) {
       this.highlightBox.position.set(target.block.x, target.block.y, target.block.z);
       this.highlightBox.visible = true;
-      if (this.toolMode === 'place') {
+      if (this.toolMode === 'place' || (this.toolMode === 'pick' && Boolean(this.playerCarriedItem))) {
         this.placeGhostBox.position.set(
           target.block.x + Math.round(target.normal.x),
           target.block.y + Math.round(target.normal.y),
@@ -1681,6 +2449,72 @@ export class VoxelGameEngine {
     } else {
       this.highlightBox.visible = false;
       this.placeGhostBox.visible = false;
+    }
+
+    if (this.ridingInventionId && elapsed - this.lastVehicleEmit > 0.08) {
+      this.lastVehicleEmit = elapsed;
+      const activeVeh = this.inventions.items.find((i) => i.id === this.ridingInventionId);
+      if (activeVeh && activeVeh.vehicleType !== 'none') {
+        const groundBelow = this.world.getSurfaceY(activeVeh.x, activeVeh.z);
+        this.callbacks.onVehicleStateChange?.({
+          id: activeVeh.id,
+          name: activeVeh.name,
+          type: activeVeh.vehicleType,
+          speedKmh: Math.round(Math.abs(activeVeh.speed) * 3.6),
+          altitude: Math.max(0, Math.round(activeVeh.group.position.y - groundBelow)),
+        });
+      }
+    }
+
+    let nextHint: string | null = null;
+    if (this.ridingInventionId) {
+      const veh = this.inventions.items.find((i) => i.id === this.ridingInventionId);
+      if (veh) {
+        const isAir = veh.vehicleType === 'plane' || veh.vehicleType === 'helicopter';
+        nextHint = isAir
+          ? `[E] Exit ${veh.name} · W/S Throttle · A/D Turn · Space/Shift Altitude · F Boost`
+          : `[E] Exit ${veh.name} · W/S Drive · A/D Steer · F Boost`;
+      }
+    } else if (this.companion.behaviorMode === 'pilot' && this.companion.carriedItem) {
+      nextHint = `Companion holding ${this.companion.getCarriedLabel()} · [G] / Click to Drop`;
+    } else if (this.playerCarriedItem) {
+      nextHint = `Carrying ${this.getPlayerCarriedLabel()} · [G] / Click to Drop`;
+    } else if (invHit && (!target || invHit.distance <= 8.5)) {
+      const invObj = this.inventions.items.find((i) => i.id === invHit.id);
+      if (invObj) {
+        if (invObj.deviceKind !== 'none') {
+          nextHint = `[E] Open ${invObj.name} · [G] Pick Up`;
+        } else if (invObj.vehicleType !== 'none') {
+          const verb =
+            invObj.vehicleType === 'plane' || invObj.vehicleType === 'helicopter'
+              ? 'Fly'
+              : invObj.vehicleType === 'boat'
+              ? 'Sail'
+              : 'Drive';
+          nextHint = `[E] ${verb} ${invObj.name} · [G] Pick Up`;
+        } else {
+          nextHint = `${invObj.name} · Press [G] or Pick to carry`;
+        }
+      }
+    } else if (target) {
+      const rHint = this.redstone.getInteractHint(target.block);
+      if (rHint) {
+        nextHint = `[E] ${rHint}`;
+      }
+    }
+
+    if (!nextHint && !this.ridingInventionId) {
+      const prox = this.findNearestProximityInteractable();
+      if (prox) {
+        nextHint = `[E] ${prox.hint}`;
+      } else if (target && this.toolMode === 'pick') {
+        nextHint = `[G] Pick up ${BLOCK_CATALOG[target.block.type].label}`;
+      }
+    }
+
+    if (nextHint !== this.lastTargetHint) {
+      this.lastTargetHint = nextHint;
+      this.callbacks.onTargetHintChange?.(nextHint);
     }
 
     this.updateCompanionLabel();
@@ -1756,9 +2590,16 @@ export class VoxelGameEngine {
     this.starsMat.dispose();
     this.particleMesh.geometry.dispose();
     (this.particleMesh.material as THREE.Material).dispose();
+    this.carriedInvPreviewMat.dispose();
     this.renderer.dispose();
     if (canvas.parentElement === this.container) {
       this.container.removeChild(canvas);
     }
   }
+}
+
+function lerpAngle(current: number, target: number, t: number): number {
+  let diff = ((target - current + Math.PI) % (Math.PI * 2)) - Math.PI;
+  if (diff < -Math.PI) diff += Math.PI * 2;
+  return current + diff * Math.min(1, Math.max(0, t));
 }

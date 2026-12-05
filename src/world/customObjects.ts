@@ -1,5 +1,13 @@
 import * as THREE from 'three';
-import type { InventionPart, InventionPartShape } from '../types/game';
+import {
+  WORLD_MAX_XZ,
+  WORLD_MAX_Y,
+  WORLD_MIN_XZ,
+  type InventionDeviceKind,
+  type InventionPart,
+  type InventionPartShape,
+  type InventionVehicleType,
+} from '../types/game';
 import type { VoxelWorld } from './voxelWorld';
 
 export interface InventionColliderBox {
@@ -11,20 +19,55 @@ export interface InventionColliderBox {
   maxZ: number;
 }
 
+export interface DeviceScreenHandle {
+  canvas: HTMLCanvasElement;
+  ctx: CanvasRenderingContext2D;
+  texture: THREE.CanvasTexture;
+  mesh: THREE.Mesh;
+}
+
 export interface ActiveInvention {
   id: string;
   name: string;
   x: number;
   y: number;
   z: number;
+  yawDeg?: number;
+  vehicleType: InventionVehicleType;
+  deviceKind: InventionDeviceKind;
+  screenText: string;
+  parts: InventionPart[];
   group: THREE.Group;
   colliders: InventionColliderBox[];
+  partBounds: Array<{
+    cx: number;
+    cy: number;
+    cz: number;
+    hx: number;
+    hy: number;
+    hz: number;
+  }>;
   animatedParts: Array<{
     mesh: THREE.Mesh;
     baseY: number;
+    spinX: number;
     spinY: number;
+    spinZ: number;
     bobY: number;
   }>;
+  wheelMeshes: THREE.Mesh[];
+  steerWheelMeshes: THREE.Mesh[];
+  propellerMeshes: Array<{ mesh: THREE.Mesh; axis: 'x' | 'y' | 'z'; rate: number }>;
+  screenHandle?: DeviceScreenHandle;
+  // Live vehicle kinematics
+  heading: number;
+  speed: number;
+  velY: number;
+  pitchAngle: number;
+  rollAngle: number;
+  steerAngle: number;
+  grounded: boolean;
+  footprintRadius: number;
 }
 
 function makeVoxelGrainTexture(): THREE.CanvasTexture {
@@ -51,6 +94,76 @@ function makeVoxelGrainTexture(): THREE.CanvasTexture {
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   return tex;
+}
+
+function renderDeviceScreenCanvas(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  kind: InventionDeviceKind,
+  title: string,
+  lines: string[]
+) {
+  const isCalc = kind === 'calculator';
+  const isPc = kind === 'computer';
+
+  ctx.fillStyle = isCalc ? '#0b1914' : isPc ? '#09111e' : '#0f172a';
+  ctx.fillRect(0, 0, w, h);
+
+  // Subtle grid lines
+  ctx.strokeStyle = isCalc
+    ? 'rgba(52, 211, 153, 0.09)'
+    : isPc
+    ? 'rgba(56, 189, 248, 0.08)'
+    : 'rgba(148, 163, 184, 0.1)';
+  ctx.lineWidth = 1;
+  for (let gx = 32; gx < w; gx += 32) {
+    ctx.beginPath();
+    ctx.moveTo(gx, 0);
+    ctx.lineTo(gx, h);
+    ctx.stroke();
+  }
+  for (let gy = 32; gy < h; gy += 32) {
+    ctx.beginPath();
+    ctx.moveTo(0, gy);
+    ctx.lineTo(w, gy);
+    ctx.stroke();
+  }
+
+  // Header bar
+  const accent = isCalc ? '#34d399' : isPc ? '#38bdf8' : '#f59e0b';
+  ctx.fillStyle = isCalc ? '#132e24' : isPc ? '#11223a' : '#1e293b';
+  ctx.fillRect(0, 0, w, 46);
+  ctx.fillStyle = accent;
+  ctx.fillRect(0, 44, w, 2);
+
+  ctx.font = 'bold 20px "JetBrains Mono", monospace';
+  ctx.fillStyle = accent;
+  ctx.fillText(title.slice(0, 28), 16, 30);
+
+  ctx.font = isCalc
+    ? 'bold 26px "JetBrains Mono", monospace'
+    : '18px "JetBrains Mono", monospace';
+  const safeLines = lines.length > 0 ? lines.slice(-6) : ['READY'];
+  let y = 84;
+  safeLines.forEach((rawLine, idx) => {
+    const line = String(rawLine).slice(0, 36);
+    const isLast = idx === safeLines.length - 1;
+    ctx.fillStyle = isLast
+      ? isCalc
+        ? '#a7f3d0'
+        : '#f8fafc'
+      : isCalc
+      ? '#6ee7b7'
+      : '#94a3b8';
+    ctx.fillText(line, 18, y);
+    y += isCalc ? 40 : 34;
+  });
+
+  // Outer bezel frame
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = 4;
+  ctx.strokeRect(2, 2, w - 4, h - 4);
 }
 
 function makeInventionGeometry(shape: InventionPartShape): THREE.BufferGeometry {
@@ -109,6 +222,9 @@ export class InventionManager {
       x: number;
       z: number;
       yawDeg?: number;
+      vehicleType?: InventionVehicleType;
+      deviceKind?: InventionDeviceKind;
+      screenText?: string;
       parts: InventionPart[];
     },
     world: VoxelWorld
@@ -117,7 +233,20 @@ export class InventionManager {
     const groundY = surfaceY + 0.5;
     const invId = `inv-${Date.now()}-${this.items.length}`;
 
+    const vehicleType: InventionVehicleType = params.vehicleType ?? 'none';
+    const deviceKind: InventionDeviceKind = params.deviceKind ?? 'none';
+    const initialScreenText =
+      params.screenText ||
+      (deviceKind === 'calculator'
+        ? '0\nPress [E] to calculate'
+        : deviceKind === 'computer'
+        ? 'MineOS v2.4 Ready\nType "help" · Press [E]'
+        : deviceKind === 'display'
+        ? `${params.name}\nPress [E] to edit`
+        : '');
+
     const group = new THREE.Group();
+    group.rotation.order = 'YXZ';
     group.position.set(params.x, groundY, params.z);
     const yawRad = params.yawDeg ? THREE.MathUtils.degToRad(params.yawDeg) : 0;
     if (yawRad) {
@@ -125,7 +254,13 @@ export class InventionManager {
     }
 
     const animatedParts: ActiveInvention['animatedParts'] = [];
+    const wheelMeshes: THREE.Mesh[] = [];
+    const steerWheelMeshes: THREE.Mesh[] = [];
+    const propellerMeshes: ActiveInvention['propellerMeshes'] = [];
+    let screenPartMesh: THREE.Mesh | null = null;
+    let largestBoxForScreen: { mesh: THREE.Mesh; part: InventionPart; sx: number; sy: number; sz: number } | null = null;
     let minLocalY = Infinity;
+    let maxRadius = 1.1;
 
     const builtMeshes: Array<{
       mesh: THREE.Mesh;
@@ -138,9 +273,9 @@ export class InventionManager {
     for (const part of params.parts.slice(0, 48)) {
       const mat = new THREE.MeshStandardMaterial({
         color: part.color || '#cbd5e1',
-        ...(this.grainTexture ? { map: this.grainTexture } : {}),
-        roughness: part.roughness ?? 0.68,
-        metalness: part.metalness ?? 0.12,
+        ...(this.grainTexture && !part.screenFace ? { map: this.grainTexture } : {}),
+        roughness: part.roughness ?? 0.62,
+        metalness: part.metalness ?? 0.16,
         ...(part.emissive
           ? {
               emissive: new THREE.Color(part.emissive),
@@ -169,48 +304,143 @@ export class InventionManager {
 
       const bottomApprox = part.y - sy * 0.5;
       if (bottomApprox < minLocalY) minLocalY = bottomApprox;
+      maxRadius = Math.max(maxRadius, Math.hypot(Math.abs(part.x) + sx * 0.5, Math.abs(part.z) + sz * 0.5));
       builtMeshes.push({ mesh, part, sx, sy, sz });
+
+      if (part.screenFace) {
+        screenPartMesh = mesh;
+      }
+      if (part.shape === 'box') {
+        const area = sx * sy;
+        if (!largestBoxForScreen || area > largestBoxForScreen.sx * largestBoxForScreen.sy) {
+          largestBoxForScreen = { mesh, part, sx, sy, sz };
+        }
+      }
     }
 
     // Shift parts vertically so the lowest component sits flush on groundY (no floating!)
     const yShift = Number.isFinite(minLocalY) && minLocalY < 0 ? -minLocalY : 0;
-    const colliders: InventionColliderBox[] = [];
-    const cosYaw = Math.cos(yawRad);
-    const sinYaw = Math.sin(yawRad);
+    const partBounds: ActiveInvention['partBounds'] = [];
 
     for (const { mesh, part, sx, sy, sz } of builtMeshes) {
       mesh.position.y += yShift;
-      if ((part.spinY && Math.abs(part.spinY) > 0.001) || (part.bobY && Math.abs(part.bobY) > 0.001)) {
+
+      const spinX = part.spinX ?? 0;
+      const spinY = part.spinY ?? 0;
+      const spinZ = part.spinZ ?? 0;
+      const bobY = part.bobY ?? 0;
+      if (spinX || spinY || spinZ || bobY) {
         animatedParts.push({
           mesh,
           baseY: mesh.position.y,
-          spinY: part.spinY ?? 0,
-          bobY: part.bobY ?? 0,
+          spinX,
+          spinY,
+          spinZ,
+          bobY,
         });
       }
 
-      // World-space conservative AABB collider for solid physical body collision
-      const partYawRad = yawRad + THREE.MathUtils.degToRad(part.ry ?? 0);
-      const pCos = Math.abs(Math.cos(partYawRad));
-      const pSin = Math.abs(Math.sin(partYawRad));
-      // Account for potential horizontal tilt (rx/rz) by inflating slightly if tilted
+      // Auto-register mechanical wheels and propellers for vehicles
+      if (vehicleType === 'car') {
+        const looksLikeWheel =
+          Boolean(part.wheel) ||
+          ((part.shape === 'cylinder' || part.shape === 'torus') && mesh.position.y <= 0.85 && Math.abs(part.x) >= 0.45);
+        if (looksLikeWheel) {
+          wheelMeshes.push(mesh);
+          if (part.steerable || part.z < -0.15) {
+            steerWheelMeshes.push(mesh);
+          }
+        }
+      } else if (vehicleType === 'plane' || vehicleType === 'helicopter') {
+        const isProp =
+          Boolean(part.propeller) ||
+          (Math.abs(spinZ) > 0.5 || Math.abs(spinY) > 0.5) ||
+          (vehicleType === 'helicopter' && mesh.position.y > 1.2 && (sx > 1.6 || sz > 1.6) && sy < 0.28);
+        if (isProp) {
+          const axis: 'x' | 'y' | 'z' =
+            Math.abs(spinY) > Math.abs(spinZ) || vehicleType === 'helicopter' ? 'y' : 'z';
+          propellerMeshes.push({ mesh, axis, rate: axis === 'y' ? 16 : 22 });
+        }
+      }
+
+      const localYawRad = THREE.MathUtils.degToRad(part.ry ?? 0);
+      const pCos = Math.abs(Math.cos(localYawRad));
+      const pSin = Math.abs(Math.sin(localYawRad));
       const tilted = Math.abs(part.rx ?? 0) > 10 || Math.abs(part.rz ?? 0) > 10;
       const hx = tilted ? Math.max(sx, sy, sz) * 0.45 : (sx * pCos + sz * pSin) * 0.5;
       const hz = tilted ? Math.max(sx, sy, sz) * 0.45 : (sx * pSin + sz * pCos) * 0.5;
       const hy = tilted ? Math.max(sx, sy, sz) * 0.45 : sy * 0.5;
 
-      const worldCenterX = params.x + part.x * cosYaw + part.z * sinYaw;
-      const worldCenterZ = params.z - part.x * sinYaw + part.z * cosYaw;
-      const worldCenterY = groundY + mesh.position.y;
-
-      colliders.push({
-        minX: worldCenterX - hx,
-        maxX: worldCenterX + hx,
-        minY: worldCenterY - hy,
-        maxY: worldCenterY + hy,
-        minZ: worldCenterZ - hz,
-        maxZ: worldCenterZ + hz,
+      partBounds.push({
+        cx: part.x,
+        cy: mesh.position.y,
+        cz: part.z,
+        hx,
+        hy,
+        hz,
       });
+    }
+
+    // Attach crisp interactive CanvasTexture screen for display / calculator / computer
+    let screenHandle: DeviceScreenHandle | undefined;
+    if (deviceKind !== 'none' && typeof document !== 'undefined') {
+      const canvas = document.createElement('canvas');
+      canvas.width = 512;
+      canvas.height = 320;
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        renderDeviceScreenCanvas(
+          ctx,
+          canvas.width,
+          canvas.height,
+          deviceKind,
+          params.name,
+          initialScreenText.split('\n')
+        );
+        const texture = new THREE.CanvasTexture(canvas);
+        texture.colorSpace = THREE.SRGBColorSpace;
+        texture.anisotropy = 4;
+        texture.minFilter = THREE.LinearFilter;
+        texture.magFilter = THREE.LinearFilter;
+
+        let targetMesh: THREE.Mesh;
+        if (screenPartMesh) {
+          const oldMat = screenPartMesh.material;
+          if (Array.isArray(oldMat)) oldMat.forEach((m) => m.dispose());
+          else oldMat?.dispose();
+          screenPartMesh.material = new THREE.MeshStandardMaterial({
+            map: texture,
+            emissive: new THREE.Color('#ffffff'),
+            emissiveMap: texture,
+            emissiveIntensity: 0.72,
+            roughness: 0.25,
+            metalness: 0.08,
+          });
+          targetMesh = screenPartMesh;
+        } else {
+          const host = largestBoxForScreen ?? builtMeshes[0];
+          const w = host ? Math.max(0.65, host.sx * 0.88) : 1.4;
+          const h = host ? Math.max(0.45, host.sy * 0.82) : 0.9;
+          const screenGeo = new THREE.PlaneGeometry(w, h);
+          const screenMat = new THREE.MeshStandardMaterial({
+            map: texture,
+            emissive: new THREE.Color('#ffffff'),
+            emissiveMap: texture,
+            emissiveIntensity: 0.75,
+            roughness: 0.22,
+            metalness: 0.08,
+          });
+          targetMesh = new THREE.Mesh(screenGeo, screenMat);
+          targetMesh.userData.inventionId = invId;
+          targetMesh.userData.ownsGeometry = true;
+          const hy = host ? host.mesh.position.y : 1.0;
+          const hz = host ? host.part.z + host.sz * 0.5 + 0.02 : 0.3;
+          const hx = host ? host.part.x : 0;
+          targetMesh.position.set(hx, hy, hz);
+          group.add(targetMesh);
+        }
+        screenHandle = { canvas, ctx, texture, mesh: targetMesh };
+      }
     }
 
     this.root.add(group);
@@ -220,10 +450,30 @@ export class InventionManager {
       x: params.x,
       y: Math.round(groundY),
       z: params.z,
+      yawDeg: params.yawDeg,
+      vehicleType,
+      deviceKind,
+      screenText: initialScreenText,
+      parts: params.parts.slice(0, 48).map((p) => ({ ...p })),
       group,
-      colliders,
+      colliders: [],
+      partBounds,
       animatedParts,
+      wheelMeshes,
+      steerWheelMeshes,
+      propellerMeshes,
+      screenHandle,
+      heading: yawRad,
+      speed: 0,
+      velY: 0,
+      pitchAngle: 0,
+      rollAngle: 0,
+      steerAngle: 0,
+      grounded: true,
+      footprintRadius: Math.max(0.75, Math.min(2.6, maxRadius * 0.65)),
     };
+    this.rebuildColliders(inv);
+
     this.items.push(inv);
     if (this.items.length > 24) {
       const oldest = this.items.shift();
@@ -233,12 +483,286 @@ export class InventionManager {
     return inv;
   }
 
+  public rebuildColliders(inv: ActiveInvention) {
+    inv.colliders.length = 0;
+    const cosYaw = Math.cos(inv.heading);
+    const sinYaw = Math.sin(inv.heading);
+    const gx = inv.group.position.x;
+    const gy = inv.group.position.y;
+    const gz = inv.group.position.z;
+
+    for (const pb of inv.partBounds) {
+      const hx = pb.hx * Math.abs(cosYaw) + pb.hz * Math.abs(sinYaw);
+      const hz = pb.hx * Math.abs(sinYaw) + pb.hz * Math.abs(cosYaw);
+      const worldCenterX = gx + pb.cx * cosYaw + pb.cz * sinYaw;
+      const worldCenterZ = gz - pb.cx * sinYaw + pb.cz * cosYaw;
+      const worldCenterY = gy + pb.cy;
+
+      inv.colliders.push({
+        minX: worldCenterX - hx,
+        maxX: worldCenterX + hx,
+        minY: worldCenterY - pb.hy,
+        maxY: worldCenterY + pb.hy,
+        minZ: worldCenterZ - hz,
+        maxZ: worldCenterZ + hz,
+      });
+    }
+  }
+
+  public updateDeviceScreen(id: string, title: string, lines: string[], rawScreenText?: string) {
+    const inv = this.items.find((i) => i.id === id);
+    if (!inv || !inv.screenHandle) return;
+    inv.screenText = rawScreenText ?? lines.join('\n');
+    const { canvas, ctx, texture } = inv.screenHandle;
+    renderDeviceScreenCanvas(
+      ctx,
+      canvas.width,
+      canvas.height,
+      inv.deviceKind === 'none' ? 'display' : inv.deviceKind,
+      title || inv.name,
+      lines
+    );
+    texture.needsUpdate = true;
+  }
+
+  private findVehicleFloorY(
+    inv: ActiveInvention,
+    px: number,
+    curY: number,
+    pz: number,
+    world: VoxelWorld
+  ): number {
+    const r = Math.min(1.4, inv.footprintRadius * 0.65);
+    const minX = Math.round(px - r);
+    const maxX = Math.round(px + r);
+    const minZ = Math.round(pz - r);
+    const maxZ = Math.round(pz + r);
+    const topScan = Math.min(WORLD_MAX_Y, Math.round(curY + 0.95));
+    for (let y = topScan; y >= 0; y--) {
+      for (let x = minX; x <= maxX; x++) {
+        for (let z = minZ; z <= maxZ; z++) {
+          if (inv.vehicleType === 'boat' && world.getBlock(x, y, z)?.type === 'water') {
+            return y + 0.55;
+          }
+          if (world.isSolidAt(x, y, z)) {
+            return y + 0.5;
+          }
+        }
+      }
+    }
+    return 0.5;
+  }
+
+  private vehicleHitsWall(
+    inv: ActiveInvention,
+    px: number,
+    py: number,
+    pz: number,
+    world: VoxelWorld
+  ): boolean {
+    const r = Math.min(1.4, inv.footprintRadius * 0.65);
+    const minX = Math.round(px - r);
+    const maxX = Math.round(px + r);
+    const minY = Math.round(py + 0.35);
+    const maxY = Math.round(py + 1.9);
+    const minZ = Math.round(pz - r);
+    const maxZ = Math.round(pz + r);
+
+    for (let x = minX; x <= maxX; x++) {
+      for (let y = minY; y <= maxY; y++) {
+        for (let z = minZ; z <= maxZ; z++) {
+          if (world.isSolidAt(x, y, z)) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
+
+  public stepVehiclePhysics(
+    inv: ActiveInvention,
+    throttle: number,
+    steerInput: number,
+    climbInput: number,
+    boost: boolean,
+    dt: number,
+    world: VoxelWorld
+  ) {
+    const isAircraft = inv.vehicleType === 'plane' || inv.vehicleType === 'helicopter';
+
+    if (isAircraft) {
+      const maxSpeed = inv.vehicleType === 'plane' ? (boost ? 40 : 28) : (boost ? 22 : 16);
+      const minCruise = inv.vehicleType === 'plane' ? 0 : -10;
+      const accel = throttle > 0 ? 18 : throttle < 0 ? 15 : 0;
+
+      if (throttle !== 0) {
+        inv.speed = THREE.MathUtils.clamp(inv.speed + throttle * accel * dt, minCruise, maxSpeed);
+      } else {
+        inv.speed = THREE.MathUtils.damp(inv.speed, 0, inv.grounded ? 3.2 : 0.7, dt);
+      }
+
+      const turnRate = (inv.vehicleType === 'helicopter' ? 1.9 : 1.55) * (0.45 + Math.min(1, Math.abs(inv.speed) / 10) * 0.55);
+      inv.heading += steerInput * turnRate * dt;
+
+      const fwdX = -Math.sin(inv.heading);
+      const fwdZ = -Math.cos(inv.heading);
+
+      let nextX = THREE.MathUtils.clamp(
+        inv.group.position.x + fwdX * inv.speed * dt,
+        WORLD_MIN_XZ + 2,
+        WORLD_MAX_XZ - 2
+      );
+      let nextZ = THREE.MathUtils.clamp(
+        inv.group.position.z + fwdZ * inv.speed * dt,
+        WORLD_MIN_XZ + 2,
+        WORLD_MAX_XZ - 2
+      );
+
+      // Vertical flight physics
+      const planeLift =
+        inv.vehicleType === 'plane' && inv.speed > 9.5 && climbInput >= 0
+          ? Math.min(4.5, (inv.speed - 9.5) * 0.25)
+          : 0;
+      const targetVy =
+        climbInput !== 0
+          ? climbInput * (boost ? 13 : 9.5)
+          : inv.vehicleType === 'helicopter'
+          ? 0
+          : inv.grounded
+          ? planeLift
+          : planeLift - (inv.speed < 8 ? 5.5 : 0.6);
+
+      inv.velY = THREE.MathUtils.damp(inv.velY, targetVy, 6.5, dt);
+      let nextY = inv.group.position.y + inv.velY * dt;
+      const floorY = this.findVehicleFloorY(inv, nextX, inv.group.position.y, nextZ, world);
+
+      if (nextY <= floorY) {
+        nextY = floorY;
+        inv.velY = Math.max(0, inv.velY);
+        inv.grounded = true;
+      } else {
+        inv.grounded = false;
+      }
+      nextY = Math.min(WORLD_MAX_Y + 26, nextY);
+
+      if (this.vehicleHitsWall(inv, nextX, nextY, nextZ, world)) {
+        if (!inv.grounded && !this.vehicleHitsWall(inv, nextX, nextY + 1.2, nextZ, world)) {
+          nextY += 1.2;
+        } else {
+          nextX = inv.group.position.x;
+          nextZ = inv.group.position.z;
+          inv.speed *= 0.25;
+        }
+      }
+
+      inv.group.position.set(nextX, nextY, nextZ);
+
+      const targetPitch =
+        inv.grounded && inv.velY <= 0.1
+          ? 0
+          : inv.vehicleType === 'plane'
+          ? THREE.MathUtils.clamp(inv.velY * 0.04, -0.38, 0.42)
+          : THREE.MathUtils.clamp(-inv.speed * 0.015, -0.25, 0.22);
+      const targetRoll = inv.grounded ? 0 : THREE.MathUtils.clamp(steerInput * 0.42, -0.5, 0.5);
+
+      inv.pitchAngle = THREE.MathUtils.damp(inv.pitchAngle, targetPitch, 8, dt);
+      inv.rollAngle = THREE.MathUtils.damp(inv.rollAngle, targetRoll, 8, dt);
+      inv.group.rotation.set(inv.pitchAngle, inv.heading, inv.rollAngle);
+
+      for (const prop of inv.propellerMeshes) {
+        const spinFactor = inv.grounded && Math.abs(inv.speed) < 0.5 && climbInput <= 0 ? 0.25 : 1.0;
+        prop.mesh.rotation[prop.axis] += prop.rate * spinFactor * dt;
+      }
+    } else {
+      // Ground / Boat vehicle physics
+      const maxSpeed = boost ? 27 : 18.5;
+      const maxReverse = -9;
+      if (throttle > 0) {
+        inv.speed = Math.min(maxSpeed, inv.speed + throttle * (boost ? 24 : 16) * dt);
+      } else if (throttle < 0) {
+        inv.speed = Math.max(maxReverse, inv.speed + throttle * 20 * dt);
+      } else {
+        inv.speed = THREE.MathUtils.damp(inv.speed, 0, 4.2, dt);
+      }
+
+      const speedRatio = Math.min(1, Math.abs(inv.speed) / 4.5);
+      const dirSign = inv.speed >= -0.2 ? 1 : -1;
+      inv.heading += steerInput * dirSign * 2.1 * (0.25 + 0.75 * speedRatio) * dt;
+      inv.steerAngle = THREE.MathUtils.damp(inv.steerAngle, steerInput * 0.42, 14, dt);
+
+      const fwdX = -Math.sin(inv.heading);
+      const fwdZ = -Math.cos(inv.heading);
+      const stepX = fwdX * inv.speed * dt;
+      const stepZ = fwdZ * inv.speed * dt;
+
+      let curX = inv.group.position.x;
+      let curY = inv.group.position.y;
+      let curZ = inv.group.position.z;
+
+      const candX = THREE.MathUtils.clamp(curX + stepX, WORLD_MIN_XZ + 1.5, WORLD_MAX_XZ - 1.5);
+      if (!this.vehicleHitsWall(inv, candX, curY, curZ, world)) {
+        curX = candX;
+      } else if (!this.vehicleHitsWall(inv, candX, curY + 1.05, curZ, world)) {
+        curX = candX;
+        curY += 1.0;
+      } else {
+        inv.speed *= 0.3;
+      }
+
+      const candZ = THREE.MathUtils.clamp(curZ + stepZ, WORLD_MIN_XZ + 1.5, WORLD_MAX_XZ - 1.5);
+      if (!this.vehicleHitsWall(inv, curX, curY, candZ, world)) {
+        curZ = candZ;
+      } else if (!this.vehicleHitsWall(inv, curX, curY + 1.05, candZ, world)) {
+        curZ = candZ;
+        curY += 1.0;
+      } else {
+        inv.speed *= 0.3;
+      }
+
+      // Gravity + smooth floor follow
+      inv.velY -= 22 * dt;
+      let nextY = curY + inv.velY * dt;
+      const floorY = this.findVehicleFloorY(inv, curX, curY, curZ, world);
+      if (nextY <= floorY) {
+        nextY = floorY;
+        inv.velY = 0;
+        inv.grounded = true;
+      } else {
+        inv.grounded = false;
+      }
+
+      inv.group.position.set(curX, nextY, curZ);
+
+      const bodyTiltPitch = THREE.MathUtils.clamp(-throttle * 0.04, -0.06, 0.06);
+      const bodyTiltRoll = THREE.MathUtils.clamp(steerInput * (inv.speed / 22) * 0.07, -0.1, 0.1);
+      inv.pitchAngle = THREE.MathUtils.damp(inv.pitchAngle, bodyTiltPitch, 10, dt);
+      inv.rollAngle = THREE.MathUtils.damp(inv.rollAngle, bodyTiltRoll, 10, dt);
+      inv.group.rotation.set(inv.pitchAngle, inv.heading, inv.rollAngle);
+
+      // Roll tires & steer front wheels
+      const wheelRotDelta = -inv.speed * dt * 2.1;
+      for (const w of inv.wheelMeshes) {
+        w.rotation.x += wheelRotDelta;
+      }
+      for (const sw of inv.steerWheelMeshes) {
+        sw.rotation.y = inv.steerAngle;
+      }
+    }
+
+    inv.x = Math.round(inv.group.position.x);
+    inv.y = Math.round(inv.group.position.y);
+    inv.z = Math.round(inv.group.position.z);
+    inv.yawDeg = Math.round(THREE.MathUtils.radToDeg(inv.heading));
+  }
+
   public collidesWithCapsule(
     px: number,
     py: number,
     pz: number,
     radius = 0.28,
-    height = 1.75
+    height = 1.75,
+    ignoreInventionId?: string
   ): boolean {
     if (this.items.length === 0) return false;
     const pMinX = px - radius;
@@ -249,6 +773,7 @@ export class InventionManager {
     const pMaxZ = pz + radius;
 
     for (const inv of this.items) {
+      if (ignoreInventionId && inv.id === ignoreInventionId) continue;
       for (const box of inv.colliders) {
         if (
           pMaxX > box.minX &&
@@ -270,7 +795,8 @@ export class InventionManager {
     minY: number,
     maxY: number,
     pz: number,
-    radius = 0.28
+    radius = 0.28,
+    ignoreInventionId?: string
   ): number | null {
     if (this.items.length === 0) return null;
     let best: number | null = null;
@@ -280,6 +806,7 @@ export class InventionManager {
     const pMaxZ = pz + radius;
 
     for (const inv of this.items) {
+      if (ignoreInventionId && inv.id === ignoreInventionId) continue;
       for (const box of inv.colliders) {
         if (
           pMaxX > box.minX &&
@@ -310,13 +837,20 @@ export class InventionManager {
     return removed;
   }
 
-  public update(dt: number, elapsed: number) {
+  public update(dt: number, elapsed: number, ridingInventionId?: string | null) {
     for (const inv of this.items) {
+      const beingRidden = ridingInventionId === inv.id;
       for (const anim of inv.animatedParts) {
-        if (anim.spinY) {
+        if (anim.spinX && !beingRidden) {
+          anim.mesh.rotation.x += anim.spinX * dt;
+        }
+        if (anim.spinY && (!beingRidden || inv.vehicleType === 'helicopter')) {
           anim.mesh.rotation.y += anim.spinY * dt;
         }
-        if (anim.bobY) {
+        if (anim.spinZ && (!beingRidden || inv.vehicleType === 'plane')) {
+          anim.mesh.rotation.z += anim.spinZ * dt;
+        }
+        if (anim.bobY && !beingRidden) {
           anim.mesh.position.y = anim.baseY + Math.sin(elapsed * 2.4) * anim.bobY;
         }
       }
@@ -327,15 +861,71 @@ export class InventionManager {
     if (this.items.length === 0) return '';
     return this.items
       .slice(-8)
-      .map((i) => `${i.name}@(${i.x},${i.y},${i.z})`)
+      .map((i) => {
+        const tag =
+          i.vehicleType !== 'none'
+            ? `[${i.vehicleType}]`
+            : i.deviceKind !== 'none'
+            ? `[${i.deviceKind}]`
+            : '';
+        return `${i.name}${tag}@(${i.x},${i.y},${i.z})`;
+      })
       .join(', ');
+  }
+
+  public exportAll(): Array<{
+    name: string;
+    x: number;
+    z: number;
+    yawDeg?: number;
+    vehicleType?: InventionVehicleType;
+    deviceKind?: InventionDeviceKind;
+    screenText?: string;
+    parts: InventionPart[];
+  }> {
+    return this.items.map((item) => ({
+      name: item.name,
+      x: item.x,
+      z: item.z,
+      yawDeg: item.yawDeg,
+      ...(item.vehicleType !== 'none' ? { vehicleType: item.vehicleType } : {}),
+      ...(item.deviceKind !== 'none' ? { deviceKind: item.deviceKind } : {}),
+      ...(item.screenText ? { screenText: item.screenText } : {}),
+      parts: item.parts.map((p) => ({ ...p })),
+    }));
+  }
+
+  public importAll(
+    list: Array<{
+      name: string;
+      x: number;
+      z: number;
+      yawDeg?: number;
+      vehicleType?: InventionVehicleType;
+      deviceKind?: InventionDeviceKind;
+      screenText?: string;
+      parts: InventionPart[];
+    }>,
+    world: VoxelWorld
+  ) {
+    this.clearAll();
+    for (const item of list) {
+      if (!item || !Array.isArray(item.parts) || item.parts.length === 0) continue;
+      this.spawnInvention(item, world);
+    }
   }
 
   private disposeInvention(inv: ActiveInvention) {
     this.root.remove(inv.group);
+    if (inv.screenHandle) {
+      inv.screenHandle.texture.dispose();
+    }
     inv.group.traverse((obj) => {
       if ((obj as THREE.Mesh).isMesh) {
         const m = obj as THREE.Mesh;
+        if (m.userData.ownsGeometry) {
+          m.geometry?.dispose();
+        }
         if (Array.isArray(m.material)) {
           m.material.forEach((mat) => mat.dispose());
         } else {

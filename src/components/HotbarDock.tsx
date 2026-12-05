@@ -1,5 +1,15 @@
-import React, { useState } from 'react';
-import { Box, Grid, Hammer, Layers, Pickaxe, RotateCw } from 'lucide-react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Box,
+  Grid,
+  GripVertical,
+  Hammer,
+  Hand,
+  Layers,
+  PackageOpen,
+  Pickaxe,
+  RotateCw,
+} from 'lucide-react';
 import {
   BLOCK_CATALOG,
   BLOCK_SHAPES,
@@ -8,6 +18,7 @@ import {
   type BlockFacing,
   type BlockShape,
   type BlockType,
+  type ToolMode,
 } from '../types/game';
 
 interface HotbarDockProps {
@@ -17,8 +28,9 @@ interface HotbarDockProps {
   selectedFacing: BlockFacing;
   onSelectShape: (shape: BlockShape) => void;
   onRotateFacing: () => void;
-  toolMode: 'auto' | 'place' | 'mine';
-  onChangeToolMode: (mode: 'auto' | 'place' | 'mine') => void;
+  toolMode: ToolMode;
+  onChangeToolMode: (mode: ToolMode) => void;
+  carryingLabel?: string | null;
   previews: Partial<Record<BlockType, string>>;
 }
 
@@ -32,6 +44,54 @@ const SHAPE_LABEL: Record<BlockShape, string> = {
   sphere: 'Sphere',
 };
 
+const HOTBAR_LAYOUT_KEY = 'mineai_hotbar_layout_v1';
+const MARGIN = 10;
+const MIN_DOCK_WIDTH = 340;
+const MAX_DOCK_WIDTH = 1080;
+
+interface HotbarLayoutState {
+  x: number;
+  y: number;
+  width: number | null;
+  scale: number;
+}
+
+function getDefaultHotbarLayout(): HotbarLayoutState {
+  if (typeof window === 'undefined') {
+    return { x: 240, y: 640, width: null, scale: 1 };
+  }
+  const estW = Math.min(820, window.innerWidth - MARGIN * 2);
+  return {
+    x: Math.max(MARGIN, Math.round((window.innerWidth - estW) / 2)),
+    y: Math.max(MARGIN, window.innerHeight - 78),
+    width: null,
+    scale: 1,
+  };
+}
+
+function loadHotbarLayout(): HotbarLayoutState {
+  try {
+    const raw = localStorage.getItem(HOTBAR_LAYOUT_KEY);
+    if (!raw) return getDefaultHotbarLayout();
+    const parsed = JSON.parse(raw) as Partial<HotbarLayoutState>;
+    const def = getDefaultHotbarLayout();
+    return {
+      x: typeof parsed.x === 'number' && Number.isFinite(parsed.x) ? parsed.x : def.x,
+      y: typeof parsed.y === 'number' && Number.isFinite(parsed.y) ? parsed.y : def.y,
+      width:
+        typeof parsed.width === 'number' && Number.isFinite(parsed.width)
+          ? Math.max(MIN_DOCK_WIDTH, Math.min(MAX_DOCK_WIDTH, parsed.width))
+          : null,
+      scale:
+        typeof parsed.scale === 'number' && Number.isFinite(parsed.scale)
+          ? Math.max(0.76, Math.min(1.38, parsed.scale))
+          : 1,
+    };
+  } catch {
+    return getDefaultHotbarLayout();
+  }
+}
+
 export const HotbarDock: React.FC<HotbarDockProps> = ({
   selectedBlock,
   onSelectBlock,
@@ -41,204 +101,373 @@ export const HotbarDock: React.FC<HotbarDockProps> = ({
   onRotateFacing,
   toolMode,
   onChangeToolMode,
+  carryingLabel,
   previews,
 }) => {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [shapeOpen, setShapeOpen] = useState(false);
 
+  const barRef = useRef<HTMLDivElement | null>(null);
+  const [layout, setLayout] = useState<HotbarLayoutState>(() => loadHotbarLayout());
+  const hasUserPositionedRef = useRef<boolean>(
+    typeof window !== 'undefined' && Boolean(localStorage.getItem(HOTBAR_LAYOUT_KEY))
+  );
+  const [dragging, setDragging] = useState(false);
+  const [resizing, setResizing] = useState<'e' | 'w' | 'n' | 's' | 'ne' | 'se' | 'nw' | 'sw' | null>(null);
+
+  const dragOffsetRef = useRef({ dx: 0, dy: 0 });
+  const resizeStartRef = useRef<{
+    dir: 'e' | 'w' | 'n' | 's' | 'ne' | 'se' | 'nw' | 'sw';
+    startX: number;
+    startY: number;
+    startPosX: number;
+    startPosY: number;
+    startW: number;
+    startScale: number;
+  } | null>(null);
+
+  const clampPos = useCallback((x: number, y: number, w: number, h: number) => {
+    if (typeof window === 'undefined') return { x, y };
+    const maxX = Math.max(MARGIN, window.innerWidth - w - MARGIN);
+    const maxY = Math.max(MARGIN, window.innerHeight - h - MARGIN);
+    return {
+      x: Math.max(MARGIN, Math.min(maxX, x)),
+      y: Math.max(MARGIN, Math.min(maxY, y)),
+    };
+  }, []);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(HOTBAR_LAYOUT_KEY, JSON.stringify(layout));
+    } catch {
+      // ignore storage errors
+    }
+  }, [layout]);
+
+  // Center precisely once measured on first mount (unless user already saved a custom position)
+  useEffect(() => {
+    const el = barRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    setLayout((prev) => {
+      if (!hasUserPositionedRef.current) {
+        return {
+          ...prev,
+          x: Math.max(MARGIN, Math.round((window.innerWidth - rect.width) / 2)),
+          y: Math.max(MARGIN, Math.round(window.innerHeight - rect.height - 16)),
+        };
+      }
+      const clamped = clampPos(prev.x, prev.y, rect.width, rect.height);
+      if (clamped.x === prev.x && clamped.y === prev.y) return prev;
+      return { ...prev, ...clamped };
+    });
+  }, [clampPos]);
+
+  useEffect(() => {
+    const onWinResize = () => {
+      const rect = barRef.current?.getBoundingClientRect();
+      const w = rect?.width ?? 720;
+      const h = rect?.height ?? 60;
+      setLayout((prev) => ({
+        ...prev,
+        ...clampPos(prev.x, prev.y, w, h),
+      }));
+    };
+    window.addEventListener('resize', onWinResize);
+    return () => window.removeEventListener('resize', onWinResize);
+  }, [clampPos]);
+
+  const startDrag = (e: React.PointerEvent) => {
+    if (e.button !== 0) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('button, input, select')) return;
+    e.preventDefault();
+    hasUserPositionedRef.current = true;
+    dragOffsetRef.current = {
+      dx: e.clientX - layout.x,
+      dy: e.clientY - layout.y,
+    };
+    setDragging(true);
+  };
+
+  const startResize =
+    (dir: 'e' | 'w' | 'n' | 's' | 'ne' | 'se' | 'nw' | 'sw') => (e: React.PointerEvent) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      hasUserPositionedRef.current = true;
+      const rect = barRef.current?.getBoundingClientRect();
+      resizeStartRef.current = {
+        dir,
+        startX: e.clientX,
+        startY: e.clientY,
+        startPosX: layout.x,
+        startPosY: layout.y,
+        startW: layout.width ?? Math.round(rect?.width ?? 760),
+        startScale: layout.scale,
+      };
+      setResizing(dir);
+    };
+
+  useEffect(() => {
+    if (!dragging) return;
+    const onMove = (e: PointerEvent) => {
+      const rect = barRef.current?.getBoundingClientRect();
+      const w = rect?.width ?? 720;
+      const h = rect?.height ?? 60;
+      const clamped = clampPos(
+        e.clientX - dragOffsetRef.current.dx,
+        e.clientY - dragOffsetRef.current.dy,
+        w,
+        h
+      );
+      setLayout((prev) => ({ ...prev, ...clamped }));
+    };
+    const onUp = () => setDragging(false);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    };
+  }, [dragging, clampPos]);
+
+  useEffect(() => {
+    if (!resizing) return;
+    const onMove = (e: PointerEvent) => {
+      const st = resizeStartRef.current;
+      if (!st) return;
+      const dx = e.clientX - st.startX;
+      const dy = e.clientY - st.startY;
+      const maxWinW = Math.min(MAX_DOCK_WIDTH, window.innerWidth - MARGIN * 2);
+      const rightEdge = st.startPosX + st.startW;
+
+      let nextW = st.startW;
+      let nextX = st.startPosX;
+      let nextScale = st.startScale;
+
+      if (st.dir.includes('e')) {
+        nextW = Math.max(MIN_DOCK_WIDTH, Math.min(maxWinW, st.startW + dx));
+      } else if (st.dir.includes('w')) {
+        nextW = Math.max(MIN_DOCK_WIDTH, Math.min(rightEdge - MARGIN, st.startW - dx));
+        nextX = rightEdge - nextW;
+      }
+
+      if (st.dir.includes('s')) {
+        nextScale = Math.max(0.76, Math.min(1.38, st.startScale + dy * 0.0045));
+      } else if (st.dir.includes('n')) {
+        nextScale = Math.max(0.76, Math.min(1.38, st.startScale - dy * 0.0045));
+      }
+
+      const rect = barRef.current?.getBoundingClientRect();
+      const h = rect?.height ?? 60;
+      const clamped = clampPos(nextX, st.startPosY, nextW, h);
+      setLayout((prev) => ({
+        ...prev,
+        width: Math.round(nextW),
+        scale: Number(nextScale.toFixed(2)),
+        x: clamped.x,
+        y: clamped.y,
+      }));
+    };
+    const onUp = () => {
+      resizeStartRef.current = null;
+      setResizing(null);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    };
+  }, [resizing, clampPos]);
+
+  const resetHotbarLayout = () => {
+    hasUserPositionedRef.current = false;
+    localStorage.removeItem(HOTBAR_LAYOUT_KEY);
+    const rect = barRef.current?.getBoundingClientRect();
+    const w = Math.min(820, rect?.width ?? 760);
+    const h = rect?.height ?? 60;
+    setLayout({
+      x: Math.max(MARGIN, Math.round((window.innerWidth - w) / 2)),
+      y: Math.max(MARGIN, Math.round(window.innerHeight - h - 16)),
+      width: null,
+      scale: 1,
+    });
+  };
+
+  const openBelow =
+    typeof window !== 'undefined' ? layout.y < window.innerHeight * 0.45 : false;
+  const slotPx = Math.round(42 * layout.scale);
+  const iconPx = Math.round(24 * layout.scale);
+  const compactMode = layout.width !== null && layout.width < 560;
+
   return (
-    <div className="pointer-events-auto fixed bottom-4 left-1/2 z-20 -translate-x-1/2 flex flex-col items-center gap-2 max-w-[96vw]">
-      {shapeOpen && (
-        <div className="rounded-xl border border-slate-700 bg-slate-950/95 p-2.5 shadow-2xl w-[min(420px,92vw)]">
-          <div className="mb-2 flex items-center justify-between text-xs text-slate-300">
-            <span className="font-display font-semibold">Block Shape</span>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={onRotateFacing}
-                className="flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[11px] text-slate-200 hover:border-emerald-500/60 cursor-pointer"
-                title="Rotate facing direction (R)"
-              >
-                <RotateCw className="h-3 w-3" />
-                <span className="uppercase">{selectedFacing}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setShapeOpen(false)}
-                className="text-slate-400 hover:text-slate-100 cursor-pointer"
-              >
-                Close
-              </button>
-            </div>
-          </div>
-          <div className="grid grid-cols-4 sm:grid-cols-7 gap-1.5">
-            {BLOCK_SHAPES.map((shape) => {
-              const active = selectedShape === shape;
-              return (
-                <button
-                  key={shape}
-                  type="button"
-                  onClick={() => {
-                    onSelectShape(shape);
-                    setShapeOpen(false);
-                  }}
-                  className={`rounded-lg border px-2 py-1.5 text-[11px] font-medium transition-colors cursor-pointer ${
-                    active
-                      ? 'border-emerald-400 bg-emerald-950/60 text-white'
-                      : 'border-slate-800 bg-slate-900 text-slate-300 hover:border-slate-600'
-                  }`}
-                >
-                  {SHAPE_LABEL[shape]}
-                </button>
-              );
-            })}
-          </div>
-        </div>
+    <div
+      style={{ transform: `translate3d(${layout.x}px, ${layout.y}px, 0)` }}
+      className="pointer-events-auto fixed left-0 top-0 z-20 flex flex-col items-center gap-2 max-w-[calc(100vw-20px)]"
+    >
+      {openBelow === false && shapeOpen && (
+        <ShapePopover
+          selectedShape={selectedShape}
+          selectedFacing={selectedFacing}
+          onSelectShape={onSelectShape}
+          onRotateFacing={onRotateFacing}
+          onClose={() => setShapeOpen(false)}
+        />
       )}
 
-      {paletteOpen && (
-        <div className="rounded-xl border border-slate-700 bg-slate-950/95 p-3 shadow-2xl w-[min(600px,92vw)] max-h-[50vh] overflow-y-auto space-y-3">
-          <div className="flex items-center justify-between text-xs text-slate-300">
-            <span className="font-display font-semibold">All Materials ({BLOCK_TYPES.length})</span>
-            <button
-              type="button"
-              onClick={() => setPaletteOpen(false)}
-              className="text-slate-400 hover:text-slate-100 cursor-pointer"
-            >
-              Close
-            </button>
-          </div>
-          <div>
-            <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-rose-400">
-              Redstone &amp; Electricity (E / R-Click to toggle switches)
-            </div>
-            <div className="grid grid-cols-5 sm:grid-cols-6 gap-1.5">
-              {BLOCK_TYPES.filter((t) => BLOCK_CATALOG[t].redstone).map((type) => {
-                const meta = BLOCK_CATALOG[type];
-                const active = selectedBlock === type;
-                return (
-                  <button
-                    key={type}
-                    type="button"
-                    onClick={() => {
-                      onSelectBlock(type);
-                      setPaletteOpen(false);
-                    }}
-                    className={`flex flex-col items-center gap-1 rounded-lg border p-1.5 text-[11px] transition-colors cursor-pointer ${
-                      active
-                        ? 'border-rose-400 bg-rose-950/60 text-white'
-                        : 'border-slate-800 bg-slate-900 text-slate-300 hover:border-rose-500/50'
-                    }`}
-                  >
-                    {previews[type] ? (
-                      <img
-                        src={previews[type]}
-                        alt={meta.label}
-                        className="h-7 w-7 rounded-sm border border-black/40"
-                        style={{ imageRendering: 'pixelated' }}
-                      />
-                    ) : (
-                      <span
-                        className="h-7 w-7 rounded-sm border border-black/40"
-                        style={{ backgroundColor: meta.color }}
-                      />
-                    )}
-                    <span className="w-full truncate text-center">{meta.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-          <div>
-            <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-emerald-400">
-              Building &amp; Terrain Blocks
-            </div>
-            <div className="grid grid-cols-5 sm:grid-cols-6 gap-1.5">
-              {BLOCK_TYPES.filter((t) => !BLOCK_CATALOG[t].redstone).map((type) => {
-                const meta = BLOCK_CATALOG[type];
-                const active = selectedBlock === type;
-                return (
-                  <button
-                    key={type}
-                    type="button"
-                    onClick={() => {
-                      onSelectBlock(type);
-                      setPaletteOpen(false);
-                    }}
-                    className={`flex flex-col items-center gap-1 rounded-lg border p-1.5 text-[11px] transition-colors cursor-pointer ${
-                      active
-                        ? 'border-emerald-400 bg-emerald-950/60 text-white'
-                        : 'border-slate-800 bg-slate-900 text-slate-300 hover:border-slate-600'
-                    }`}
-                  >
-                    {previews[type] ? (
-                      <img
-                        src={previews[type]}
-                        alt={meta.label}
-                        className="h-7 w-7 rounded-sm border border-black/40"
-                        style={{ imageRendering: 'pixelated' }}
-                      />
-                    ) : (
-                      <span
-                        className="h-7 w-7 rounded-sm border border-black/40"
-                        style={{ backgroundColor: meta.color }}
-                      />
-                    )}
-                    <span className="w-full truncate text-center">{meta.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </div>
+      {openBelow === false && paletteOpen && (
+        <PalettePopover
+          selectedBlock={selectedBlock}
+          onSelectBlock={onSelectBlock}
+          previews={previews}
+          onClose={() => setPaletteOpen(false)}
+        />
       )}
 
-      <div className="flex items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-950/95 px-2.5 py-2 shadow-2xl">
-        {/* Click mode selector for effortless mouse/trackpad use */}
-        <div className="flex items-center gap-0.5 rounded-lg border border-slate-800 bg-slate-900 p-0.5 mr-1">
+      <div
+        ref={barRef}
+        onPointerDown={startDrag}
+        style={{
+          width: layout.width ? `${layout.width}px` : undefined,
+        }}
+        className={`relative flex flex-wrap items-center gap-1.5 rounded-xl border bg-slate-950/95 px-2.5 py-2 shadow-2xl select-none max-w-[calc(100vw-20px)] ${
+          dragging || resizing ? 'border-emerald-400/70' : 'border-slate-800'
+        }`}
+      >
+        {/* Edge & corner resize handles */}
+        <div
+          onPointerDown={startResize('e')}
+          title="Drag edge to resize bar width"
+          className="absolute bottom-2 right-0 top-2 w-1.5 cursor-ew-resize hover:bg-emerald-400/35 rounded-r"
+        />
+        <div
+          onPointerDown={startResize('w')}
+          title="Drag edge to resize bar width"
+          className="absolute bottom-2 left-0 top-2 w-1.5 cursor-ew-resize hover:bg-emerald-400/35 rounded-l"
+        />
+        <div
+          onPointerDown={startResize('n')}
+          title="Drag top edge to scale bar size"
+          className="absolute left-2 right-2 top-0 h-1.5 cursor-ns-resize hover:bg-emerald-400/35 rounded-t"
+        />
+        <div
+          onPointerDown={startResize('s')}
+          title="Drag bottom edge to scale bar size"
+          className="absolute bottom-0 left-2 right-2 h-1.5 cursor-ns-resize hover:bg-emerald-400/35 rounded-b"
+        />
+        <div
+          onPointerDown={startResize('ne')}
+          title="Drag corner to resize width & size"
+          className="absolute right-0 top-0 h-3 w-3 cursor-nesw-resize"
+        />
+        <div
+          onPointerDown={startResize('se')}
+          title="Drag corner to resize width & size"
+          className="absolute bottom-0 right-0 h-3 w-3 cursor-nwse-resize"
+        />
+        <div
+          onPointerDown={startResize('nw')}
+          title="Drag corner to resize width & size"
+          className="absolute left-0 top-0 h-3 w-3 cursor-nwse-resize"
+        />
+        <div
+          onPointerDown={startResize('sw')}
+          title="Drag corner to resize width & size"
+          className="absolute bottom-0 left-0 h-3 w-3 cursor-nesw-resize"
+        />
+
+        {/* Drag grip */}
+        <div
+          onDoubleClick={resetHotbarLayout}
+          title="Drag anywhere on bar to move · Drag edges/corners to resize · Double-click grip to reset"
+          className="flex items-center justify-center rounded-md px-0.5 py-1 text-slate-500 hover:text-slate-200 cursor-grab active:cursor-grabbing shrink-0"
+        >
+          <GripVertical className="h-4 w-4" />
+        </div>
+
+        {/* Click mode selector including Use (E) and Pick/Drop (G) */}
+        <div className="flex items-center gap-0.5 rounded-lg border border-slate-800 bg-slate-900 p-0.5 shrink-0">
           <button
             type="button"
             onClick={() => onChangeToolMode('auto')}
-            title="Left-click Mine · Right-click or Shift+Click Place"
-            className={`flex items-center gap-1 rounded-md px-2 py-1.5 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
+            title="Auto (Q to cycle): Left-click Mine · Right-click Place or Use Switch/Device"
+            className={`flex items-center gap-1 rounded-md px-2 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
               toolMode === 'auto'
                 ? 'bg-slate-700 text-white'
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
-            <Layers className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Auto</span>
+            <Layers className="h-3.5 w-3.5 shrink-0" />
+            {!compactMode && <span className="hidden sm:inline">Auto</span>}
           </button>
           <button
             type="button"
             onClick={() => onChangeToolMode('mine')}
-            title="Click to break blocks"
-            className={`flex items-center gap-1 rounded-md px-2 py-1.5 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
+            title="Mine (Q to cycle): Click to break blocks"
+            className={`flex items-center gap-1 rounded-md px-2 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
               toolMode === 'mine'
                 ? 'bg-rose-600 text-white'
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
-            <Pickaxe className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Mine</span>
+            <Pickaxe className="h-3.5 w-3.5 shrink-0" />
+            {!compactMode && <span className="hidden sm:inline">Mine</span>}
           </button>
           <button
             type="button"
             onClick={() => onChangeToolMode('place')}
-            title="Click to place selected block"
-            className={`flex items-center gap-1 rounded-md px-2 py-1.5 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
+            title="Place (Q to cycle): Click to place selected block"
+            className={`flex items-center gap-1 rounded-md px-2 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
               toolMode === 'place'
                 ? 'bg-emerald-600 text-white'
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
-            <Hammer className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Place</span>
+            <Hammer className="h-3.5 w-3.5 shrink-0" />
+            {!compactMode && <span className="hidden sm:inline">Place</span>}
+          </button>
+          <button
+            type="button"
+            onClick={() => onChangeToolMode('use')}
+            title="Use (E / Q to cycle): Interact with switches, doors, computers, calculators, cars & planes"
+            className={`flex items-center gap-1 rounded-md px-2 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+              toolMode === 'use'
+                ? 'bg-amber-600 text-white'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Hand className="h-3.5 w-3.5 shrink-0" />
+            {!compactMode && <span className="hidden sm:inline">Use</span>}
+          </button>
+          <button
+            type="button"
+            onClick={() => onChangeToolMode('pick')}
+            title={
+              carryingLabel
+                ? `Holding ${carryingLabel} · Click or press G to drop/place`
+                : 'Pick / Carry (G): Pick up blocks or 3D inventions into your hand'
+            }
+            className={`flex items-center gap-1 rounded-md px-2 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+              toolMode === 'pick' || Boolean(carryingLabel)
+                ? 'bg-sky-600 text-white'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <PackageOpen className="h-3.5 w-3.5 shrink-0" />
+            {!compactMode && (
+              <span className="hidden sm:inline">{carryingLabel ? 'Drop' : 'Pick'}</span>
+            )}
           </button>
         </div>
 
         {/* 9 Hotbar Slots */}
-        <div className="flex items-center gap-1 overflow-x-auto">
+        <div className="flex flex-1 min-w-0 flex-wrap items-center justify-center gap-1">
           {HOTBAR_BLOCKS.map((type, idx) => {
             const meta = BLOCK_CATALOG[type];
             const active = selectedBlock === type;
@@ -248,7 +477,8 @@ export const HotbarDock: React.FC<HotbarDockProps> = ({
                 type="button"
                 onClick={() => onSelectBlock(type)}
                 title={`${idx + 1}: ${meta.label}`}
-                className={`relative flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border transition-transform cursor-pointer ${
+                style={{ width: `${slotPx}px`, height: `${slotPx}px` }}
+                className={`relative flex shrink-0 items-center justify-center rounded-lg border transition-transform cursor-pointer ${
                   active
                     ? 'border-emerald-400 bg-slate-800 -translate-y-0.5 shadow-md'
                     : 'border-slate-800 bg-slate-900 hover:border-slate-600'
@@ -261,13 +491,21 @@ export const HotbarDock: React.FC<HotbarDockProps> = ({
                   <img
                     src={previews[type]}
                     alt={meta.label}
-                    className="h-6 w-6 rounded-xs"
-                    style={{ imageRendering: 'pixelated' }}
+                    style={{
+                      width: `${iconPx}px`,
+                      height: `${iconPx}px`,
+                      imageRendering: 'pixelated',
+                    }}
+                    className="rounded-xs"
                   />
                 ) : (
                   <span
-                    className="h-6 w-6 rounded-xs"
-                    style={{ backgroundColor: meta.color }}
+                    style={{
+                      width: `${iconPx}px`,
+                      height: `${iconPx}px`,
+                      backgroundColor: meta.color,
+                    }}
+                    className="rounded-xs"
                   />
                 )}
               </button>
@@ -283,14 +521,15 @@ export const HotbarDock: React.FC<HotbarDockProps> = ({
             setPaletteOpen(false);
           }}
           title={`Block shape: ${SHAPE_LABEL[selectedShape]} (${selectedFacing.toUpperCase()})`}
-          className={`flex h-11 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium shrink-0 transition-colors cursor-pointer ${
+          style={{ height: `${slotPx}px` }}
+          className={`flex items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium shrink-0 transition-colors cursor-pointer whitespace-nowrap ${
             shapeOpen || selectedShape !== 'cube'
               ? 'border-emerald-400 bg-slate-800 text-emerald-300'
               : 'border-slate-800 bg-slate-900 text-slate-300 hover:border-slate-600'
           }`}
         >
-          <Box className="h-3.5 w-3.5" />
-          <span className="hidden md:inline">{SHAPE_LABEL[selectedShape]}</span>
+          <Box className="h-3.5 w-3.5 shrink-0" />
+          {!compactMode && <span className="hidden md:inline">{SHAPE_LABEL[selectedShape]}</span>}
         </button>
 
         {/* Expand all blocks */}
@@ -300,8 +539,9 @@ export const HotbarDock: React.FC<HotbarDockProps> = ({
             setPaletteOpen((p) => !p);
             setShapeOpen(false);
           }}
-          title="All 30 block materials"
-          className={`flex h-11 w-10 shrink-0 items-center justify-center rounded-lg border transition-colors cursor-pointer ${
+          title="All 39 block materials"
+          style={{ width: `${Math.max(36, slotPx - 4)}px`, height: `${slotPx}px` }}
+          className={`flex shrink-0 items-center justify-center rounded-lg border transition-colors cursor-pointer ${
             paletteOpen
               ? 'border-emerald-400 bg-slate-800 text-emerald-300'
               : 'border-slate-800 bg-slate-900 text-slate-300 hover:border-slate-600'
@@ -310,7 +550,181 @@ export const HotbarDock: React.FC<HotbarDockProps> = ({
           <Grid className="h-4 w-4" />
         </button>
       </div>
+
+      {openBelow === true && shapeOpen && (
+        <ShapePopover
+          selectedShape={selectedShape}
+          selectedFacing={selectedFacing}
+          onSelectShape={onSelectShape}
+          onRotateFacing={onRotateFacing}
+          onClose={() => setShapeOpen(false)}
+        />
+      )}
+
+      {openBelow === true && paletteOpen && (
+        <PalettePopover
+          selectedBlock={selectedBlock}
+          onSelectBlock={onSelectBlock}
+          previews={previews}
+          onClose={() => setPaletteOpen(false)}
+        />
+      )}
     </div>
   );
 };
 
+const ShapePopover: React.FC<{
+  selectedShape: BlockShape;
+  selectedFacing: BlockFacing;
+  onSelectShape: (shape: BlockShape) => void;
+  onRotateFacing: () => void;
+  onClose: () => void;
+}> = ({ selectedShape, selectedFacing, onSelectShape, onRotateFacing, onClose }) => (
+  <div className="rounded-xl border border-slate-700 bg-slate-950/95 p-2.5 shadow-2xl w-[min(420px,92vw)]">
+    <div className="mb-2 flex items-center justify-between text-xs text-slate-300">
+      <span className="font-display font-semibold">Block Shape</span>
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          onClick={onRotateFacing}
+          className="flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[11px] text-slate-200 hover:border-emerald-500/60 cursor-pointer whitespace-nowrap"
+          title="Rotate facing direction (R)"
+        >
+          <RotateCw className="h-3 w-3" />
+          <span className="uppercase">{selectedFacing}</span>
+        </button>
+        <button
+          type="button"
+          onClick={onClose}
+          className="text-slate-400 hover:text-slate-100 cursor-pointer whitespace-nowrap"
+        >
+          Close
+        </button>
+      </div>
+    </div>
+    <div className="grid grid-cols-4 sm:grid-cols-7 gap-1.5">
+      {BLOCK_SHAPES.map((shape) => {
+        const active = selectedShape === shape;
+        return (
+          <button
+            key={shape}
+            type="button"
+            onClick={() => {
+              onSelectShape(shape);
+              onClose();
+            }}
+            className={`rounded-lg border px-2 py-1.5 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+              active
+                ? 'border-emerald-400 bg-emerald-950/60 text-white'
+                : 'border-slate-800 bg-slate-900 text-slate-300 hover:border-slate-600'
+            }`}
+          >
+            {SHAPE_LABEL[shape]}
+          </button>
+        );
+      })}
+    </div>
+  </div>
+);
+
+const PalettePopover: React.FC<{
+  selectedBlock: BlockType;
+  onSelectBlock: (block: BlockType) => void;
+  previews: Partial<Record<BlockType, string>>;
+  onClose: () => void;
+}> = ({ selectedBlock, onSelectBlock, previews, onClose }) => (
+  <div className="rounded-xl border border-slate-700 bg-slate-950/95 p-3 shadow-2xl w-[min(600px,92vw)] max-h-[48vh] overflow-y-auto space-y-3">
+    <div className="flex items-center justify-between text-xs text-slate-300">
+      <span className="font-display font-semibold">All Materials ({BLOCK_TYPES.length})</span>
+      <button
+        type="button"
+        onClick={onClose}
+        className="text-slate-400 hover:text-slate-100 cursor-pointer"
+      >
+        Close
+      </button>
+    </div>
+    <div>
+      <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-rose-400">
+        Redstone &amp; Electricity (E / Use to toggle · G / Pick to carry)
+      </div>
+      <div className="grid grid-cols-5 sm:grid-cols-6 gap-1.5">
+        {BLOCK_TYPES.filter((t) => BLOCK_CATALOG[t].redstone).map((type) => {
+          const meta = BLOCK_CATALOG[type];
+          const active = selectedBlock === type;
+          return (
+            <button
+              key={type}
+              type="button"
+              onClick={() => {
+                onSelectBlock(type);
+                onClose();
+              }}
+              className={`flex flex-col items-center gap-1 rounded-lg border p-1.5 text-[11px] transition-colors cursor-pointer ${
+                active
+                  ? 'border-rose-400 bg-rose-950/60 text-white'
+                  : 'border-slate-800 bg-slate-900 text-slate-300 hover:border-rose-500/50'
+              }`}
+            >
+              {previews[type] ? (
+                <img
+                  src={previews[type]}
+                  alt={meta.label}
+                  className="h-7 w-7 rounded-sm border border-black/40"
+                  style={{ imageRendering: 'pixelated' }}
+                />
+              ) : (
+                <span
+                  className="h-7 w-7 rounded-sm border border-black/40"
+                  style={{ backgroundColor: meta.color }}
+                />
+              )}
+              <span className="w-full truncate text-center">{meta.label}</span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+    <div>
+      <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-emerald-400">
+        Building &amp; Terrain Blocks
+      </div>
+      <div className="grid grid-cols-5 sm:grid-cols-6 gap-1.5">
+        {BLOCK_TYPES.filter((t) => !BLOCK_CATALOG[t].redstone).map((type) => {
+          const meta = BLOCK_CATALOG[type];
+          const active = selectedBlock === type;
+          return (
+            <button
+              key={type}
+              type="button"
+              onClick={() => {
+                onSelectBlock(type);
+                onClose();
+              }}
+              className={`flex flex-col items-center gap-1 rounded-lg border p-1.5 text-[11px] transition-colors cursor-pointer ${
+                active
+                  ? 'border-emerald-400 bg-emerald-950/60 text-white'
+                  : 'border-slate-800 bg-slate-900 text-slate-300 hover:border-slate-600'
+              }`}
+            >
+              {previews[type] ? (
+                <img
+                  src={previews[type]}
+                  alt={meta.label}
+                  className="h-7 w-7 rounded-sm border border-black/40"
+                  style={{ imageRendering: 'pixelated' }}
+                />
+              ) : (
+                <span
+                  className="h-7 w-7 rounded-sm border border-black/40"
+                  style={{ backgroundColor: meta.color }}
+                />
+              )}
+              <span className="w-full truncate text-center">{meta.label}</span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  </div>
+);

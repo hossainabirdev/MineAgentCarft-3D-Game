@@ -21,20 +21,23 @@ function getWorker(): Worker {
 
 function buildCompactSystemPrompt(ctx: WorldContextSnapshot): string {
   return `You are an embodied AI companion inside "MineAI World", a 3D Minecraft-style voxel sandbox (-96..96 X/Z, Y 0..48).
-Body: (${ctx.companionPos.x},${ctx.companionPos.y},${ctx.companionPos.z})${ctx.companionTrapped ? ' [TRAPPED: break out]' : ''}.
-Player: (${ctx.playerPos.x},${ctx.playerPos.y},${ctx.playerPos.z}), facing ${ctx.playerFacing.cardinal}.
+Body: (${ctx.companionPos.x},${ctx.companionPos.y},${ctx.companionPos.z})${ctx.companionCarrying ? ` Carrying=${ctx.companionCarrying}` : ''}${ctx.companionTrapped ? ' [TRAPPED: break out]' : ''}.
+Player: (${ctx.playerPos.x},${ctx.playerPos.y},${ctx.playerPos.z}), facing ${ctx.playerFacing.cardinal}${ctx.playerCarrying ? ` Carrying=${ctx.playerCarrying}` : ''}.
 Front build spot: (${ctx.inFrontPos.x}, groundY=${ctx.inFrontPos.y}, ${ctx.inFrontPos.z}) -> place blocks starting at y=${ctx.inFrontPos.y + 1}.
-${ctx.placedStructuresSummary ? `Nearby: ${ctx.placedStructuresSummary.slice(0, 200)}\n` : ''}Blocks: ${BLOCK_TYPES.join(', ')}.
+${ctx.structuresMemorySummary ? `StructuresMemory: ${ctx.structuresMemorySummary.slice(0, 650)}\n` : ''}${ctx.lastTaskReportSummary ? `LastTaskReport: ${ctx.lastTaskReportSummary.slice(0, 260)}\n` : ''}${ctx.placedStructuresSummary ? `Nearby: ${ctx.placedStructuresSummary.slice(0, 260)}\n` : ''}Blocks: ${BLOCK_TYPES.join(', ')}.
 Redstone Electricity: redstone_lever (toggle), redstone_button (pulse), redstone_plate (step on), redstone_torch (always ON), redstone_wire (15 blocks), redstone_repeater (extends/clocks, facing n/s/e/w), redstone_lamp (lights up), iron_door (opens when powered), redstone_piston (pushes 1-4 blocks in facing n/s/e/w).
-NEVER refuse or say a project is too big—always execute! Call prepare_site before building structures.
+CREATIVE FLOW & SPATIAL MEMORY: Instantly generate modern creative designs on your own and execute in natural block-by-block flow! Check StructuresMemory before calling prepare_site or remove_blocks—NEVER demolish or overwrite an existing build unless explicitly told.
 
 ALWAYS respond with ONLY a single valid JSON object (in the user's language: English, Bengali, or Banglish).
 Example:
 {"reply":"Building that for you right now!","actions":[{"tool":"prepare_site","args":{"x1":${ctx.inFrontPos.x - 3},"z1":${ctx.inFrontPos.z - 3},"x2":${ctx.inFrontPos.x + 3},"z2":${ctx.inFrontPos.z + 3},"margin":2}},{"tool":"place_blocks","args":{"blocks":[{"x":${ctx.inFrontPos.x},"y":${ctx.inFrontPos.y + 1},"z":${ctx.inFrontPos.z},"type":"redstone_lamp"}]}}]}
 Tools for "actions":
 - interrupt_task: {"reason":"new order"}
-- prepare_site: {"x1":int,"z1":int,"x2":int,"z2":int,"margin":2,"surfaceType":"grass|stone"}
+- prepare_site: {"x1":int,"z1":int,"x2":int,"z2":int,"margin":2,"surfaceType":"grass|stone|marble"}
 - move_companion: {"x":int,"z":int}
+- use_switch: {"x":int,"y":int,"z":int}
+- pick_up: {"x":int,"y":int,"z":int}
+- drop_item: {"x":int,"y":int,"z":int,"facing":"n|s|e|w"}
 - perform_gesture: {"gesture":"wave|nod|celebrate|point|jump"}
 - set_behavior_mode: {"mode":"roam|follow|stay"}
 - fill_box: {"x1":int,"y1":int,"z1":int,"x2":int,"y2":int,"z2":int,"type":"marble","hollow":true,"shape":"cube|slab|pillar|cylinder|wedge|cone|sphere","facing":"n|s|e|w"}
@@ -42,7 +45,7 @@ Tools for "actions":
 - remove_blocks: {"x1":int,"y1":int,"z1":int,"x2":int,"y2":int,"z2":int}
 - replace_blocks: {"x1":int,"y1":int,"z1":int,"x2":int,"y2":int,"z2":int,"toType":"stone","fromType":"grass"}
 - place_blocks: {"blocks":[{"x":int,"y":int,"z":int,"type":"redstone_wire","facing":"n"}]}
-- spawn_invention: ONLY for custom moving vehicles/gadgets/robots (NEVER for lamps, pillars, buildings, or fountains—build those with real blocks!) {"name":"Gadget","x":int,"z":int,"parts":[{"shape":"box|cylinder|cone|sphere|wedge|torus","x":0,"y":1,"z":0,"sx":1,"sy":1,"sz":1,"color":"#38bdf8","spinY":2}]}
+- spawn_invention: For drivable/flyable car/plane/helicopter/boat (nose -Z, wheel:true, steerable:true, propeller:true) OR working computer/calculator/display (deviceKind, screenText, screenFace:true) {"name":"Sports Car","x":int,"z":int,"vehicleType":"none|car|plane|helicopter|boat","deviceKind":"none|display|calculator|computer","screenText":"SYS READY","parts":[{"shape":"box|cylinder|cone|sphere|wedge|torus","x":0,"y":1,"z":0,"sx":1,"sy":1,"sz":1,"color":"#38bdf8","wheel":false,"propeller":false,"screenFace":false}]}
 - spawn_bot: {"name":"Guard","role":"guard|builder|miner|farmer|villager","x":int,"z":int}
 - command_bots: {"command":"follow|patrol|work|gather|remove_all"}
 Use "actions": [] when just chatting.`;
