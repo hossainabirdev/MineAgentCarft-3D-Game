@@ -532,10 +532,10 @@ export async function discoverAndFilterModels(
         },
         {
           id: 'gemini-3.1-flash-lite',
-          label: 'Gemini 3.1 Flash Lite (Google · Fast)',
-          shortLabel: 'Gemini 3.1 Lite',
-          tier: 'Tier A+',
-          description: 'Verified fast Google Gemini model with reliable multi-step builds',
+          label: 'Gemini 3.1 Flash Lite (Google · Default Fast)',
+          shortLabel: 'Gemini 3.1 Flash',
+          tier: 'Tier S',
+          description: 'Default fast Google Gemini 3.1 Flash model with reliable vision & multi-step world builds',
         },
         {
           id: 'gemini-4-hydrogen',
@@ -807,6 +807,10 @@ export async function discoverAndFilterModels(
     }
 
     const autoOpt = MODEL_OPTIONS.find((m) => m.id === 'auto')!;
+    const defaultGeminiOpt = MODEL_OPTIONS.find((m) => m.id === 'gemini-3.1-flash-lite');
+    if (!hasGemini && defaultGeminiOpt && !cloudModels.some((m) => m.id === 'gemini-3.1-flash-lite')) {
+      cloudModels.unshift(defaultGeminiOpt);
+    }
     const localOpts = MODEL_OPTIONS.filter((m) => m.group === 'local_hf');
 
     const snapshot: ModelsApiResponse = {

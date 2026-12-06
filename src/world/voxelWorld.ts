@@ -44,17 +44,18 @@ export interface WorldLandmark {
   summary: string;
 }
 
-const MAX_FLORA = 3200;
+const MAX_FLORA = 5800;
 
 function getMaxInstances(type: BlockType, shape: BlockShape): number {
-  if (shape !== 'cube') return 24000;
-  if (type === 'stone') return 115000;
-  if (type === 'grass') return 85000;
-  if (type === 'dirt') return 70000;
-  if (type === 'sand' || type === 'leaves') return 48000;
-  if (type === 'water') return 42000;
-  if (BLOCK_CATALOG[type]?.redstone) return 18000;
-  return 50000;
+  if (shape !== 'cube') return 32000;
+  if (type === 'stone') return 240000;
+  if (type === 'grass') return 185000;
+  if (type === 'dirt') return 145000;
+  if (type === 'sand' || type === 'leaves') return 95000;
+  if (type === 'water') return 90000;
+  if (type === 'slate' || type === 'obsidian' || type === 'terracotta' || type === 'wool_white') return 70000;
+  if (BLOCK_CATALOG[type]?.redstone) return 28000;
+  return 80000;
 }
 
 export function coordKey(x: number, y: number, z: number): string {
@@ -1590,6 +1591,10 @@ export class VoxelWorld {
       { name: 'SW Harbor Cove', x: -64, z: 76, note: 'wooden pier & harbor bay' },
       { name: 'Desert Oasis', x: 68, z: 68, note: 'sand dunes, oasis@(78,68), mesa@(92,38)' },
       { name: 'NW Alpine Foothills', x: -58, z: -52, note: 'highland slopes toward snow peaks@(-85,-85)' },
+      { name: 'NW Glacier Peaks', x: -168, z: -168, note: 'outer frozen ice peaks & diamond spires' },
+      { name: 'NE Redwood Canyon', x: 168, z: -168, note: 'tall ancient redwoods & emerald cliffs' },
+      { name: 'SE Volcanic Caldera', x: 168, z: 168, note: 'basalt badlands & active lava volcano' },
+      { name: 'SW Coral Archipelago', x: -168, z: 168, note: 'turquoise coral sea, islands & lighthouse' },
     ];
     const parts = sectors.map((s) => {
       const sy = this.getSurfaceY(s.x, s.z);
@@ -1764,6 +1769,12 @@ export class VoxelWorld {
         const edgeDist = Math.max(Math.abs(x), Math.abs(z));
         const hash = Math.abs(Math.sin(x * 12.9898 + z * 78.233) * 43758.5453) % 1;
 
+        const isOuterFrontier = edgeDist > 128;
+        const isOuterNW = isOuterFrontier && x <= 0 && z <= 0;
+        const isOuterNE = isOuterFrontier && x > 0 && z <= 0;
+        const isOuterSE = isOuterFrontier && x > 0 && z > 0;
+        const isOuterSW = isOuterFrontier && x <= 0 && z > 0;
+
         const isAlpine = preset === 'alpine' ? distCenter > 26 : preset === 'classic' && x < -42 && z < -36;
         const isDesert = preset === 'desert' ? distCenter > 22 : preset === 'classic' && x > 40 && z > 30;
         const isWoodland = preset === 'classic' && x > 36 && z < -32;
@@ -1772,13 +1783,17 @@ export class VoxelWorld {
         // Winding river through western side into SW harbor cove
         const riverCenterX = -42 + Math.sin(z * 0.055) * 6.5;
         const riverDist = Math.abs(x - riverCenterX);
-        const isRiver = !isAlpine && riverDist < 2.8 && z > -76 && z < 110;
-        const isRiverBank = !isAlpine && !isRiver && riverDist < 4.4 && z > -78 && z < 112;
+        const isRiver = !isOuterFrontier && !isAlpine && riverDist < 2.8 && z > -76 && z < 110;
+        const isRiverBank = !isOuterFrontier && !isAlpine && !isRiver && riverDist < 4.4 && z > -78 && z < 112;
 
-        // Oasis pond in desert + meadow pond + SW harbor bay
+        // Oasis pond in desert + meadow pond + SW harbor bay + outer volcanic crater / coral sea
         const oasisDist = Math.hypot(x - 78, z - 68);
         const meadowPondDist = Math.hypot(x - 36, z - 44);
         const bayDist = Math.hypot(x - -82, z - 82);
+        const volcanoDist = Math.hypot(x - 168, z - 168);
+        const lighthouseIsleDist = Math.hypot(x - -168, z - 168);
+        const coralAtollDist = Math.hypot(x - -152, z - 138);
+
         const isOasisWater = oasisDist < 5.6;
         const isOasisShore = !isOasisWater && oasisDist < 7.8;
         const isMeadowPond = meadowPondDist < 4.5;
@@ -1786,14 +1801,43 @@ export class VoxelWorld {
         const isBayWater = isHarborCove && bayDist < 21;
         const isBayShore = isHarborCove && !isBayWater && bayDist < 25;
 
-        const isWater = isRiver || isOasisWater || isMeadowPond || isBayWater;
+        const isVolcanoCraterLava = isOuterSE && volcanoDist < 8.5;
+        const isCoralSeaWater =
+          isOuterSW &&
+          edgeDist > 134 &&
+          lighthouseIsleDist > 11.5 &&
+          coralAtollDist > 7.5 &&
+          Math.sin(x * 0.09) * Math.cos(z * 0.09) < 0.45;
+
+        const isWater = isRiver || isOasisWater || isMeadowPond || isBayWater || isCoralSeaWater;
         const isShore = isRiverBank || isPondShore || isBayShore;
+
+        if (isVolcanoCraterLava) {
+          this.fillVirtualUndergroundColumn(x, z, WORLD_BASE_SURFACE_Y + 3);
+          this.setBlock(x, WORLD_BASE_SURFACE_Y + 3, z, 'obsidian', false, undefined, 'cube', 'n', false);
+          this.setBlock(x, WORLD_BASE_SURFACE_Y + 4, z, 'lava', false, undefined, 'cube', 'n', false);
+          continue;
+        }
 
         if (isWater) {
           this.fillVirtualUndergroundColumn(x, z, WORLD_WATER_Y - 1);
-          this.setBlock(x, WORLD_WATER_Y - 1, z, 'sand', false, undefined, 'cube', 'n', false);
+          if (isCoralSeaWater && hash > 0.92) {
+            this.setBlock(
+              x,
+              WORLD_WATER_Y - 1,
+              z,
+              hash > 0.96 ? 'coral_ceramic' : 'cyan_ceramic',
+              false,
+              undefined,
+              'cube',
+              'n',
+              false
+            );
+          } else {
+            this.setBlock(x, WORLD_WATER_Y - 1, z, 'sand', false, undefined, 'cube', 'n', false);
+          }
           this.setBlock(x, WORLD_WATER_Y, z, 'water', false, undefined, 'cube', 'n', false);
-          if (hash > 0.9 && !isOasisWater && !isBayWater && this.floraEntries.length < MAX_FLORA) {
+          if (hash > 0.9 && !isOasisWater && !isBayWater && !isCoralSeaWater && this.floraEntries.length < MAX_FLORA) {
             this.floraEntries.push({
               x,
               y: WORLD_WATER_Y + 1,
@@ -1807,16 +1851,30 @@ export class VoxelWorld {
           continue;
         }
 
-        // Base terrain elevation across 257x257 world with generous pre-leveled central flat plain (~60x60)
+        // Base terrain elevation across 417x417 world with original -128..128 terrain untouched/unstretched
         const wave =
           Math.sin(x * 0.075) * Math.cos(z * 0.075) * 2.2 +
           Math.sin((x + z) * 0.04) * 1.6;
         const clearingBlend = THREE.MathUtils.smoothstep(distCenter, 30, 48);
-        const ridge = edgeDist > 115 ? (edgeDist - 115) * 0.85 : 0;
+        const ridge = edgeDist > 192 ? (edgeDist - 192) * 0.85 : 0;
 
         let height = Math.round(WORLD_BASE_SURFACE_Y + wave * clearingBlend + ridge);
 
-        if (isAlpine) {
+        if (isOuterNW) {
+          const glacierBlend = THREE.MathUtils.smoothstep(edgeDist, 128, 152);
+          const spire = Math.abs(Math.sin(x * 0.14) * Math.cos(z * 0.14)) * 11;
+          height = Math.round(height + glacierBlend * (9 + spire));
+        } else if (isOuterNE) {
+          const canyonBlend = THREE.MathUtils.smoothstep(edgeDist, 128, 150);
+          const canyonWave = Math.sin(x * 0.065) * 4.5 + Math.cos(z * 0.085) * 3.5;
+          height = Math.round(WORLD_BASE_SURFACE_Y + 3 + canyonWave * canyonBlend + ridge * 0.6);
+        } else if (isOuterSE) {
+          const rimLift = volcanoDist < 22 ? (22 - volcanoDist) * 0.9 : 0;
+          const basaltBump = Math.sin(x * 0.12) * Math.cos(z * 0.11) * 2.4;
+          height = Math.round(WORLD_BASE_SURFACE_Y + 2 + basaltBump + rimLift + ridge * 0.5);
+        } else if (isOuterSW) {
+          height = lighthouseIsleDist < 11.5 ? WORLD_BASE_SURFACE_Y + 2 : WORLD_BASE_SURFACE_Y;
+        } else if (isAlpine) {
           const mountainFactor =
             THREE.MathUtils.smoothstep(-x, 42, 98) *
             THREE.MathUtils.smoothstep(-z, 36, 94);
@@ -1833,7 +1891,7 @@ export class VoxelWorld {
         if (isShore || isOasisShore) {
           height = WORLD_WATER_Y;
         }
-        height = Math.max(WORLD_WATER_Y, Math.min(WORLD_BASE_SURFACE_Y + 22, height));
+        height = Math.max(WORLD_WATER_Y, Math.min(WORLD_BASE_SURFACE_Y + 30, height));
 
         // 30+ layers deep underground virtualized with zero lag; top 2 visible crust layers materialized upfront
         const crustBottom = Math.max(1, height - 1);
@@ -1841,7 +1899,13 @@ export class VoxelWorld {
 
         for (let y = crustBottom; y <= height; y++) {
           if (y < height) {
-            if (isAlpine && height >= WORLD_BASE_SURFACE_Y + 6) {
+            if (isOuterNW) {
+              this.setBlock(x, y, z, 'stone', false, undefined, 'cube', 'n', false);
+            } else if (isOuterSE) {
+              this.setBlock(x, y, z, volcanoDist < 20 ? 'obsidian' : 'slate', false, undefined, 'cube', 'n', false);
+            } else if (isOuterSW) {
+              this.setBlock(x, y, z, 'sand', false, undefined, 'cube', 'n', false);
+            } else if (isAlpine && height >= WORLD_BASE_SURFACE_Y + 6) {
               this.setBlock(x, y, z, 'stone', false, undefined, 'cube', 'n', false);
             } else if (isDesert && !isOasisShore) {
               this.setBlock(
@@ -1870,7 +1934,32 @@ export class VoxelWorld {
             }
           } else {
             let topType: BlockType = 'grass';
-            if (isAlpine) {
+            if (isOuterNW) {
+              topType =
+                height >= WORLD_BASE_SURFACE_Y + 13 && hash > 0.94
+                  ? 'diamond'
+                  : height >= WORLD_BASE_SURFACE_Y + 9
+                  ? 'sky_ceramic'
+                  : 'wool_white';
+            } else if (isOuterNE) {
+              topType =
+                height >= WORLD_BASE_SURFACE_Y + 7 && hash > 0.95
+                  ? 'emerald'
+                  : height >= WORLD_BASE_SURFACE_Y + 5
+                  ? 'mossy_stone'
+                  : 'grass';
+            } else if (isOuterSE) {
+              topType =
+                volcanoDist < 13
+                  ? 'obsidian'
+                  : volcanoDist < 22
+                  ? 'slate'
+                  : hash > 0.85
+                  ? 'terracotta'
+                  : 'slate';
+            } else if (isOuterSW) {
+              topType = lighthouseIsleDist < 8 ? 'grass' : 'sand';
+            } else if (isAlpine) {
               topType =
                 height >= WORLD_BASE_SURFACE_Y + 9
                   ? 'wool_white'
@@ -1904,7 +1993,29 @@ export class VoxelWorld {
 
         if (!insideMargin || isShore || ridge > 2.4) continue;
 
-        if (isDesert) {
+        if (isOuterSE) {
+          if (volcanoDist >= 10 && volcanoDist < 14 && hash > 0.92) {
+            this.setBlock(x, height + 1, z, 'fire', false, undefined, 'cube', 'n', false);
+          }
+          continue;
+        }
+
+        if (isOuterNW) {
+          if (hash > 0.992 && height >= WORLD_BASE_SURFACE_Y + 10) {
+            this.setBlock(x, height + 1, z, 'sky_ceramic', false, undefined, 'pillar', 'n', false);
+            this.setBlock(x, height + 2, z, 'diamond', false, undefined, 'cone', 'n', false);
+          }
+          continue;
+        }
+
+        if (isOuterSW) {
+          if (lighthouseIsleDist >= 4 && hash > 0.96) {
+            treePositions.push([x, height + 1, z, true]);
+          }
+          continue;
+        }
+
+        if (isDesert && !isOuterNE) {
           if (isOasisShore && hash > 0.9) {
             treePositions.push([x, height + 1, z, true]);
           } else if (!isOasisShore && height <= WORLD_BASE_SURFACE_Y + 2 && hash > 0.993) {
@@ -1914,11 +2025,11 @@ export class VoxelWorld {
           continue;
         }
 
-        if (isAlpine && height >= WORLD_BASE_SURFACE_Y + 7) continue;
+        if (isAlpine && height >= WORLD_BASE_SURFACE_Y + 7 && !isOuterNE) continue;
 
-        const treeThreshold = isWoodland ? 0.95 : 0.976;
+        const treeThreshold = isOuterNE ? 0.955 : isWoodland ? 0.95 : 0.976;
         if (distCenter > 29 && hash > treeThreshold) {
-          treePositions.push([x, height + 1, z, isWoodland && hash > 0.982]);
+          treePositions.push([x, height + 1, z, (isWoodland || isOuterNE) && hash > 0.978]);
         } else if (
           distCenter > 10 &&
           hash > 0.91 &&
@@ -1941,7 +2052,8 @@ export class VoxelWorld {
 
     // Oak & tall canopy trees
     for (const [tx, ty, tz, isTall] of treePositions) {
-      const trunkH = isTall ? 6 : 4 + Math.abs((tx + tz) % 2);
+      const isOuterRedwood = tx > 128 && tz <= 0;
+      const trunkH = isOuterRedwood ? (isTall ? 9 : 7) : isTall ? 6 : 4 + Math.abs((tx + tz) % 2);
       for (let i = 0; i < trunkH; i++) {
         this.setBlock(tx, ty + i, tz, 'oak_log', false, undefined, 'cube', 'n', false);
       }
@@ -2000,6 +2112,24 @@ export class VoxelWorld {
             }
           }
         }
+      }
+
+      // Outer SW Coral Isle Lighthouse (-168, 168)
+      const lhx = -168;
+      const lhz = 168;
+      const lhy = this.getSurfaceY(lhx, lhz);
+      for (let h = 1; h <= 9; h++) {
+        this.setBlock(
+          lhx,
+          lhy + h,
+          lhz,
+          h >= 8 ? 'lantern' : h % 2 === 0 ? 'wool_red' : 'wool_white',
+          false,
+          undefined,
+          h === 9 ? 'cone' : 'cylinder',
+          'n',
+          false
+        );
       }
 
       // Ancient mossy watchtower ruin in NE woodland (64, -56)

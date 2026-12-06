@@ -317,7 +317,7 @@ export const DeviceTerminalModal: React.FC<DeviceTerminalModalProps> = ({
             </div>
 
             <div className="flex flex-wrap gap-1.5">
-              {['status', 'switches on', 'switches off', 'time night', 'time day', 'help'].map(
+              {['status', 'switches on', 'switches off', 'weather', 'time night', 'time day', 'help'].map(
                 (presetCmd) => (
                   <button
                     key={presetCmd}

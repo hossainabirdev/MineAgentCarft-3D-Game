@@ -107,15 +107,15 @@ function renderDeviceScreenCanvas(
   const isCalc = kind === 'calculator';
   const isPc = kind === 'computer';
 
-  ctx.fillStyle = isCalc ? '#0b1914' : isPc ? '#09111e' : '#0f172a';
+  ctx.fillStyle = isCalc ? '#071712' : isPc ? '#060e1a' : '#0b1222';
   ctx.fillRect(0, 0, w, h);
 
   // Subtle grid lines
   ctx.strokeStyle = isCalc
     ? 'rgba(52, 211, 153, 0.09)'
     : isPc
-    ? 'rgba(56, 189, 248, 0.08)'
-    : 'rgba(148, 163, 184, 0.1)';
+    ? 'rgba(56, 189, 248, 0.09)'
+    : 'rgba(245, 158, 11, 0.08)';
   ctx.lineWidth = 1;
   for (let gx = 32; gx < w; gx += 32) {
     ctx.beginPath();
@@ -130,24 +130,44 @@ function renderDeviceScreenCanvas(
     ctx.stroke();
   }
 
+  // Soft CRT scanline stripes
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.018)';
+  for (let sy = 48; sy < h; sy += 6) {
+    ctx.fillRect(0, sy, w, 2);
+  }
+
   // Header bar
   const accent = isCalc ? '#34d399' : isPc ? '#38bdf8' : '#f59e0b';
-  ctx.fillStyle = isCalc ? '#132e24' : isPc ? '#11223a' : '#1e293b';
+  ctx.fillStyle = isCalc ? '#0f2c22' : isPc ? '#0f2036' : '#1b2436';
   ctx.fillRect(0, 0, w, 46);
   ctx.fillStyle = accent;
   ctx.fillRect(0, 44, w, 2);
 
-  ctx.font = 'bold 20px "JetBrains Mono", monospace';
+  ctx.font = 'bold 19px "JetBrains Mono", monospace';
   ctx.fillStyle = accent;
-  ctx.fillText(title.slice(0, 28), 16, 30);
+  ctx.fillText(title.slice(0, 24), 16, 30);
+
+  // Live online badge on header right
+  ctx.fillStyle = isCalc ? '#065f46' : isPc ? '#0c4a6e' : '#78350f';
+  ctx.fillRect(w - 92, 12, 74, 22);
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(w - 92, 12, 74, 22);
+  ctx.beginPath();
+  ctx.arc(w - 78, 23, 4, 0, Math.PI * 2);
+  ctx.fillStyle = '#4ade80';
+  ctx.fill();
+  ctx.font = 'bold 12px "JetBrains Mono", monospace';
+  ctx.fillStyle = '#f8fafc';
+  ctx.fillText('ONLINE', w - 68, 27);
 
   ctx.font = isCalc
     ? 'bold 26px "JetBrains Mono", monospace'
     : '18px "JetBrains Mono", monospace';
-  const safeLines = lines.length > 0 ? lines.slice(-6) : ['READY'];
-  let y = 84;
+  const safeLines = lines.length > 0 ? lines.slice(-7) : ['READY'];
+  let y = 80;
   safeLines.forEach((rawLine, idx) => {
-    const line = String(rawLine).slice(0, 36);
+    const line = String(rawLine).slice(0, 38);
     const isLast = idx === safeLines.length - 1;
     ctx.fillStyle = isLast
       ? isCalc
@@ -155,9 +175,9 @@ function renderDeviceScreenCanvas(
         : '#f8fafc'
       : isCalc
       ? '#6ee7b7'
-      : '#94a3b8';
+      : '#cbd5e1';
     ctx.fillText(line, 18, y);
-    y += isCalc ? 40 : 34;
+    y += isCalc ? 38 : 32;
   });
 
   // Outer bezel frame
@@ -523,6 +543,33 @@ export class InventionManager {
       lines
     );
     texture.needsUpdate = true;
+  }
+
+  public findDevice(targetName?: string, nearX?: number, nearZ?: number): ActiveInvention | null {
+    const devices = this.items.filter((i) => i.deviceKind !== 'none' || Boolean(i.screenHandle));
+    if (devices.length === 0) return null;
+    if (targetName && targetName.trim().length > 0) {
+      const q = targetName.trim().toLowerCase();
+      const exact = devices.find((d) => d.name.toLowerCase() === q);
+      if (exact) return exact;
+      const partial = devices.find(
+        (d) => d.name.toLowerCase().includes(q) || d.deviceKind.toLowerCase().includes(q)
+      );
+      if (partial) return partial;
+    }
+    if (typeof nearX === 'number' && typeof nearZ === 'number') {
+      let best = devices[0];
+      let bestDist = Infinity;
+      for (const d of devices) {
+        const dist = Math.hypot(d.x - nearX, d.z - nearZ);
+        if (dist < bestDist) {
+          bestDist = dist;
+          best = d;
+        }
+      }
+      return best;
+    }
+    return devices[devices.length - 1];
   }
 
   private findVehicleFloorY(

@@ -3,7 +3,7 @@ import { BLOCK_CATALOG, WORLD_MAX_XZ, WORLD_MAX_Y, WORLD_MIN_XZ, type BlockFacin
 import { soundEngine } from './sound';
 import { coordKey, type VoxelEntry, type VoxelWorld } from './voxelWorld';
 
-export type TechTriggerKind = 'ignite_tnt' | 'launch_thruster' | 'toggle_weather';
+export type TechTriggerKind = 'ignite_tnt' | 'ignite_nuke' | 'launch_thruster' | 'toggle_weather';
 
 function facingToVec(facing?: BlockFacing): { dx: number; dz: number } {
   switch (facing) {
@@ -99,10 +99,18 @@ export class RedstoneSystem {
         return entry.powered || this.manualOpenDoors.has(key) ? 'Close Door' : 'Open Door';
       case 'tnt':
         return 'Ignite Bomb / TNT';
+      case 'nuke_core':
+        return 'Arm Nuclear Atom Bomb';
       case 'thruster':
         return 'Launch Rocket / Missile';
       case 'weather_beacon':
         return 'Toggle Rain / Storm';
+      case 'spring_pad':
+        return 'Spring Launch Pad (Step or Power)';
+      case 'fan_rotor':
+        return 'Wind Updraft Fan (Power to Boost)';
+      case 'uranium':
+        return 'Fissile Uranium Core';
       default:
         return null;
     }
@@ -182,6 +190,10 @@ export class RedstoneSystem {
 
     if (entry.type === 'tnt') {
       return 'ignite_tnt';
+    }
+
+    if (entry.type === 'nuke_core') {
+      return 'ignite_nuke';
     }
 
     if (entry.type === 'thruster') {
@@ -412,6 +424,10 @@ export class RedstoneSystem {
         b.type === 'iron_door' ||
         b.type === 'redstone_piston' ||
         b.type === 'tnt' ||
+        b.type === 'nuke_core' ||
+        b.type === 'uranium' ||
+        b.type === 'spring_pad' ||
+        b.type === 'fan_rotor' ||
         b.type === 'thruster' ||
         b.type === 'weather_beacon'
       ) {
@@ -447,6 +463,8 @@ export class RedstoneSystem {
       const prevPowered = Boolean(b.powered);
       if (b.type === 'tnt' && isPowered && !prevPowered) {
         techTriggers.push({ kind: 'ignite_tnt', x: b.x, y: b.y, z: b.z });
+      } else if (b.type === 'nuke_core' && isPowered && !prevPowered) {
+        techTriggers.push({ kind: 'ignite_nuke', x: b.x, y: b.y, z: b.z });
       } else if (b.type === 'thruster' && isPowered && !prevPowered) {
         techTriggers.push({ kind: 'launch_thruster', x: b.x, y: b.y, z: b.z });
       } else if (b.type === 'weather_beacon' && isPowered && !prevPowered) {
@@ -460,6 +478,8 @@ export class RedstoneSystem {
           soundEngine.playClick(isPowered);
         } else if (b.type === 'redstone_lamp' && isPowered && !prevPowered) {
           onSpark?.(b.x, b.y + 0.5, b.z, '#fde047');
+        } else if (b.type === 'nuke_core' && isPowered && !prevPowered) {
+          onSpark?.(b.x, b.y + 0.5, b.z, '#bef264');
         }
       }
     }

@@ -42,13 +42,12 @@ Body: (${ctx.companionPos.x},${ctx.companionPos.y},${ctx.companionPos.z})${ctx.c
 ${ctx.companionPerception ? `CompanionSight: ${ctx.companionPerception}\n` : ''}Player: (${ctx.playerPos.x},${ctx.playerPos.y},${ctx.playerPos.z}), facing ${ctx.playerFacing.cardinal}${ctx.playerCarrying ? ` Carrying=${ctx.playerCarrying}` : ''}.
 Front build spot: (${ctx.inFrontPos.x}, groundY=${ctx.inFrontPos.y}, ${ctx.inFrontPos.z}) -> place blocks starting at y=${ctx.inFrontPos.y + 1}.
 ${aimLine}${ctx.worldRegionAtlas ? `WorldAtlas: ${ctx.worldRegionAtlas}\n` : ''}${ctx.learnedMemorySummary ? `LearnedMemory (ALWAYS honor): ${ctx.learnedMemorySummary}\n` : ''}${ctx.conversationDigest ? `EarlierChatDigest: ${ctx.conversationDigest}\n` : ''}${activeBoundsLine}${ctx.structureBlueprintsSummary ? `StructureBlueprints:\n${ctx.structureBlueprintsSummary.slice(0, 900)}\n` : ''}${ctx.structuresMemorySummary ? `StructuresMemory: ${ctx.structuresMemorySummary.slice(0, 650)}\n` : ''}${ctx.lastTaskReportSummary ? `LastTaskReport: ${ctx.lastTaskReportSummary.slice(0, 260)}\n` : ''}${ctx.activeBotsSummary ? `Bots: ${ctx.activeBotsSummary.slice(0, 500)}\n` : ''}${ctx.placedStructuresSummary ? `Nearby: ${ctx.placedStructuresSummary.slice(0, 260)}\n` : ''}Blocks: ${BLOCK_TYPES.join(', ')}.
-Redstone & Tech Blocks: redstone_lever, redstone_button, redstone_plate, redstone_torch, redstone_wire, redstone_repeater, redstone_lamp, iron_door, redstone_piston, fire (flame), tnt (bomb), thruster (rocket/missile engine), weather_beacon (rain/storm switch). Build rockets vertically with bottom thruster on a cobblestone pad + fuselage + cone tip; build missiles horizontally (longer than tall) with rear thruster + tnt warhead + cone nose; wire switches next to them.
-CAPABILITIES, REAL ARCHITECTURE & SURGICAL EDITS:
-- Build ANY scale (10 blocks to 30,000-100,000+ organized mega-builds) anywhere across the ${WORLD_MIN_XZ}..${WORLD_MAX_XZ} map using WorldAtlas coordinates + prepare_site.
-- REAL ARCHITECTURE & SIZING: Match exact user dimensions if given; otherwise build 3x scale (6-7b ceilings, 2-3w x 3-4h doors, 4-6w gates, panoramic windows). Add plinth bases, corner pillars, gable roofs/domes, balconies, interior partition rooms, wedge/spiral stairs, furniture, & Redstone lighting (add extra lanterns/lamps at night).
-- SURGICAL IN-PLACE EDITS: If modifying a door/window/wall/roof/interior of an existing building in StructureBlueprints or at Crosshair AimTarget ("this"/"here"), edit ONLY those coordinates with remove_blocks/replace_blocks/place_blocks—NEVER call prepare_site or rebuild from scratch!
-- GEOMETRY & LEARNING: Use fill_shape (cylinder, hollow_cylinder, dome, hollow_dome, cone, sphere, hollow_sphere, pyramid, hollow_pyramid, torus, arch, ellipsoid, prism, spiral_stair) and learn_memory for user preferences/places.
-- If ActiveQueue is running, DO NOT call interrupt_task unless told to stop/replace. Never claim "Done!" before placement finishes.
+Redstone, Physics, Chemistry & Decor Blocks: redstone_lever, redstone_button, redstone_plate, redstone_torch, redstone_wire, redstone_repeater, redstone_lamp, iron_door, redstone_piston, ceiling_bulb, led_panel, bookshelf, wood_cabinet, patterned_rug, fire, lava, acid, uranium, tnt, nuke_core (atom bomb), thruster (rocket/missile engine), spring_pad (launch bounce pad), fan_rotor (updraft wind), weather_beacon. Rockets: vertical fuselage + wedge fins + cone nose + bottom thruster over cobblestone pad (add nuke_core/uranium for nuclear impact). Missiles: horizontal fuselage + rear thruster + tnt/nuke_core warhead + cone nose.
+CAPABILITIES, STRICT OBEDIENCE & SURGICAL EDITS:
+- STRICT OBEDIENCE: Do ONLY what the user requested. If asked to cut/chop trees, NEVER flatten ground or call prepare_site—use remove_blocks with "onlyTypes":["oak_log","leaves"] or spawn/command a chop-trees bot!
+- STEP-SAVING LARGE BUILDS: Build across ${WORLD_MIN_XZ}..${WORLD_MAX_XZ} using WorldAtlas + prepare_site (only when building new structures). Add lights/decor (ceiling_bulb, led_panel, bookshelf, patterned_rug).
+- SURGICAL IN-PLACE EDITS: Modify existing structures in StructureBlueprints or Crosshair AimTarget in-place—never rebuild from scratch.
+- SELF-USE & GEOMETRY: Use fill_shape, use_switch, use_device (operate computers/displays/calculators), and learn_memory.
 
 ALWAYS respond with ONLY a single valid JSON object (in the user's language: English, Bengali, or Banglish).
 Example:
@@ -57,15 +56,16 @@ Tools for "actions":
 - interrupt_task: {"reason":"new order"}
 - learn_memory: {"fact":"concise rule or named place","category":"preference|style|correction|location"}
 - prepare_site: {"x1":int,"z1":int,"x2":int,"z2":int,"margin":2,"surfaceType":"grass|stone|marble"}
-- move_companion: {"x":int,"z":int}
+- move_companion: {"x":int,"y":int,"z":int}
 - use_switch: {"x":int,"y":int,"z":int}
+- use_device: {"targetName":"optional","command":"status|switches on|switches off|weather rain|nuke|time night","screenText":"optional screen text"}
 - pick_up: {"x":int,"y":int,"z":int}
 - drop_item: {"x":int,"y":int,"z":int,"facing":"n|s|e|w"}
 - perform_gesture: {"gesture":"wave|nod|celebrate|point|jump"}
 - set_behavior_mode: {"mode":"roam|follow|stay"}
 - fill_box: {"x1":int,"y1":int,"z1":int,"x2":int,"y2":int,"z2":int,"type":"white_concrete","hollow":true,"shape":"cube|slab|pillar|cylinder|wedge|cone|sphere","facing":"n|s|e|w"}
 - fill_shape: {"cx":int,"cy":int,"cz":int,"radius":5,"height":8,"type":"stone","shape":"cylinder|hollow_cylinder|dome|hollow_dome|cone|sphere|hollow_sphere|pyramid|hollow_pyramid|torus|arch|ellipsoid|prism|spiral_stair","hollow":false,"axis":"y","facing":"n|s|e|w"}
-- remove_blocks: {"x1":int,"y1":int,"z1":int,"x2":int,"y2":int,"z2":int}
+- remove_blocks: {"x1":int,"y1":int,"z1":int,"x2":int,"y2":int,"z2":int,"onlyTypes":["oak_log","leaves"]}
 - replace_blocks: {"x1":int,"y1":int,"z1":int,"x2":int,"y2":int,"z2":int,"toType":"stone","fromType":"grass"}
 - place_blocks: {"blocks":[{"x":int,"y":int,"z":int,"type":"redstone_wire","facing":"n"}]}
 - spawn_invention: {"name":"Sports Car","x":int,"z":int,"vehicleType":"none|car|plane|helicopter|boat","deviceKind":"none|display|calculator|computer","screenText":"SYS READY","parts":[{"shape":"box|cylinder|cone|sphere|wedge|torus","x":0,"y":1,"z":0,"sx":1,"sy":1,"sz":1,"color":"#38bdf8","wheel":false,"propeller":false,"screenFace":false}]}

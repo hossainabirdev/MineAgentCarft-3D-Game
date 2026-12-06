@@ -16,6 +16,10 @@ const KNOWN_SECTORS: Array<{ name: string; x: number; z: number; color: string }
   { name: 'Desert Oasis', x: 68, z: 68, color: '#fbbf24' },
   { name: 'SW Harbor', x: -64, z: 76, color: '#60a5fa' },
   { name: 'Alpine Peaks', x: -58, z: -52, color: '#cbd5e1' },
+  { name: 'NW Glacier', x: -168, z: -168, color: '#7dd3fc' },
+  { name: 'NE Redwoods', x: 168, z: -85, color: '#10b981' },
+  { name: 'SE Volcanic', x: 168, z: 168, color: '#f97316' },
+  { name: 'SW Coral Isles', x: -168, z: 168, color: '#f472b6' },
 ];
 
 function toPercent(coord: number): number {
@@ -80,7 +84,7 @@ export const WorldRadar: React.FC<WorldRadarProps> = ({
         </div>
       </div>
 
-      {/* Top-down clickable map (-128..128) */}
+      {/* Top-down clickable map (WORLD_MIN_XZ..WORLD_MAX_XZ) */}
       <div
         onClick={handleMapClick}
         title="Click anywhere on the radar to teleport there"

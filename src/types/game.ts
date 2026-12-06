@@ -70,6 +70,19 @@ export const BLOCK_TYPES = [
   'tnt',
   'thruster',
   'weather_beacon',
+  // Lights & room decoration materials
+  'ceiling_bulb',
+  'led_panel',
+  'bookshelf',
+  'wood_cabinet',
+  'patterned_rug',
+  // Physics, chemistry & nuclear engineering blocks
+  'lava',
+  'acid',
+  'uranium',
+  'nuke_core',
+  'spring_pad',
+  'fan_rotor',
 ] as const;
 
 export type BlockType = (typeof BLOCK_TYPES)[number];
@@ -110,7 +123,11 @@ export const REDSTONE_BLOCKS: BlockType[] = [
   'redstone_piston',
   'iron_door',
   'tnt',
+  'nuke_core',
+  'uranium',
   'thruster',
+  'spring_pad',
+  'fan_rotor',
   'weather_beacon',
 ];
 
@@ -198,13 +215,24 @@ export const BLOCK_CATALOG: Record<BlockType, BlockMeta> = {
   tnt: { id: 'tnt', label: 'Bomb / TNT', color: '#dc2626', solid: true, redstone: true, category: 'redstone' },
   thruster: { id: 'thruster', label: 'Rocket Thruster', color: '#f59e0b', emissive: true, solid: true, redstone: true, category: 'redstone' },
   weather_beacon: { id: 'weather_beacon', label: 'Weather Beacon', color: '#38bdf8', emissive: true, solid: true, redstone: true, category: 'redstone' },
+  ceiling_bulb: { id: 'ceiling_bulb', label: 'Ceiling Bulb', color: '#fef08a', emissive: true, solid: true, category: 'glow' },
+  led_panel: { id: 'led_panel', label: 'LED Panel', color: '#e0f2fe', emissive: true, solid: true, category: 'glow' },
+  bookshelf: { id: 'bookshelf', label: 'Bookshelf', color: '#8b5a2b', solid: true, category: 'architecture' },
+  wood_cabinet: { id: 'wood_cabinet', label: 'Wood Cabinet', color: '#784c27', solid: true, category: 'architecture' },
+  patterned_rug: { id: 'patterned_rug', label: 'Patterned Rug', color: '#b91c1c', solid: true, category: 'color' },
+  lava: { id: 'lava', label: 'Molten Lava', color: '#f97316', emissive: true, solid: false, category: 'glow' },
+  acid: { id: 'acid', label: 'Chemical Acid', color: '#84cc16', emissive: true, transparent: true, solid: false, category: 'glow' },
+  uranium: { id: 'uranium', label: 'Uranium Core', color: '#4ade80', emissive: true, solid: true, redstone: true, category: 'redstone' },
+  nuke_core: { id: 'nuke_core', label: 'Atom Bomb Core', color: '#facc15', emissive: true, solid: true, redstone: true, category: 'redstone' },
+  spring_pad: { id: 'spring_pad', label: 'Spring Launchpad', color: '#38bdf8', solid: true, redstone: true, category: 'redstone' },
+  fan_rotor: { id: 'fan_rotor', label: 'Updraft Fan', color: '#94a3b8', solid: true, redstone: true, category: 'redstone' },
 };
 
-export const WORLD_MIN_XZ = -128;
-export const WORLD_MAX_XZ = 128;
+export const WORLD_MIN_XZ = -208;
+export const WORLD_MAX_XZ = 208;
 export const WORLD_WATER_Y = 32;
 export const WORLD_BASE_SURFACE_Y = 33;
-export const WORLD_MAX_Y = 96;
+export const WORLD_MAX_Y = 112;
 
 export interface BlockPlacement {
   x: number;
@@ -429,7 +457,7 @@ export interface InventionPart {
 }
 
 export type CompanionAction =
-  | { kind: 'move'; x: number; z: number; reason?: string }
+  | { kind: 'move'; x: number; y?: number; z: number; reason?: string }
   | { kind: 'place_blocks'; blocks: BlockPlacement[]; instant?: boolean; description?: string }
   | {
       kind: 'fill_box';
@@ -467,6 +495,7 @@ export type CompanionAction =
       x2: number;
       y2: number;
       z2: number;
+      onlyTypes?: BlockType[];
       instant?: boolean;
       description?: string;
     }
@@ -545,6 +574,15 @@ export type CompanionAction =
       x: number;
       y: number;
       z: number;
+      description?: string;
+    }
+  | {
+      kind: 'use_device';
+      targetName?: string;
+      x?: number;
+      z?: number;
+      command?: string;
+      screenText?: string;
       description?: string;
     }
   | {
@@ -728,11 +766,11 @@ export const MODEL_OPTIONS: ModelOption[] = [
   },
   {
     id: 'gemini-3.1-flash-lite',
-    label: 'Gemini 3.1 Flash Lite (Google · Fast)',
-    shortLabel: 'Gemini 3.1 Lite',
-    tier: 'Tier A+',
+    label: 'Gemini 3.1 Flash Lite (Google · Default Fast)',
+    shortLabel: 'Gemini 3.1 Flash',
+    tier: 'Tier S',
     group: 'api_cloud',
-    description: 'Verified fast Google Gemini model with reliable multi-step builds',
+    description: 'Default fast Google Gemini 3.1 Flash model with reliable vision & multi-step world builds',
   },
   {
     id: 'gemini-4-hydrogen',

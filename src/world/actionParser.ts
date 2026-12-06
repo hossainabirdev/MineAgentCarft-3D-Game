@@ -99,11 +99,13 @@ export function parseFunctionCallToActions(
     case 'move_companion':
     case 'move': {
       const x = clampInt(args.x, WORLD_MIN_XZ, WORLD_MAX_XZ, 0);
+      const y =
+        args.y !== undefined ? clampInt(args.y, 1, WORLD_MAX_Y - 1, WORLD_BASE_SURFACE_Y + 1) : undefined;
       const z = clampInt(args.z, WORLD_MIN_XZ, WORLD_MAX_XZ, 0);
       const reason = typeof args.reason === 'string' ? args.reason : undefined;
       return {
-        actions: [{ kind: 'move', x, z, reason }],
-        summary: `Queued walk to (${x}, ${z})`,
+        actions: [{ kind: 'move', x, ...(y !== undefined ? { y } : {}), z, reason }],
+        summary: y !== undefined ? `Queued move to (${x}, ${y}, ${z})` : `Queued walk to (${x}, ${z})`,
       };
     }
 
@@ -266,11 +268,30 @@ export function parseFunctionCallToActions(
       }
 
       const instant = Boolean(args.instant);
+      const onlyTypesRaw = Array.isArray(args.onlyTypes) ? args.onlyTypes : undefined;
+      const onlyTypes = onlyTypesRaw
+        ? onlyTypesRaw.filter(
+            (t): t is BlockType => typeof t === 'string' && (BLOCK_TYPES as readonly string[]).includes(t)
+          )
+        : undefined;
       const description =
         typeof args.description === 'string' ? args.description : undefined;
       return {
-        actions: [{ kind: 'remove_blocks', x1, y1, z1, x2, y2, z2, ...(instant ? { instant: true } : {}), description }],
-        summary: `Cleared blocks in (${x1},${y1},${z1}) to (${x2},${y2},${z2})`,
+        actions: [
+          {
+            kind: 'remove_blocks',
+            x1,
+            y1,
+            z1,
+            x2,
+            y2,
+            z2,
+            ...(onlyTypes && onlyTypes.length > 0 ? { onlyTypes } : {}),
+            ...(instant ? { instant: true } : {}),
+            description,
+          },
+        ],
+        summary: `Cleared ${onlyTypes && onlyTypes.length > 0 ? onlyTypes.join(',') : 'blocks'} in (${x1},${y1},${z1}) to (${x2},${y2},${z2})`,
       };
     }
 
@@ -546,6 +567,33 @@ export function parseFunctionCallToActions(
       return {
         actions: [{ kind: 'use_switch', x, y, z, description }],
         summary: `Interacted with block at (${x}, ${y}, ${z})`,
+      };
+    }
+
+    case 'use_device':
+    case 'operate_device':
+    case 'update_display':
+    case 'run_computer': {
+      const targetName =
+        typeof args.targetName === 'string' && args.targetName.trim()
+          ? args.targetName.trim().slice(0, 40)
+          : undefined;
+      const x =
+        args.x !== undefined ? clampInt(args.x, WORLD_MIN_XZ, WORLD_MAX_XZ, 0) : undefined;
+      const z =
+        args.z !== undefined ? clampInt(args.z, WORLD_MIN_XZ, WORLD_MAX_XZ, 0) : undefined;
+      const command =
+        typeof args.command === 'string' && args.command.trim()
+          ? args.command.trim().slice(0, 120)
+          : undefined;
+      const screenText =
+        typeof args.screenText === 'string' && args.screenText.trim()
+          ? args.screenText.trim().slice(0, 240)
+          : undefined;
+      const description = typeof args.description === 'string' ? args.description : undefined;
+      return {
+        actions: [{ kind: 'use_device', targetName, x, z, command, screenText, description }],
+        summary: `Operated device${targetName ? ` "${targetName}"` : ''}${command ? ` (${command})` : ''}`,
       };
     }
 

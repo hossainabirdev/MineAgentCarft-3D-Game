@@ -264,7 +264,7 @@ export default function App() {
   const [isRefreshingModels, setIsRefreshingModels] = useState(false);
   const [modelsNote, setModelsNote] = useState<string | null>(null);
   const [modelPreference, setModelPreference] = useState<ModelPreference>(
-    'hf:onnx-community/gemma-3-1b-it-ONNX-GQA'
+    'gemini-3.1-flash-lite'
   );
   const userChangedModelRef = useRef(false);
 
@@ -600,6 +600,7 @@ export default function App() {
         setSelectedFacing(facing);
       },
       onToolModeChange: (mode) => setToolMode(mode),
+      onTimeOfDayChange: (tod) => setTimeOfDay(tod),
       onWeatherChange: (wx) => setWeatherMode(wx),
       onTargetHintChange: (hint) => setTargetHint(hint),
       onPlayerCarryingChange: (item) => setPlayerCarrying(item),
@@ -728,11 +729,19 @@ export default function App() {
           const hasWorkingCloud = data.models.some(
             (m) => m.group !== 'auto' && m.group !== 'local_hf'
           );
-          if (hasWorkingCloud && (!userChangedModelRef.current || Boolean(keysOverride))) {
-            setModelPreference('auto');
+          const hasDefaultGemini31 = data.models.some(
+            (m) => m.id === 'gemini-3.1-flash-lite'
+          );
+          if (!userChangedModelRef.current && !keysOverride && hasDefaultGemini31) {
+            setModelPreference('gemini-3.1-flash-lite');
+          } else if (keysOverride && hasWorkingCloud) {
+            setModelPreference(
+              hasDefaultGemini31 ? 'gemini-3.1-flash-lite' : 'auto'
+            );
           } else {
             setModelPreference((prev) => {
-              if (hasWorkingCloud && data!.models.some((m) => m.id === prev)) return prev;
+              if (data!.models.some((m) => m.id === prev)) return prev;
+              if (hasDefaultGemini31) return 'gemini-3.1-flash-lite';
               if (hasWorkingCloud) return 'auto';
               return prev.startsWith('hf:') ? prev : 'hf:onnx-community/gemma-3-1b-it-ONNX-GQA';
             });
@@ -2056,46 +2065,8 @@ export default function App() {
           }}
           onExecuteCommand={(cmd) => {
             const engine = engineRef.current;
-            const low = cmd.trim().toLowerCase();
             if (!engine) return ['Engine offline'];
-            if (low === 'help') {
-              return [
-                'status | calc <expr> | switches on|off',
-                'time day|sunset|night | weather clear|rain|storm | come | stop',
-              ];
-            }
-            if (low === 'status') {
-              return engine.getWorldDiagnosticLines();
-            }
-            if (low === 'switches on') {
-              const count = engine.toggleAllRedstoneLevers(true);
-              return [`Activated ${count} lever switch(es)`];
-            }
-            if (low === 'switches off') {
-              const count = engine.toggleAllRedstoneLevers(false);
-              return [`Turned OFF ${count} lever switch(es)`];
-            }
-            if (low === 'time day' || low === 'time sunset' || low === 'time night') {
-              const tod = low.split(' ')[1] as TimeOfDay;
-              setTimeOfDay(tod);
-              engine.setTimeOfDay(tod);
-              return [`Time updated to ${tod.toUpperCase()}`];
-            }
-            if (low === 'weather clear' || low === 'weather rain' || low === 'weather storm') {
-              const wx = low.split(' ')[1] as WeatherMode;
-              setWeatherMode(wx);
-              engine.setWeatherMode(wx);
-              return [`Weather updated to ${wx.toUpperCase()}`];
-            }
-            if (low === 'come') {
-              engine.callCompanionToPlayer();
-              return ['Called companion to player'];
-            }
-            if (low === 'stop') {
-              engine.companion.cancelQueue(engine.world);
-              return ['Stopped companion queue'];
-            }
-            return [`Unknown cmd: ${cmd} (type "help")`];
+            return engine.executeWorldDeviceCommand(cmd);
           }}
           onSendAiPrompt={(prompt) => {
             void sendPromptToCompanion(prompt);

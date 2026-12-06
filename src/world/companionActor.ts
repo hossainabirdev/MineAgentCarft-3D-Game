@@ -17,7 +17,7 @@ import { soundEngine } from './sound';
 import { type UndoRecord, type VoxelWorld } from './voxelWorld';
 
 type QueuedStep =
-  | { kind: 'move'; x: number; z: number }
+  | { kind: 'move'; x: number; y?: number; z: number }
   | {
       kind: 'place';
       x: number;
@@ -29,6 +29,7 @@ type QueuedStep =
     }
   | { kind: 'remove'; x: number; y: number; z: number }
   | { kind: 'use_switch'; x: number; y: number; z: number; description?: string }
+  | { kind: 'use_device'; action: Extract<CompanionAction, { kind: 'use_device' }> }
   | { kind: 'pick_up'; x: number; y: number; z: number; description?: string }
   | {
       kind: 'drop_item';
@@ -286,6 +287,8 @@ export class CompanionActor {
   public onCarryingChange?: (item: CarriedItem | null) => void;
   public onBlockEffect?: (x: number, y: number, z: number, color: string) => void;
   public onUseBlock?: (x: number, y: number, z: number) => string | null;
+  public onFindDeviceCoords?: (targetName?: string) => { x: number; z: number } | null;
+  public onUseDevice?: (action: Extract<CompanionAction, { kind: 'use_device' }>) => string | null;
   public onPickUpInventionNear?: (x: number, y: number, z: number) => CarriedItem | null;
   public onDropInvention?: (
     item: Extract<CarriedItem, { kind: 'invention' }>,
@@ -1369,7 +1372,7 @@ export class CompanionActor {
           break;
         }
         case 'move': {
-          newSteps.push({ kind: 'move', x: action.x, z: action.z });
+          newSteps.push({ kind: 'move', x: action.x, y: action.y, z: action.z });
           break;
         }
         case 'place_blocks': {
@@ -1405,11 +1408,14 @@ export class CompanionActor {
           break;
         }
         case 'remove_blocks': {
-          const { x1, y1, z1, x2, y2, z2 } = action;
+          const { x1, y1, z1, x2, y2, z2, onlyTypes } = action;
+          const allowedSet =
+            onlyTypes && onlyTypes.length > 0 ? new Set<BlockType>(onlyTypes) : null;
           for (let y = y2; y >= y1; y--) {
             for (let x = x1; x <= x2; x++) {
               for (let z = z1; z <= z2; z++) {
-                if (getVirtualEntry(x, y, z)) {
+                const cur = getVirtualEntry(x, y, z);
+                if (cur && (!allowedSet || allowedSet.has(cur.type))) {
                   pushRemove(x, y, z);
                 }
               }
@@ -1635,6 +1641,10 @@ export class CompanionActor {
           });
           break;
         }
+        case 'use_device': {
+          newSteps.push({ kind: 'use_device', action });
+          break;
+        }
         case 'pick_up': {
           newSteps.push({
             kind: 'pick_up',
@@ -1696,6 +1706,7 @@ export class CompanionActor {
           (s) =>
             s.kind === 'move' ||
             s.kind === 'use_switch' ||
+            s.kind === 'use_device' ||
             s.kind === 'pick_up' ||
             s.kind === 'drop_item' ||
             s.kind === 'spawn_invention' ||
@@ -1738,6 +1749,8 @@ export class CompanionActor {
       !meta.solid ||
       type === 'iron_door' ||
       type === 'redstone_lamp' ||
+      type === 'ceiling_bulb' ||
+      type === 'led_panel' ||
       type === 'redstone_piston' ||
       type === 'redstone_repeater' ||
       type === 'redstone_lever' ||
@@ -1745,7 +1758,12 @@ export class CompanionActor {
       type === 'redstone_plate' ||
       type === 'redstone_torch' ||
       type === 'redstone_wire' ||
-      type === 'water'
+      type === 'spring_pad' ||
+      type === 'fan_rotor' ||
+      type === 'nuke_core' ||
+      type === 'water' ||
+      type === 'lava' ||
+      type === 'acid'
     );
   }
 
@@ -2887,10 +2905,20 @@ export class CompanionActor {
       const dx = headStep.x - this.group.position.x;
       const dz = headStep.z - this.group.position.z;
       const dist = Math.hypot(dx, dz);
+      const targetFloorY =
+        headStep.y !== undefined
+          ? Math.max(0.5, headStep.y)
+          : this.findFloorBelow(headStep.x, WORLD_MAX_Y - 1, headStep.z, world);
+      const vertDiff = targetFloorY - this.group.position.y;
+      const needsElevatedFlight =
+        (headStep.y !== undefined && Math.abs(vertDiff) > 2.2) ||
+        this.moveStuckTimer > 0.75;
 
-      if (dist < 0.7) {
+      if (dist < 0.9 && (headStep.y === undefined || Math.abs(vertDiff) < 1.6)) {
         this.moveStuckTimer = 0;
+        this.breachAttempts = 0;
         this.progressProbeTimer = 0;
+        this.builderHoverActive = false;
         this.activePath.length = 0;
         this.queue.shift();
         if (this.queue.length === 0 && !this.isThinking) {
@@ -2904,8 +2932,50 @@ export class CompanionActor {
               : 'Ready';
           this.emitStatus(false, idleLabel, 1);
         }
+      } else if (needsElevatedFlight) {
+        this.builderHoverActive = true;
+        this.isFlyingThisFrame = true;
+        this.beaconMat.color.set('#38bdf8');
+        this.beaconMat.emissive.set('#0ea5e9');
+        const flySpeed = 16.5 * this.movementSpeedMultiplier;
+        const flyStep = Math.min(Math.max(dist, 0.2), flySpeed * dt);
+        const safeCruiseY = Math.max(
+          targetFloorY + 0.6,
+          this.findFloorBelow(this.group.position.x, WORLD_MAX_Y - 1, this.group.position.z, world) + 2.2
+        );
+        const desiredY = dist < 2.2 ? targetFloorY : THREE.MathUtils.clamp(safeCruiseY, 1.5, WORLD_MAX_Y - 1.5);
+        const yStep = Math.min(Math.abs(desiredY - this.group.position.y), 18 * dt);
+        if (Math.abs(desiredY - this.group.position.y) > 0.05) {
+          this.group.position.y += Math.sign(desiredY - this.group.position.y) * yStep;
+        }
+        const flew = dist >= 0.4 ? this.tryAirFlyMove(dx, dz, flyStep, world) : true;
+        if (!flew) {
+          this.moveStuckTimer += dt;
+          if (this.moveStuckTimer > 3.6) {
+            // Final unstoppable fallback: clean hover-warp to walkable landing spot
+            const landX = THREE.MathUtils.clamp(headStep.x, WORLD_MIN_XZ + 1, WORLD_MAX_XZ - 1);
+            const landZ = THREE.MathUtils.clamp(headStep.z, WORLD_MIN_XZ + 1, WORLD_MAX_XZ - 1);
+            const landY =
+              headStep.y !== undefined
+                ? THREE.MathUtils.clamp(headStep.y, 1, WORLD_MAX_Y - 2)
+                : this.findFloorBelow(landX, WORLD_MAX_Y - 1, landZ, world);
+            this.group.position.set(landX, landY, landZ);
+            this.onBlockEffect?.(landX, landY + 0.6, landZ, '#38bdf8');
+            this.moveStuckTimer = 0;
+            this.breachAttempts = 0;
+            this.builderHoverActive = false;
+            this.activePath.length = 0;
+            this.queue.shift();
+          }
+        } else {
+          this.moveStuckTimer = 0.78; // keep hover flight active until arrival
+        }
+        if (dist > 0.2) {
+          this.group.rotation.y = lerpAngle(this.group.rotation.y, Math.atan2(dx, dz), dt * 13);
+        }
       } else {
-        const speed = 13.0 * this.movementSpeedMultiplier;
+        this.builderHoverActive = false;
+        const speed = 13.5 * this.movementSpeedMultiplier;
         const stepDist = Math.min(dist, speed * dt);
         const { moved, aimX, aimZ } = this.moveAlongPathOrSteer(
           headStep.x,
@@ -2934,18 +3004,12 @@ export class CompanionActor {
         }
         if (!moved) {
           this.moveStuckTimer += dt;
-          if (this.moveStuckTimer > 0.4 && this.breachAttempts < 6) {
+          if (this.moveStuckTimer > 0.35 && this.breachAttempts < 4) {
             if (this.tryBreachEscape(dx, dz, world)) {
               this.breachAttempts++;
-              this.moveStuckTimer = 0;
+              this.moveStuckTimer = 0.1;
               this.pathReplanCooldown = 0;
             }
-          }
-          if (this.moveStuckTimer > 2.4) {
-            this.moveStuckTimer = 0;
-            this.breachAttempts = 0;
-            this.activePath.length = 0;
-            this.queue.shift();
           }
         } else {
           this.moveStuckTimer = 0;
@@ -2953,6 +3017,55 @@ export class CompanionActor {
         }
         const targetYaw = Math.atan2(aimX, aimZ);
         this.group.rotation.y = lerpAngle(this.group.rotation.y, targetYaw, dt * 13);
+      }
+    } else if (headStep.kind === 'use_device') {
+      const targetCoords = this.onFindDeviceCoords?.(headStep.action.targetName);
+      const dx = targetCoords ? targetCoords.x - this.group.position.x : 0;
+      const dz = targetCoords ? targetCoords.z - this.group.position.z : 0;
+      const dist = targetCoords ? Math.hypot(dx, dz) : 0;
+      if (targetCoords && dist > 4.5 && !this.approachBlocked) {
+        const speed = 12.6 * this.movementSpeedMultiplier;
+        const stepDist = Math.min(dist - 2.6, speed * dt);
+        const { moved, aimX, aimZ } = this.moveAlongPathOrSteer(
+          targetCoords.x,
+          targetCoords.z,
+          stepDist,
+          3.5,
+          world,
+          playerPos
+        );
+        isWalking = moved;
+        this.moveStuckTimer = moved ? 0 : this.moveStuckTimer + dt;
+        if (this.moveStuckTimer > 1.4) {
+          this.approachBlocked = true;
+          this.moveStuckTimer = 0;
+        }
+        this.group.rotation.y = lerpAngle(this.group.rotation.y, Math.atan2(aimX, aimZ), dt * 12);
+      } else {
+        if (targetCoords && dist > 0.3) {
+          this.group.rotation.y = lerpAngle(this.group.rotation.y, Math.atan2(dx, dz), dt * 14);
+        }
+        this.queue.shift();
+        this.approachBlocked = false;
+        this.moveStuckTimer = 0;
+        this.activePath.length = 0;
+        this.swingTimer = 0.2;
+        const devRes = this.onUseDevice?.(headStep.action);
+        if (devRes) {
+          this.taskInteractions.push(devRes);
+        }
+        if (targetCoords) {
+          this.onBlockEffect?.(
+            targetCoords.x,
+            world.getSurfaceY(targetCoords.x, targetCoords.z) + 1.5,
+            targetCoords.z,
+            '#38bdf8'
+          );
+          this.triggerGesture('point', targetCoords.x, targetCoords.z);
+        } else {
+          this.triggerGesture('nod');
+        }
+        soundEngine.playChime();
       }
     } else if (headStep.kind === 'use_switch' || headStep.kind === 'pick_up' || headStep.kind === 'drop_item') {
       const tx = headStep.x;
@@ -3502,11 +3615,18 @@ export class CompanionActor {
       const wx = Math.round(this.group.position.x);
       const wz = Math.round(this.group.position.z);
       const footY = Math.round(this.group.position.y + 0.35);
-      if (world.getBlock(wx, footY, wz)?.type === 'water') {
+      const footType = world.getBlock(wx, footY, wz)?.type;
+      if (footType === 'water') {
         targetY = Math.max(targetY, footY - 0.15 + Math.sin(elapsed * 3.4) * 0.08);
         if (isWalking && this.waterSplashCooldown <= 0) {
           this.waterSplashCooldown = 0.28;
           this.onBlockEffect?.(wx, footY + 0.2, wz, '#60a5fa');
+        }
+      } else if (footType === 'lava' || footType === 'acid') {
+        targetY = Math.max(targetY, footY + 0.45);
+        if (this.waterSplashCooldown <= 0) {
+          this.waterSplashCooldown = 0.25;
+          this.onBlockEffect?.(wx, footY + 0.4, wz, footType === 'lava' ? '#fb923c' : '#84cc16');
         }
       }
       const dampRate = this.group.position.y - targetY > 3.0 ? 5.5 : 14;

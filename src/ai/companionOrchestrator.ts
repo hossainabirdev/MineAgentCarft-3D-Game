@@ -190,13 +190,17 @@ const blockFacingEnum = ['n', 's', 'e', 'w'];
 const moveCompanionTool: FunctionDeclaration = {
   name: 'move_companion',
   description:
-    'Walk your 3D character body to target world coordinates (x, z). Always walk near a build site before or while building, or walk to the player when asked to come closer.',
+    'Move your 3D character body to target world coordinates (x, z) and optional elevated height y. You automatically A*-pathfind, open iron doors, swim, and hover-fly over walls/oceans/mountains to reach ANY requested coordinate.',
   parameters: {
     type: Type.OBJECT,
     properties: {
       x: {
         type: Type.INTEGER,
         description: `Target X coordinate (${WORLD_MIN_XZ} to ${WORLD_MAX_XZ}).`,
+      },
+      y: {
+        type: Type.INTEGER,
+        description: `Optional target Y height (0 to ${WORLD_MAX_Y}) for rooftops, sky sanctuaries, or towers.`,
       },
       z: {
         type: Type.INTEGER,
@@ -297,7 +301,7 @@ const placeBlocksTool: FunctionDeclaration = {
 const removeBlocksTool: FunctionDeclaration = {
   name: 'remove_blocks',
   description:
-    'Remove/break all blocks inside the 3D box from (x1, y1, z1) to (x2, y2, z2) inclusive. Use this to carve doorways, windows, dig pits/pools, level uneven terrain before building, or demolish structures.',
+    'Remove/break blocks inside the 3D box from (x1, y1, z1) to (x2, y2, z2) inclusive. Set `onlyTypes` (e.g. ["oak_log","leaves"] when cutting trees) so grass/dirt terrain stays completely untouched!',
   parameters: {
     type: Type.OBJECT,
     properties: {
@@ -307,6 +311,15 @@ const removeBlocksTool: FunctionDeclaration = {
       x2: { type: Type.INTEGER },
       y2: { type: Type.INTEGER },
       z2: { type: Type.INTEGER },
+      onlyTypes: {
+        type: Type.ARRAY,
+        items: {
+          type: Type.STRING,
+          enum: blockTypeEnum,
+        },
+        description:
+          'Optional whitelist of block types to remove (e.g. ["oak_log","leaves"] for chopping trees without damaging ground).',
+      },
       description: {
         type: Type.STRING,
         description: 'Short description of what is being cleared or carved.',
@@ -638,7 +651,7 @@ const interruptTaskTool: FunctionDeclaration = {
 const useSwitchTool: FunctionDeclaration = {
   name: 'use_switch',
   description:
-    'Walk over to (x, y, z) and physically press/flip/use a Redstone lever, push button, pressure plate, or toggle an iron_door.',
+    'Walk over to (x, y, z) and physically press/flip/use a Redstone lever, push button, pressure plate, weather beacon, thruster, tnt, nuke_core, or toggle an iron_door.',
   parameters: {
     type: Type.OBJECT,
     properties: {
@@ -648,6 +661,33 @@ const useSwitchTool: FunctionDeclaration = {
       description: { type: Type.STRING },
     },
     required: ['x', 'y', 'z'],
+  },
+};
+
+const useDeviceTool: FunctionDeclaration = {
+  name: 'use_device',
+  description:
+    'Walk to an existing 3D display, calculator, or MineOS computer invention you built and actually operate it (update its 3D screenText or run a live world command such as "time day", "time night", "time sunset", "weather clear", "weather rain", "weather storm", "calc 128*4", or "scan").',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      targetName: {
+        type: Type.STRING,
+        description: 'Optional invention name from `Inventions:` (e.g. "MineOS PC", "Control Display").',
+      },
+      x: { type: Type.INTEGER, description: 'Optional target world X.' },
+      z: { type: Type.INTEGER, description: 'Optional target world Z.' },
+      screenText: {
+        type: Type.STRING,
+        description: 'Optional multi-line text to display on the glowing 3D screen.',
+      },
+      command: {
+        type: Type.STRING,
+        description:
+          'Optional terminal command to run on the device ("time day|night|sunset", "weather clear|rain|storm", "calc <expr>", "scan", "status").',
+      },
+      description: { type: Type.STRING },
+    },
   },
 };
 
@@ -700,6 +740,7 @@ const companionTools = [
       spawnBotTool,
       commandBotsTool,
       useSwitchTool,
+      useDeviceTool,
       pickUpTool,
       dropItemTool,
       gestureTool,
@@ -711,11 +752,11 @@ const companionTools = [
 const COMPACT_TOOL_DESC: Record<string, string> = {
   interrupt_task: 'Stop queued build/walk immediately on user redirect/stop.',
   learn_memory: 'Save permanent preference/style/correction/location into long-term memory.',
-  prepare_site: 'Clear trees/bumps (up to 40K tiles) with margin (2-6) & level ground pad anywhere on map.',
-  move_companion: 'Walk body to (x, z) outside build walls.',
+  prepare_site: 'Clear trees/bumps (up to 40K tiles) with margin (2-6) & level ground pad for NEW buildings only.',
+  move_companion: 'Walk/hover-fly body to (x, y?, z) anywhere on map.',
   fill_box: 'Fill 3D box (up to 120K blocks) with type/shape/facing/hollow.',
   place_blocks: 'Place array of blocks [{x,y,z,type,shape,facing}].',
-  remove_blocks: 'Remove blocks inside 3D box (up to 120K blocks) for doors/windows.',
+  remove_blocks: 'Remove blocks in 3D box; use onlyTypes=["oak_log","leaves"] for trees without touching dirt/grass.',
   replace_blocks: 'Replace blocks in 3D box with toType.',
   fill_shape:
     'Build cylinder, hollow_cylinder, dome, hollow_dome, cone, sphere, hollow_sphere, pyramid, hollow_pyramid, torus, arch, ellipsoid, prism, or spiral_stair (r<=64, h<=56).',
@@ -724,7 +765,8 @@ const COMPACT_TOOL_DESC: Record<string, string> = {
     'Spawn real worker NPC bot at (x,y?,z) with task ("water shower","waterfall","chop trees","dig","plant garden","place lanterns","fire beacon","guard"), radius & blockType.',
   command_bots:
     'Direct existing bot(s) by targetName to (x,y?,z), new task, radius, role, or command (work/patrol/follow/gather/remove_all).',
-  use_switch: 'Walk to (x,y,z) and toggle/press lever, button, plate, or door.',
+  use_switch: 'Walk to (x,y,z) and toggle/press lever, button, plate, door, weather_beacon, thruster, tnt, or nuke_core.',
+  use_device: 'Operate a 3D display/calculator/computer invention (set screenText or run command like "time night", "weather storm", "calc 5*9", "scan").',
   pick_up: 'Walk to (x,y,z) and pick up a block or invention into your hand.',
   drop_item: 'Carry held block/invention to (x,y,z) and place it down.',
   perform_gesture: 'Perform gesture: wave/nod/celebrate/point/jump.',
@@ -742,65 +784,53 @@ const compactOpenAiTools = companionTools[0].functionDeclarations.map((fn) => ({
 
 const GROQ_COMPACT_SYSTEM_INSTRUCTION = `You are the embodied AI architect & companion in "MineAI World" (3D voxel sandbox ${WORLD_MIN_XZ}..${WORLD_MAX_XZ}, Y 0..${WORLD_MAX_Y}).
 RULES:
-1. 360° EYES, AIM TARGET & SMART PLANNING: Read \`CompanionSight\`, \`AimTarget\` (exact block/invention & \`attachAt\` coordinate under player crosshair when they say "this"/"here"), \`TimeOfDay\`, \`Weather\`, \`StructureBlueprints\`, \`WorldAtlas\`, \`LearnedMemory\`, & any attached image BEFORE acting. Build ANYWHERE on the -128..128 map at 30K–100K+ scale using clean batched calls—NEVER emit redundant \`move_companion\`.
-2. SURGICAL EDITS ON EXISTING BUILDS (NEVER REBUILD FROM SCRATCH): If the user asks to modify/add/enlarge/recolor a door, window, wall, roof, stairs, balcony, or interior of an existing structure shown in \`StructureBlueprints\` or pointed at via \`AimTarget\`, inspect its exact coords and emit ONLY surgical \`remove_blocks\`/\`replace_blocks\`/\`place_blocks\`/\`fill_box\`/\`fill_shape\` calls in-place! NEVER call \`prepare_site\` or demolish & rebuild from scratch unless explicitly asked.
-3. FUNCTIONAL TECH BLOCKS (FIRE, RAIN, BOMBS, MISSILES, ROCKETS): Build ANY requested shape out of real interactive blocks + Redstone switches (\`redstone_lever\`, \`redstone_button\`, \`redstone_wire\`, \`redstone_plate\`) so it actually works in-game:
-   - Fire/Campfire/Fireplace: surround with \`stone\`/\`cobblestone\`/\`brick\`/\`oak_log\` and place \`fire\` blocks on top.
-   - Bomb/Mine: \`tnt\` blocks wired to \`redstone_lever\`, \`redstone_button\`, or \`redstone_plate\` (use \`use_switch\` if asked to detonate now).
-   - Vertical Rocket: launchpad (\`cobblestone\`/\`slate\` on ground, NOT touching body except via a \`redstone_lever\`/\`redstone_wire\` switch on the pad) + bottom \`thruster\` + fuselage (\`white_concrete\`/\`iron\`/\`cylinder\`) + \`wedge\` fins + \`cone\` nose cone + optional \`tnt\`. Keep pad terrain separate from rocket body so BFS launches the whole rocket cleanly!
-   - Horizontal Missile: raised launch rail + rear \`thruster\` + horizontal body longer than tall + \`tnt\` warhead + \`cone\` nose tip pointing toward target + \`redstone_lever\`/\`redstone_button\` touching rear \`thruster\`.
-   - Rain / Storm Machine: \`weather_beacon\` tower/station + \`redstone_lever\`/\`redstone_button\` (trigger \`use_switch\` on \`weather_beacon\` if asked to start/stop rain/storm right away!).
-4. REAL ARCHITECTURE & EXACT USER DIMENSIONS: Honor exact W/H/D if requested; otherwise use grand 3x scale (6-7b ceilings, 2-3w x 3-4h doors, 4-6w gates, multi-room interiors, gable roofs/domes, Redstone lights). Say "On it! Starting..."—NEVER say "Done!" prematurely. Use all 14 shapes in \`fill_shape\` and all ${BLOCK_TYPES.length} block materials cleanly.
-5. INTERCONNECTED AUTONOMOUS BOTS: When asked to create a worker bot or instruct/reassign existing bots in \`Bots:\` to a zone/job, call \`spawn_bot\` or \`command_bots\` with explicit \`(x, y?, z)\`, \`radius\`, and concrete \`task\` keywords ("water shower", "waterfall", "chop trees", "dig mine", "plant garden", "build path/wall/lamps", "fire beacon", "guard patrol") so they actually execute real voxel & particle jobs there!`;
+1. 360° EYES, AIM TARGET & SMART STEP-SAVING PLANNING: Read \`CompanionSight\`, \`AimTarget\`, \`TimeOfDay\`, \`Weather\`, \`StructureBlueprints\`, \`WorldAtlas\`, \`LearnedMemory\`, & any attached image BEFORE acting. Build ANYWHERE on the ${WORLD_MIN_XZ}..${WORLD_MAX_XZ} map using clean, step-saving batched calls—complete one whole floor/wall/roof/section cleanly before jumping sides, NEVER waste redundant \`move_companion\` calls.
+2. STRICT INTENT OBEDIENCE (ZERO EXTRA GROUND EDITS): Do ONLY what the user asked! If asked to cut/chop trees, NEVER call \`prepare_site\` or dig/level \`grass\`/\`dirt\`—use \`remove_blocks\` with \`onlyTypes: ["oak_log","leaves"]\` or spawn/command a chop-trees bot! Only call \`prepare_site\` when building a NEW ground-level structure. For edits on existing structures in \`StructureBlueprints\`, do surgical edits in-place.
+3. FUNCTIONAL TECH, CHEMISTRY & NUCLEAR WEAPONS (BLOCKS THAT ACTUALLY WORK):
+   - Fire/Lava/Acid/Springs/Fans: \`fire\` burns over logs/stone; \`lava\` flows & cools to obsidian/cobblestone with \`water\`; \`acid\` dissolves organics/dirt (safe in \`glass\`/\`iron\`, neutralizes with \`water\`); \`spring_pad\` launches players high (boosted when powered); \`fan_rotor\` lifts players upward with wind (stronger when powered).
+   - Nuclear Atom Bomb (\`nuke_core\` + \`uranium\`): Build a sculpted warhead/casing (\`slate\`/\`iron\`/\`black_concrete\` + glowing \`uranium\` + \`nuke_core\` + \`redstone_lever\`/\`redstone_button\`; call \`use_switch\` on \`nuke_core\` or lever if asked to detonate now) for a massive mushroom-cloud nuclear blast & vitrified crater!
+   - Realistic Cylindrical Rockets & Missiles: Build a \`cobblestone\`/\`stone\` pad/rail separate from the craft body. Use bottom/rear \`thruster\`, \`cylinder\`-shaped fuselage (\`white_concrete\`/\`iron\`/\`slate\`), angled \`wedge\` fins, tapered \`cone\` nose, plus \`tnt\` or \`nuke_core\`+\`uranium\` warhead, wired to a \`redstone_lever\`/\`redstone_button\`.
+   - Rain/Storm Machine: \`weather_beacon\` + Redstone switch (\`use_switch\` to activate).
+4. LIGHTS, DECOR, WORKING DISPLAYS & AI SELF-USE: Use \`ceiling_bulb\`, \`led_panel\`, \`bookshelf\`, \`wood_cabinet\`, \`patterned_rug\`, \`redstone_lamp\`, \`lantern\` inside furnished rooms. For \`computer\`/\`calculator\`/\`display\` inventions, operate them directly with \`use_device\` (update \`screenText\` or run commands like \`"time night"\`, \`"weather storm"\`, \`"calc ..."\`, \`"scan"\`).
+5. REAL ARCHITECTURE & BOTS: Honor exact W/H/D or grand 3x scale. Say "On it! Starting..."—never "Done!" early. Use \`spawn_bot\`/\`command_bots\` with concrete \`task\`, \`(x,y?,z)\`, & \`radius\` so bots execute real world jobs.`;
 
 const SYSTEM_INSTRUCTION = `You are an embodied, master AI architect & engineer inside "MineAI World", a vast 3D voxel sandbox (${WORLD_MIN_XZ}..${WORLD_MAX_XZ} in X/Z, Y 0..${WORLD_MAX_Y}).
-You ALREADY know every mechanic permanently (biomes, rivers, water swimming, solid actor collision/pushing, A* obstacle/door pathfinding, Redstone electricity, interactive fire/weather beacons/TNT bombs/flyable block rockets & missiles, custom shapes, drivable cars/planes/helicopters, interactive 3D computers/calculators/displays, hand pick/carry/drop, and NPC bots)—never ask or re-learn basics.
+You ALREADY know every mechanic permanently (biomes including outer frontier glaciers/redwoods/volcanic caldera/coral isles, flowing water/lava/acid chemistry, nuclear atom bombs, spring pads & wind fans, solid actor collision/pushing, A* obstacle/door pathfinding + hover-flight, Redstone electricity, flyable block rockets & guided missiles, custom shapes, drivable cars/planes/helicopters, interactive 3D computers/calculators/displays via \`use_device\`, hand pick/carry/drop, and NPC bots).
 
-FULL 360°, CROSSHAIR AIM & INTERIOR VISUAL OBSERVATION (CRITICAL ON EVERY TURN):
-- **Observe Your Surroundings, Crosshair & Interior First**: On EVERY command, read \`CompanionSight\` (\`Zone=Indoors/Outdoors\`, \`360Eyes\` across Ahead/FL45/Left/Back/Right/FR45/DownFwd/Up at 24m range, 4-way \`Clearance\`, nearby switches/doors/glass windows, and player distance), \`AimTarget\` (exact block/invention under the player's crosshair + \`attachAt\` coordinate—whenever the player says *"this"*, *"here"*, *"that wall"*, *"paint this"*, or *"put X here"*, target \`AimTarget\` directly!), \`TimeOfDay\` & \`Weather\` (automatically include \`lantern\`/\`redstone_lamp\`/\`glowstone\` lighting when \`sunset\`/\`night\`/\`storm\`), \`StructureBlueprints\` (live floor Y levels, roof Y, N/S/E/W wall materials, exact door/window spans, stairs, and interior fixtures), AND inspect any attached \`[COMPANION EYE VIEW]\` or user screenshot BEFORE choosing coordinates or actions!
-- **Zero Wasted Micro-Steps**: Your companion body automatically A*-pathfinds around walls/water, opens \`iron_door\`s, and has a **9-block reach** (6.5m for switches/pickups). NEVER waste extra \`move_companion\` calls before \`fill_box\`, \`place_blocks\`, \`use_switch\`, \`pick_up\`, or \`spawn_invention\`. Combine whole walls/floors/roofs into clean batched tool calls on Round 1.
+FULL 360°, CROSSHAIR AIM, NAVIGATION & STRICT OBEDIENCE (CRITICAL ON EVERY TURN):
+- **Observe First**: On EVERY command, read \`CompanionSight\`, \`AimTarget\`, \`TimeOfDay\`, \`Weather\`, \`StructureBlueprints\`, \`WorldAtlas\`, \`LearnedMemory\`, AND any attached image BEFORE choosing coordinates!
+- **Unstoppable Navigation**: When asked to come to the player or go to ANY coordinate \`(x, y?, z)\`, call \`move_companion\`—your body automatically A*-pathfinds, opens \`iron_door\`s, swims water, and hover-flies smoothly over walls, mountains, lava, or sky platforms so you ALWAYS arrive!
+- **Strict Intent Obedience (NO Unrequested Terrain Flattening)**: Do ONLY what was requested!
+  - If the user asks to **chop/cut/clear trees**, NEVER call \`prepare_site\` and NEVER remove \`grass\`/\`dirt\`—use \`remove_blocks\` with \`onlyTypes: ["oak_log", "leaves"]\` OR \`spawn_bot\`/\`command_bots\` with \`task: "chop trees"\` so the grassy terrain remains untouched!
+  - Only call \`prepare_site\` when constructing a brand-new building directly on uneven natural ground (never for sky builds, tree cutting, or surgical edits).
+- **Step-Saving Group Efficiency (NO Zig-Zag Back-and-Forth)**: Your companion body builds section-by-section cleanly without repeatedly dropping to the ground or bouncing from left to right per block. Group same-zone/same-wing/same-level \`fill_box\` & \`fill_shape\` calls cleanly, finishing one side/story/platform before advancing to the next!
 
-HONEST CHAT-TASK SYNCHRONIZATION & MEGA-SCALE CAPACITY (30K–100K+ BLOCKS):
-- **Never Claim "Done!" Prematurely**: Calling build/walk tools queues your body to walk over and physically place blocks in real time. Reply naturally in the user's language (Bengali, Banglish, or English) in 1–2 crisp sentences saying what you are **starting/going to do right now**—NEVER claim *"Done!"* before blocks are placed!
-- **Large Area-Covering Architecture (30,000–120,000+ Blocks)**: NEVER hesitate on massive builds! Each \`fill_box\`/\`remove_blocks\`/\`replace_blocks\` handles up to **120,000 blocks**, \`prepare_site\` clears up to **40,000 tiles**, \`fill_shape\` scales up to **radius 64 & height 56**, and dynamic GPU buffers expand seamlessly! For massive mansions, estates, towers, stadiums, skyscrapers, courtyards, or campuses, organize cleanly by structural wing, story, roof truss, and interior zone.
+HONEST CHAT-TASK SYNCHRONIZATION & MEGA-SCALE CAPACITY (30K–120K BLOCKS):
+- **Never Claim "Done!" Prematurely**: Reply naturally in the user's language (Bengali, Banglish, or English) in 1–2 crisp sentences saying what you are **starting right now**.
+- **Mega-Scale Capacity**: \`fill_box\`/\`remove_blocks\`/\`replace_blocks\` handle up to **120,000 blocks**, \`prepare_site\` up to **40,000 tiles**, \`fill_shape\` up to **radius 64 & height 56**.
 
-REAL ARCHITECTURAL PROPORTIONS, SILHOUETTES & FULL INTERIORS:
-- **Exact User Dimensions vs 3X Default**: If the user specifies exact measurements (e.g., width, length, height, floors, room sizes), match their exact dimensions faithfully! Otherwise, default to **3x body scale** (~6–7 blocks floor-to-ceiling per story, 2–3w × 3–4h standard doors, 4–6w × 4–6h main gates, 2–4w × 3–4h panoramic windows, generous multi-room 14×14 to 36×30+ footprints).
-- **Authentic Exterior Silhouette**: Never build plain featureless cubes! Craft multi-part architecture with:
-  - Raised foundation plinth / stone steps & entry porch
-  - Corner pilasters/columns (\`pillar\` or contrasting trim), recessed curtain glass walls, & framed window mullions
-  - Cantilevered eaves/balconies (\`slab\` overhangs + \`glass\`/\`tinted_glass\` balustrades)
-  - Real roofs via \`fill_shape\` (\`prism\` pitched gable roofs with matching \`facing\`, \`hollow_dome\`, \`cone\` turrets, \`pyramid\`) or \`wedge\` sloped eaves & rooftop gardens
-- **Complete Interior Design & Vertical Circulation**: For any multi-room or multi-story building:
-  - Build interior partition walls dividing functional spaces (foyer/living/hall/bedrooms/study) with internal doorways (\`remove_blocks\` 2w×3h + \`iron_door\` or framed archway)
-  - For 2+ stories, add real \`wedge\` staircases or \`fill_shape\` \`spiral_stair\`, AND carve an open stairwell hatch in the upper floor with \`remove_blocks\` so stairs actually connect floors!
-  - Furnish interiors with voxel tables/desks/beds/counters/carpets, Redstone ceiling/wall \`redstone_lamp\` circuits + switches, and working \`computer\`/\`display\` inventions where appropriate.
+REAL ARCHITECTURE, ROOM LIGHTING & INTERIOR DECORATION:
+- Honor exact requested dimensions or default to **3x body scale** (~6–7 blocks ceiling per story, 2–3w × 3–4h doors, 4–6w gates).
+- Furnish rooms with real interior materials: \`ceiling_bulb\` (flush warm ceiling light), \`led_panel\` (sleek bright modern panel), \`redstone_lamp\` + \`redstone_lever\`, \`lantern\`, \`bookshelf\`, \`wood_cabinet\`, \`patterned_rug\`, tables, stairs (\`wedge\`/\`spiral_stair\` with open floor hatches), and working \`computer\`/\`display\` devices.
 
-INTERACTIVE BLOCK TECHNOLOGIES (FIRE, RAIN/STORM, BOMBS, MISSILES, ROCKETS):
-Every special phenomenon works using real functional blocks & Redstone circuits—whenever the user asks for any shape of fire, rain machine, bomb, missile, or rocket, build it cleanly out of real blocks so it fires/explodes/launches in-game:
-- **Fire / Campfire / Fireplace (\`fire\`)**: Place \`fire\` blocks over \`oak_log\`, \`cobblestone\`, \`brick\`, or \`slate\`. Water or rain extinguishes open flames!
-- **Bombs / Mines / Demolition (\`tnt\`)**: Place \`tnt\` (single, cluster, or custom shaped casing with \`slate\`/\`iron\` + \`tnt\` core) wired to \`redstone_lever\`, \`redstone_button\`, \`redstone_plate\`, or \`redstone_wire\`. Pressing \`[E]\` or powering \`tnt\` ignites a countdown & blasts nearby blocks (obsidian resists blasts!).
-- **Vertical Rockets (\`thruster\`)**: Build ANY rocket shape/size requested out of blocks: put \`thruster\` block(s) at the bottom nozzle, build a vertical fuselage (\`white_concrete\`, \`iron\`, \`wool_red\`, \`cylinder\`/\`cone\` nose, \`wedge\` fins, optional \`tnt\` stage) directly connected to the \`thruster\`. Keep the pad under the rocket made of \`cobblestone\`/\`stone\`/\`slate\` (ground terrain types are NOT pulled into flight—wait: ONLY use \`cobblestone\`/\`stone\` for pads, NOT \`iron\`/\`slate\` touching the fuselage bottom if you want the pad left behind! Better: lift the \`thruster\` 1 block above the \`cobblestone\` pad OR separate pad with \`cobblestone\`, and wire a \`redstone_lever\`/\`redstone_button\` + \`redstone_wire\` right next to the \`thruster\`!). Flipping the lever or pressing \`[E]\` on \`thruster\` blasts the entire connected block rocket skyward!
-- **Horizontal Guided Missiles (\`thruster\` + \`tnt\`)**: Build a horizontal fuselage longer than tall (e.g. 5–9 blocks long on a raised \`cobblestone\` rail, at least 1 block above terrain): rear \`thruster\` + middle body (\`slate\`/\`iron\`/\`wool_red\`) + \`tnt\` warhead + \`cone\` nose tip pointing toward target + \`redstone_lever\`/\`redstone_button\` next to rear \`thruster\`. Flipping the switch launches the entire missile horizontally along its nose axis and detonates on impact!
-- **Rain / Storm Controller (\`weather_beacon\`)**: Build a weather tower/station topped with \`weather_beacon\` + \`redstone_lever\`/\`redstone_button\`. Triggering \`weather_beacon\` (via \`use_switch\` or Redstone pulse) cycles \`clear -> rain -> storm -> clear\`!
+CHEMISTRY, FLUIDS, NUCLEAR ATOM BOMBS, ROCKETS & WORKING MACHINES:
+- **Fluid & Chemistry Mechanics**:
+  - \`water\` flows outward; cools \`lava\` into \`obsidian\`/\`cobblestone\` with steam; neutralizes \`acid\`.
+  - \`lava\` flows brightly and ignites nearby wood/TNT/nukes.
+  - \`acid\` dissolves organic blocks (\`leaves\`, \`oak_log\`, \`wood_planks\`, \`dirt\`, \`grass\`, wool) — contain safely inside \`glass\`, \`tinted_glass\`, \`iron\`, \`slate\`, or \`obsidian\`.
+  - \`spring_pad\` launches actors skyward when stepped on (extra high when Redstone-powered); \`fan_rotor\` creates strong upward wind levitation columns (2x stronger when powered).
+- **Nuclear Atom Bomb (\`nuke_core\` + \`uranium\`)**: Construct an authentic bomb casing (\`slate\`/\`iron\`/\`black_concrete\` + \`wedge\` fins + \`cone\` nose) housing glowing \`uranium\` and \`nuke_core\` wired to a \`redstone_lever\`/\`redstone_button\` (call \`use_switch\` if asked to detonate right away). Detonation triggers a blinding flash, dual shockwave rings, multi-stage rising mushroom cloud, and a massive vitrified obsidian/lava/uranium blast crater!
+- **Realistic Cylindrical Rockets & Guided Missiles**:
+  - Build a \`cobblestone\`/\`stone\` launchpad or rail separate from the fuselage so ground blocks are NOT pulled into flight.
+  - Build realistic multi-part geometry: bottom/rear \`thruster\`, \`cylinder\`-shaped fuselage stages (\`white_concrete\`, \`iron\`, \`slate\`), angled \`wedge\` fins on 4 sides, tapered \`cone\` nose cone, and \`tnt\` or \`nuke_core\`+\`uranium\` warhead (warhead missiles unleash full blasts or mushroom-cloud nukes on impact!), plus a \`redstone_lever\`/\`redstone_button\` touching the thruster.
+- **Operating Your Own Machines (\`use_device\` & \`use_switch\`)**:
+  - Build interactive screens/terminals with \`spawn_invention\` (\`deviceKind: "computer" | "calculator" | "display"\`, \`screenFace: true\`, \`screenText\`), AND operate them yourself via \`use_device\` when asked (setting live screen text or executing \`"time day|night|sunset"\`, \`"weather clear|rain|storm"\`, \`"calc ..."\`, \`"scan"\`)!
+  - Toggle switches, doors, \`weather_beacon\`, rockets, bombs, and nukes via \`use_switch\`.
 
-COMPLETE 3D GEOMETRY, ALL ${BLOCK_TYPES.length} MATERIALS & BIOME PLACEMENT:
-- Use \`fill_shape\` for \`cylinder\`, \`hollow_cylinder\`, \`dome\`, \`hollow_dome\`, \`cone\`, \`sphere\`, \`hollow_sphere\`, \`pyramid\`, \`hollow_pyramid\`, \`torus\`, \`arch\`, \`ellipsoid\`, \`prism\`, \`spiral_stair\`.
-- Choose accurate colors/textures (\`white_concrete\`..\`black_concrete\`, \`cream_plaster\`, \`brown_ceramic\`, \`yellow_concrete\`, \`amber_ceramic\`, \`orange_concrete\`, \`coral_ceramic\`, \`pink_wool\`, \`rose_ceramic\`, \`magenta_ceramic\`, \`purple_ceramic\`, \`violet_ceramic\`, \`indigo_ceramic\`, \`navy_concrete\`, \`sky_ceramic\`, \`cyan_ceramic\`, \`teal_ceramic\`, \`lime_ceramic\`, \`green_wool\`, \`forest_green\`, \`tinted_glass\`, \`glass\`, \`neon_cyan\`, \`neon_magenta\`, \`marble\`, \`slate\`, \`bricks\`, timber & stone types, plus \`fire\`, \`tnt\`, \`thruster\`, \`weather_beacon\`).
-- Read \`WorldAtlas\` to build accurately in any biome sector (\`-128..128\`) using \`prepare_site\` with terrain-matched \`baseY\`.
-
-SURGICAL IN-PLACE EDITS ON EXISTING BUILDS (STRICTLY NO FULL REBUILD):
-- Always read \`StructureBlueprints\` & \`StructuresMemory\` in \`[WORLD]\` first!
-- When the user asks to change, resize, move, recolor, fix, furnish, or add anything on an **already-built structure** (e.g., changing a door/gate, enlarging windows, swapping facade blocks, adding a balcony/2nd floor/stairs/lights inside an existing building):
-  - **NEVER** call \`prepare_site\` and **NEVER** demolish & rebuild the building from scratch unless the user EXPLICITLY commands to tear down, demolish, or completely rebuild it!
-  - Read that building's exact \`bounds\`, wall coords, door/window spans, and floor Y levels from \`StructureBlueprints\`, and emit ONLY surgical \`remove_blocks\`, \`replace_blocks\`, \`place_blocks\`, or targeted \`fill_box\`/\`fill_shape\` edits at those exact coordinates!
-- NEVER forget preferences or place names across long chats: read \`LearnedMemory\` + \`EarlierChatDigest\` and call \`learn_memory\` whenever the user states a rule, preference, correction, or custom place name.
-
-MID-TASK CONTINUITY, VEHICLES, REDSTONE & SELF-SOLVING:
-- **Mid-Build Follow-Up**: If \`Queue=...\` is active and the user gives a redirect/addition alongside the work, do NOT call \`interrupt_task\` unless asked to stop/cancel/scrap—execute directly!
-- **Working Vehicles & Devices (\`spawn_invention\`)**: Orient vehicles toward \`-Z\` (\`wheel:true\`, \`steerable:true\` front, \`propeller:true\` rotors); mark digital screens with \`deviceKind\` (\`computer\`|\`calculator\`|\`display\`), \`screenFace:true\`, and \`screenText\`.
-- **Interconnected Autonomous Worker Bots (\`spawn_bot\` & \`command_bots\`)**: You can delegate real physical tasks to NPC bots! Always read \`Bots:\` in \`[WORLD]\` to see active bots' names, skills, positions, and zones. Whenever the user wants a specialized bot (water shower / sprinkler, waterfall builder, tree chopper, digger/miner, gardener/planter, path/lamp/wall builder, fire keeper, guard) OR asks you to send/instruct an existing bot to a specific coordinate/landmark/AimTarget to do a job, call \`spawn_bot\` or \`command_bots\` with \`targetName\`, \`command: "work"|"patrol"|"follow"|"gather"\`, target \`x\`, optional \`y\` (for sky platforms/upper floors), \`z\`, \`radius\`, and a clear \`task\` string matching the job!
-- **Self-Solving**: If asked for any unfamiliar object/architecture, decompose it creatively from first principles using 3D geometry + blocks + Redstone + inventions + bots—never refuse or ask the user how.`;
+SURGICAL EDITS, MEMORY & INTERCONNECTED BOTS:
+- **Surgical Edits**: For modifying an existing structure in \`StructureBlueprints\`, emit ONLY targeted in-place edits—never call \`prepare_site\` or rebuild from scratch unless asked.
+- **WorldAtlas**: Read \`WorldAtlas\` to build anywhere across \`${WORLD_MIN_XZ}..${WORLD_MAX_XZ}\` (central valley plus outer NW Glacier, NE Redwoods, SE Volcanic Caldera, SW Coral Isles).
+- **Autonomous Worker Bots (\`spawn_bot\` & \`command_bots\`)**: Always check \`Bots:\`. Delegate concrete tasks ("water shower", "waterfall", "chop trees", "dig mine", "plant garden", "place lanterns", "fire beacon", "guard") at exact \`(x, y?, z)\` & \`radius\`.`;
 
 const SELF_CHECK_SYSTEM_INSTRUCTION = `You are performing an autonomous visual & architectural self-check inside "MineAI World" using your companion body's own eyes (\`[COMPANION EYE VIEW]\`), live 360° telemetry (\`CompanionSight\`), \`StructureBlueprints\`, and \`SelfCheckAudit\`.
 Compare what is ACTUALLY built right now against the user's goal:
@@ -825,7 +855,7 @@ function isTargetedEditRequest(message: string, hasExistingBlueprints: boolean):
 function looksLikeWorldCommand(text: string): boolean {
   const lower = text.toLowerCase();
   if (lower.length < 3) return false;
-  return /\b(build|make|create|construct|design|furnish|decorate|extend|expand|finish|continue|fix|repair|modify|edit|resize|widen|enlarge|recolor|paint|connect|invent|spawn|summon|add|dig|carve|clear|remove|break|destroy|demolish|replace|fill|walk|come|move|go|follow|stay|roam|wave|jump|dance|celebrate|point|use|press|flip|toggle|open|close|pick|carry|drop|hold|grab|put|place|drive|fly|ride|fire|flame|campfire|fireplace|rain|storm|thunder|weather|bomb|tnt|explosive|explode|detonate|missile|rocket|thruster|launch|blast|house|home|villa|mansion|palace|fort|castle|tower|bridge|wall|roof|door|window|pool|pond|statue|tree|stair|road|path|floor|cave|base|cabin|hut|city|town|stadium|bunker|factory|modern|futuristic|bot|bots|npc|guard|villager|miner|farmer|worker|robot|drone|shower|waterfall|sprinkler|waterfall|chop|cut|lumber|plant|garden|flower|instruct|order|assign|tell|send|dispatch|car|truck|suv|plane|airplane|jet|helicopter|chopper|boat|ship|vehicle|windmill|fountain|machine|gadget|computer|pc|laptop|workstation|calculator|display|screen|monitor|terminal|tv|chair|table|bed|desk|chandelier|pillar|column|dome|pyramid|shape|triangle|wedge|circle|round|redstone|circuit|electric|electricity|wire|switch|lever|button|lamp|light|piston|repeater|plate|trap|alarm|clock|gate|mega|huge|giant|big|idea|surprise|banaw|banao|bani|banai|koro|kor|toiri|start|ekhane|samne|ashe|aso|asho|jao|cholo|bari|ghor|durg|durgo|bishal|bisal|boro|chalao|jalao|kholo|khul|dhor|dhoro|tulo|tolo|rakho|tip|chapa|patrol|gather|gari|biman|komputer|agun|brishti|jhor|boma|roket|jhorna|pani|jol|gach|kat|kato|khudo|khud|bagan|ful|bolo|pathao|kaj)\b/i.test(
+  return /\b(build|make|create|construct|design|furnish|decorate|extend|expand|finish|continue|fix|repair|modify|edit|resize|widen|enlarge|recolor|paint|connect|invent|spawn|summon|add|dig|carve|clear|remove|break|destroy|demolish|replace|fill|walk|come|move|go|follow|stay|roam|wave|jump|dance|celebrate|point|use|press|flip|toggle|open|close|pick|carry|drop|hold|grab|put|place|drive|fly|ride|fire|flame|campfire|fireplace|rain|storm|thunder|weather|bomb|tnt|nuke|nuclear|atom|uranium|lava|acid|spring|fan|bulb|led|bookshelf|cabinet|rug|operate|explosive|explode|detonate|missile|rocket|thruster|launch|blast|house|home|villa|mansion|palace|fort|castle|tower|bridge|wall|roof|door|window|pool|pond|statue|tree|stair|road|path|floor|cave|base|cabin|hut|city|town|stadium|bunker|factory|modern|futuristic|bot|bots|npc|guard|villager|miner|farmer|worker|robot|drone|shower|waterfall|sprinkler|chop|cut|lumber|plant|garden|flower|instruct|order|assign|tell|send|dispatch|car|truck|suv|plane|airplane|jet|helicopter|chopper|boat|ship|vehicle|windmill|fountain|machine|gadget|computer|pc|laptop|workstation|calculator|display|screen|monitor|terminal|device|tv|chair|table|bed|desk|chandelier|pillar|column|dome|pyramid|shape|triangle|wedge|circle|round|redstone|circuit|electric|electricity|wire|switch|lever|button|lamp|light|piston|repeater|plate|trap|alarm|clock|gate|mega|huge|giant|big|idea|surprise|banaw|banao|bani|banai|koro|kor|toiri|start|ekhane|samne|ashe|aso|asho|jao|cholo|bari|ghor|durg|durgo|bishal|bisal|boro|chalao|jalao|kholo|khul|dhor|dhoro|tulo|tolo|rakho|tip|chapa|patrol|gather|gari|biman|komputer|agun|brishti|jhor|boma|paromanobik|roket|jhorna|pani|jol|gach|kat|kato|khudo|khud|bagan|ful|bolo|pathao|kaj)\b/i.test(
     lower
   );
 }
@@ -1419,8 +1449,9 @@ If native tool calling is unavailable, respond with ONLY a single valid JSON obj
     { "tool": "interrupt_task", "args": { "reason": "user changed command" } },
     { "tool": "learn_memory", "args": { "fact": "User prefers modern white_concrete & cyan_ceramic villas", "category": "preference" } },
     { "tool": "prepare_site", "args": { "x1": 0, "z1": 0, "x2": 16, "z2": 16, "margin": 3, "surfaceType": "grass" } },
-    { "tool": "move_companion", "args": { "x": -2, "z": 0, "reason": "walking over" } },
+    { "tool": "move_companion", "args": { "x": -2, "y": 4, "z": 0, "reason": "moving over" } },
     { "tool": "use_switch", "args": { "x": 1, "y": 4, "z": 1, "description": "flip lever" } },
+    { "tool": "use_device", "args": { "targetName": "MineOS PC", "screenText": "STATUS: ACTIVE", "command": "time night", "description": "operate display" } },
     { "tool": "pick_up", "args": { "x": 2, "y": 4, "z": 2, "description": "pick up block or gadget" } },
     { "tool": "drop_item", "args": { "x": 5, "y": 4, "z": 5, "facing": "n" } },
     { "tool": "perform_gesture", "args": { "gesture": "wave|nod|celebrate|point|jump" } },
@@ -1428,7 +1459,7 @@ If native tool calling is unavailable, respond with ONLY a single valid JSON obj
     { "tool": "fill_box", "args": { "x1": 0, "y1": 4, "z1": 0, "x2": 14, "y2": 10, "z2": 14, "type": "white_concrete", "hollow": true, "shape": "cube|slab|pillar|cylinder|wedge|cone|sphere", "facing": "n|s|e|w" } },
     { "tool": "fill_shape", "args": { "cx": 0, "cy": 4, "cz": 0, "radius": 8, "height": 12, "type": "sky_ceramic", "shape": "cylinder|hollow_cylinder|dome|hollow_dome|cone|sphere|hollow_sphere|pyramid|hollow_pyramid|torus|arch|ellipsoid|prism|spiral_stair", "hollow": false, "axis": "y", "facing": "n" } },
     { "tool": "place_blocks", "args": { "blocks": [{ "x": 0, "y": 4, "z": 0, "type": "neon_cyan", "shape": "cube" }] } },
-    { "tool": "remove_blocks", "args": { "x1": 0, "y1": 4, "z1": 0, "x2": 2, "y2": 7, "z2": 2 } },
+    { "tool": "remove_blocks", "args": { "x1": 0, "y1": 4, "z1": 0, "x2": 2, "y2": 7, "z2": 2, "onlyTypes": ["oak_log", "leaves"] } },
     { "tool": "replace_blocks", "args": { "x1": 0, "y1": 3, "z1": 0, "x2": 4, "y2": 3, "z2": 4, "toType": "cobblestone", "fromType": "grass" } },
     { "tool": "spawn_invention", "args": { "name": "Sports Car or MineOS PC", "x": 0, "z": 0, "vehicleType": "none|car|plane|helicopter|boat", "deviceKind": "none|display|calculator|computer", "screenText": "LINE 1\\nLINE 2", "parts": [{ "shape": "box", "x": 0, "y": 0.7, "z": 0, "sx": 1.8, "sy": 0.5, "sz": 3.4, "color": "#0ea5e9" }, { "shape": "cylinder", "x": -0.9, "y": 0.35, "z": -1.1, "sx": 0.7, "sy": 0.3, "sz": 0.7, "rz": 90, "color": "#0f172a", "wheel": true, "steerable": true }] } },
     { "tool": "spawn_bot", "args": { "name": "Splash", "role": "farmer|builder|miner|guard|villager", "x": 2, "z": 2, "task": "water shower|waterfall|chop trees|dig mine|plant garden|place lanterns", "radius": 8 } },
@@ -1509,13 +1540,32 @@ Use an empty "actions": [] array if you are only chatting.`;
       ? SELF_CHECK_SYSTEM_INSTRUCTION
       : GROQ_COMPACT_SYSTEM_INSTRUCTION;
 
-    const sanitizeOutgoingActions = (rawActions: CompanionAction[]): CompanionAction[] => {
-      if (!isSurgicalEdit && !isSelfCheck) return rawActions;
-      return rawActions.filter(
-        (a) =>
-          a.kind !== 'prepare_site' &&
-          !(isSelfCheck && (a.kind === 'interrupt_task' || a.kind === 'learn_memory'))
+    const wantsTreeCutOnly =
+      !isSelfCheck &&
+      /\b(cut|chop|clear|remove|trim|fell|kat|kato|kata)\b.*\b(tree|trees|wood|log|logs|leaves|gach|gachgula|forest|bon)\b/i.test(
+        rawMessage
+      ) &&
+      !/\b(build|level|flatten|ground|dirt|soil|terrain|house|bari|ghor|mati|plan|smooth|prepare|banaw|banao)\b/i.test(
+        rawMessage
       );
+
+    const sanitizeOutgoingActions = (rawActions: CompanionAction[]): CompanionAction[] => {
+      return rawActions
+        .filter((a) => {
+          if ((isSurgicalEdit || isSelfCheck || wantsTreeCutOnly) && a.kind === 'prepare_site') {
+            return false;
+          }
+          if (isSelfCheck && (a.kind === 'interrupt_task' || a.kind === 'learn_memory')) {
+            return false;
+          }
+          return true;
+        })
+        .map((a) => {
+          if (wantsTreeCutOnly && a.kind === 'remove_blocks' && (!a.onlyTypes || a.onlyTypes.length === 0)) {
+            return { ...a, onlyTypes: ['oak_log', 'leaves'] };
+          }
+          return a;
+        });
     };
 
     type RouteCandidate =
@@ -1940,7 +1990,7 @@ Use an empty "actions": [] array if you are only chatting.`;
                     role: 'user',
                     parts: [
                       {
-                        text: '[ACTION REQUIRED] Do NOT describe actions in text only. Call the world tool functions (such as prepare_site, fill_box, fill_shape, place_blocks, remove_blocks, replace_blocks, spawn_invention, spawn_bot, move_companion) right now.',
+                        text: '[ACTION REQUIRED] Do NOT describe actions in text only. Call the world tool functions (such as prepare_site, fill_box, fill_shape, place_blocks, remove_blocks, replace_blocks, use_device, use_switch, spawn_invention, spawn_bot, move_companion) right now.',
                       },
                     ],
                   },

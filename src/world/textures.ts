@@ -896,6 +896,169 @@ export function createBlockMaterials(maxAnisotropy: number): BlockMaterialSet {
   const weatherOffCanvas = makeWeatherBeaconCanvas(false);
   const weatherOnCanvas = makeWeatherBeaconCanvas(true);
 
+  // Lights & Interior Decoration Canvases
+  const ceilingBulbCanvas = makeHiResCanvas((ctx) => {
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(0, 0, TEX_SIZE, TEX_SIZE);
+    addSubtleBevel(ctx, '#64748b', '#0f172a', 3);
+    ctx.fillStyle = '#fde68a';
+    ctx.fillRect(10, 10, 44, 44);
+    ctx.fillStyle = '#fef9c3';
+    ctx.fillRect(16, 16, 32, 32);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(22, 22, 20, 20);
+  }, 223);
+
+  const ledPanelCanvas = makeHiResCanvas((ctx) => {
+    ctx.fillStyle = '#475569';
+    ctx.fillRect(0, 0, TEX_SIZE, TEX_SIZE);
+    ctx.fillStyle = '#e0f2fe';
+    ctx.fillRect(4, 4, 56, 56);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(10, 10, 44, 44);
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.25)';
+    ctx.fillRect(4, 30, 56, 3);
+    ctx.fillRect(30, 4, 3, 56);
+  }, 224);
+
+  const bookshelfCanvas = makeHiResCanvas((ctx, rng) => {
+    fillGrain(ctx, rng, ['#8c5b32', '#9c673b', '#7a4d27'], 0, TEX_SIZE, 2);
+    addSubtleBevel(ctx, '#b07b4b', '#523117', 3);
+    const spineColors = ['#ef4444', '#3b82f6', '#22c55e', '#f59e0b', '#a855f7', '#06b6d4', '#e11d48'];
+    for (const rowY of [8, 36]) {
+      ctx.fillStyle = '#291709';
+      ctx.fillRect(6, rowY, 52, 20);
+      let bx = 8;
+      while (bx < 52) {
+        const bw = 4 + Math.floor(rng() * 3);
+        const bh = 15 + Math.floor(rng() * 4);
+        ctx.fillStyle = spineColors[Math.floor(rng() * spineColors.length)];
+        ctx.fillRect(bx, rowY + (20 - bh), bw, bh);
+        ctx.fillStyle = 'rgba(255,255,255,0.28)';
+        ctx.fillRect(bx + 1, rowY + (20 - bh) + 2, Math.max(1, bw - 2), 2);
+        bx += bw + 1;
+      }
+    }
+  }, 225);
+
+  const woodCabinetCanvas = makeHiResCanvas((ctx, rng) => {
+    fillGrain(ctx, rng, ['#784c27', '#875730', '#69401e'], 0, TEX_SIZE, 2);
+    addSubtleBevel(ctx, '#a16c3f', '#42260f', 4);
+    ctx.fillStyle = '#4a2b13';
+    ctx.fillRect(6, 6, 52, 24);
+    ctx.fillRect(6, 34, 52, 24);
+    ctx.fillStyle = '#8d5b32';
+    ctx.fillRect(9, 9, 46, 18);
+    ctx.fillRect(9, 37, 46, 18);
+    // Brass drawer knobs
+    ctx.fillStyle = '#fbbf24';
+    ctx.fillRect(28, 16, 8, 4);
+    ctx.fillRect(28, 44, 8, 4);
+  }, 226);
+
+  const patternedRugCanvas = makeHiResCanvas((ctx) => {
+    ctx.fillStyle = '#991b1b';
+    ctx.fillRect(0, 0, TEX_SIZE, TEX_SIZE);
+    ctx.fillStyle = '#f59e0b';
+    ctx.fillRect(4, 4, 56, 56);
+    ctx.fillStyle = '#b91c1c';
+    ctx.fillRect(8, 8, 48, 48);
+    ctx.fillStyle = '#fef3c7';
+    ctx.fillRect(16, 16, 32, 32);
+    ctx.fillStyle = '#1e3a8a';
+    ctx.fillRect(22, 22, 20, 20);
+    ctx.fillStyle = '#f59e0b';
+    ctx.fillRect(28, 28, 8, 8);
+  }, 227);
+
+  // Physics, Chemistry & Nuclear Canvases
+  const lavaCanvas = makeHiResCanvas((ctx, rng) => {
+    fillGrain(ctx, rng, ['#ea580c', '#f97316', '#dc2626', '#fbbf24'], 0, TEX_SIZE, 4);
+    for (let i = 0; i < 24; i++) {
+      ctx.fillStyle = rng() > 0.4 ? '#fde047' : '#9a3412';
+      ctx.fillRect(Math.floor(rng() * 54), Math.floor(rng() * 54), 6 + Math.floor(rng() * 6), 4 + Math.floor(rng() * 6));
+    }
+  }, 228);
+
+  const acidCanvas = makeHiResCanvas((ctx, rng) => {
+    fillGrain(ctx, rng, ['#65a30d', '#84cc16', '#4d7c0f', '#a3e635'], 0, TEX_SIZE, 3);
+    for (let i = 0; i < 18; i++) {
+      ctx.fillStyle = '#d9f99d';
+      ctx.fillRect(Math.floor(rng() * 56), Math.floor(rng() * 56), 4, 4);
+    }
+  }, 229);
+
+  const uraniumCanvas = makeHiResCanvas((ctx, rng) => {
+    fillGrain(ctx, rng, ['#1e293b', '#334155', '#0f172a'], 0, TEX_SIZE, 2);
+    addSubtleBevel(ctx, '#475569', '#020617', 3);
+    for (let i = 0; i < 16; i++) {
+      ctx.fillStyle = rng() > 0.35 ? '#4ade80' : '#22c55e';
+      ctx.fillRect(8 + Math.floor(rng() * 44), 8 + Math.floor(rng() * 44), 6, 6);
+    }
+    ctx.fillStyle = '#bbf7d0';
+    ctx.fillRect(26, 26, 12, 12);
+  }, 230);
+
+  const makeNukeCanvas = (armed: boolean) =>
+    makeHiResCanvas((ctx) => {
+      ctx.fillStyle = '#18181b';
+      ctx.fillRect(0, 0, TEX_SIZE, TEX_SIZE);
+      // Hazard yellow & black top/bottom chevrons
+      for (let x = 0; x < TEX_SIZE; x += 8) {
+        ctx.fillStyle = (x / 8) % 2 === 0 ? '#facc15' : '#09090b';
+        ctx.fillRect(x, 0, 8, 10);
+        ctx.fillRect(x, TEX_SIZE - 10, 8, 10);
+      }
+      ctx.fillStyle = armed ? '#ef4444' : '#334155';
+      ctx.fillRect(10, 14, 44, 36);
+      // Glowing trefoil / nuclear core center
+      ctx.fillStyle = armed ? '#fef08a' : '#facc15';
+      ctx.fillRect(24, 24, 16, 16);
+      ctx.fillStyle = '#09090b';
+      ctx.fillRect(29, 29, 6, 6);
+      ctx.fillStyle = armed ? '#ffffff' : '#4ade80';
+      ctx.fillRect(16, 18, 8, 6);
+      ctx.fillRect(40, 18, 8, 6);
+      ctx.fillRect(28, 40, 8, 6);
+    }, armed ? 232 : 231);
+  const nukeOffCanvas = makeNukeCanvas(false);
+  const nukeOnCanvas = makeNukeCanvas(true);
+
+  const makeSpringPadCanvas = (powered: boolean) =>
+    makeHiResCanvas((ctx) => {
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(0, 0, TEX_SIZE, TEX_SIZE);
+      addSubtleBevel(ctx, '#64748b', '#0f172a', 3);
+      ctx.fillStyle = powered ? '#38bdf8' : '#0284c7';
+      ctx.fillRect(8, 8, 48, 48);
+      ctx.fillStyle = powered ? '#e0f2fe' : '#bae6fd';
+      // Upward chevron spring markings
+      ctx.fillRect(28, 14, 8, 8);
+      ctx.fillRect(20, 22, 24, 8);
+      ctx.fillRect(12, 30, 40, 8);
+      ctx.fillStyle = '#0ea5e9';
+      ctx.fillRect(18, 44, 28, 6);
+    }, powered ? 234 : 233);
+  const springOffCanvas = makeSpringPadCanvas(false);
+  const springOnCanvas = makeSpringPadCanvas(true);
+
+  const makeFanRotorCanvas = (powered: boolean) =>
+    makeHiResCanvas((ctx) => {
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(0, 0, TEX_SIZE, TEX_SIZE);
+      addSubtleBevel(ctx, '#94a3b8', '#0f172a', 4);
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(10, 10, 44, 44);
+      // Fan blades
+      ctx.fillStyle = powered ? '#38bdf8' : '#cbd5e1';
+      ctx.fillRect(28, 12, 8, 40);
+      ctx.fillRect(12, 28, 40, 8);
+      ctx.fillStyle = powered ? '#e0f2fe' : '#64748b';
+      ctx.fillRect(26, 26, 12, 12);
+    }, powered ? 236 : 235);
+  const fanOffCanvas = makeFanRotorCanvas(false);
+  const fanOnCanvas = makeFanRotorCanvas(true);
+
   const materials: Record<BlockType, THREE.Material | THREE.Material[]> = {
     grass: [grassSideMat, grassSideMat, grassTopMat, dirtMat, grassSideMat, grassSideMat],
     dirt: dirtMat,
@@ -1091,6 +1254,84 @@ export function createBlockMaterials(maxAnisotropy: number): BlockMaterialSet {
       },
       0.05
     ),
+    ceiling_bulb: makeMat(
+      ceilingBulbCanvas,
+      {
+        roughness: 0.22,
+        emissive: new THREE.Color('#fef08a'),
+        emissiveIntensity: 1.35,
+      },
+      0.03
+    ),
+    led_panel: makeMat(
+      ledPanelCanvas,
+      {
+        roughness: 0.18,
+        emissive: new THREE.Color('#e0f2fe'),
+        emissiveIntensity: 1.25,
+      },
+      0.02
+    ),
+    bookshelf: makeMat(bookshelfCanvas, { roughness: 0.78 }, 0.06),
+    wood_cabinet: makeMat(woodCabinetCanvas, { roughness: 0.7 }, 0.055),
+    patterned_rug: makeMat(patternedRugCanvas, { roughness: 0.92 }, 0.045),
+    lava: makeMat(
+      lavaCanvas,
+      {
+        roughness: 0.35,
+        emissive: new THREE.Color('#ff5500'),
+        emissiveIntensity: 1.45,
+      },
+      0.03
+    ),
+    acid: makeMat(
+      acidCanvas,
+      {
+        transparent: true,
+        opacity: 0.78,
+        roughness: 0.15,
+        emissive: new THREE.Color('#84cc16'),
+        emissiveIntensity: 0.85,
+        depthWrite: false,
+      },
+      0.02
+    ),
+    uranium: makeMat(
+      uraniumCanvas,
+      {
+        roughness: 0.32,
+        metalness: 0.35,
+        emissive: new THREE.Color('#22c55e'),
+        emissiveIntensity: 0.75,
+      },
+      0.05
+    ),
+    nuke_core: makeMat(
+      nukeOffCanvas,
+      {
+        roughness: 0.3,
+        metalness: 0.7,
+        emissive: new THREE.Color('#eab308'),
+        emissiveIntensity: 0.45,
+      },
+      0.05
+    ),
+    spring_pad: makeMat(
+      springOffCanvas,
+      {
+        roughness: 0.35,
+        metalness: 0.55,
+      },
+      0.04
+    ),
+    fan_rotor: makeMat(
+      fanOffCanvas,
+      {
+        roughness: 0.3,
+        metalness: 0.7,
+      },
+      0.045
+    ),
   };
 
   const poweredMaterials: Partial<Record<BlockType, THREE.Material | THREE.Material[]>> = {
@@ -1206,6 +1447,46 @@ export function createBlockMaterials(maxAnisotropy: number): BlockMaterialSet {
       },
       0.04
     ),
+    uranium: makeMat(
+      uraniumCanvas,
+      {
+        roughness: 0.25,
+        metalness: 0.45,
+        emissive: new THREE.Color('#4ade80'),
+        emissiveIntensity: 1.35,
+      },
+      0.05
+    ),
+    nuke_core: makeMat(
+      nukeOnCanvas,
+      {
+        roughness: 0.22,
+        metalness: 0.75,
+        emissive: new THREE.Color('#ef4444'),
+        emissiveIntensity: 1.25,
+      },
+      0.05
+    ),
+    spring_pad: makeMat(
+      springOnCanvas,
+      {
+        roughness: 0.25,
+        metalness: 0.6,
+        emissive: new THREE.Color('#38bdf8'),
+        emissiveIntensity: 0.9,
+      },
+      0.04
+    ),
+    fan_rotor: makeMat(
+      fanOnCanvas,
+      {
+        roughness: 0.22,
+        metalness: 0.75,
+        emissive: new THREE.Color('#0ea5e9'),
+        emissiveIntensity: 0.95,
+      },
+      0.045
+    ),
   };
 
   const previewSources: Record<BlockType, HTMLCanvasElement> = {
@@ -1278,6 +1559,17 @@ export function createBlockMaterials(maxAnisotropy: number): BlockMaterialSet {
     tnt: tntOffCanvas,
     thruster: thrusterOffCanvas,
     weather_beacon: weatherOnCanvas,
+    ceiling_bulb: ceilingBulbCanvas,
+    led_panel: ledPanelCanvas,
+    bookshelf: bookshelfCanvas,
+    wood_cabinet: woodCabinetCanvas,
+    patterned_rug: patternedRugCanvas,
+    lava: lavaCanvas,
+    acid: acidCanvas,
+    uranium: uraniumCanvas,
+    nuke_core: nukeOffCanvas,
+    spring_pad: springOffCanvas,
+    fan_rotor: fanOffCanvas,
   };
 
   for (const type of BLOCK_TYPES) {
