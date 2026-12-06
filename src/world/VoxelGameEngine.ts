@@ -697,6 +697,9 @@ export class VoxelGameEngine {
     this.companion.onStatusChange = (status) => {
       this.callbacks.onCompanionStatus?.(status);
     };
+    this.companion.onSelfRecover = (msg) => {
+      this.callbacks.onFeedbackToast?.(msg);
+    };
     this.companion.onBehaviorModeChange = (mode) => {
       this.callbacks.onBehaviorModeChange?.(mode);
     };

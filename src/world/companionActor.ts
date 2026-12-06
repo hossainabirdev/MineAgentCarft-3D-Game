@@ -279,12 +279,22 @@ export class CompanionActor {
   private hoverThrustCooldown = 0;
   private isFlyingThisFrame = false;
   private lastBuildSectorKey = '';
+  private workStagnationTimer = 0;
+  private recoveryStage = 0;
+  private navProbeTimer = 0;
+  private navRefDist = Infinity;
+  private navRefKey = '';
+  private lastBuildApproachDist = Infinity;
+  private buildApproachProbeTimer = 0;
+  private verticalBlockedTimer = 0;
+  private lastRecoveryToastAt = -30;
 
   public onStatusChange?: (status: {
     busy: boolean;
     label: string;
     progress: number;
   }) => void;
+  public onSelfRecover?: (message: string) => void;
   public onBehaviorModeChange?: (mode: CompanionBehaviorMode) => void;
   public onCarryingChange?: (item: CarriedItem | null) => void;
   public onBlockEffect?: (x: number, y: number, z: number, color: string) => void;
@@ -1194,6 +1204,14 @@ export class CompanionActor {
     this.moveStuckTimer = 0;
     this.breachAttempts = 0;
     this.progressProbeTimer = 0;
+    this.workStagnationTimer = 0;
+    this.recoveryStage = 0;
+    this.navProbeTimer = 0;
+    this.navRefDist = Infinity;
+    this.navRefKey = '';
+    this.lastBuildApproachDist = Infinity;
+    this.buildApproachProbeTimer = 0;
+    this.verticalBlockedTimer = 0;
     this.activePath.length = 0;
     this.activePathGoalKey = '';
 
@@ -1996,6 +2014,14 @@ export class CompanionActor {
     this.moveStuckTimer = 0;
     this.breachAttempts = 0;
     this.progressProbeTimer = 0;
+    this.workStagnationTimer = 0;
+    this.recoveryStage = 0;
+    this.navProbeTimer = 0;
+    this.navRefDist = Infinity;
+    this.navRefKey = '';
+    this.lastBuildApproachDist = Infinity;
+    this.buildApproachProbeTimer = 0;
+    this.verticalBlockedTimer = 0;
     this.activePath.length = 0;
     this.activePathGoalKey = '';
     this.builderHoverActive = false;
@@ -2274,7 +2300,7 @@ export class CompanionActor {
       return [];
     }
 
-    const pad = 16;
+    const pad = Math.min(34, Math.max(18, Math.round(Math.hypot(gx - startX, gz - startZ) * 0.45) + 14));
     const minX = Math.max(WORLD_MIN_XZ, Math.min(startX, gx) - pad);
     const maxX = Math.min(WORLD_MAX_XZ, Math.max(startX, gx) + pad);
     const minZ = Math.max(WORLD_MIN_XZ, Math.min(startZ, gz) - pad);
@@ -2322,7 +2348,7 @@ export class CompanionActor {
     let expansions = 0;
     let reachedKey: string | null = null;
 
-    while (open.length > 0 && expansions < 650) {
+    while (open.length > 0 && expansions < 2400) {
       let bestIdx = 0;
       for (let i = 1; i < open.length; i++) {
         if (open[i].f < open[bestIdx].f) bestIdx = i;
@@ -2672,6 +2698,331 @@ export class CompanionActor {
     }
   }
 
+  private popOutOfSolidBlocks(world: VoxelWorld): boolean {
+    const px = this.group.position.x;
+    const py = this.group.position.y;
+    const pz = this.group.position.z;
+    if (!this.collidesAt(px, py, pz, world)) return false;
+
+    for (let r = 1; r <= 6; r++) {
+      for (const dy of [0, 1, 2, -1, 3, 4]) {
+        const ny = THREE.MathUtils.clamp(py + dy, 1, WORLD_MAX_Y - 2);
+        for (let a = 0; a < 8; a++) {
+          const ang = (a / 8) * Math.PI * 2;
+          const nx = THREE.MathUtils.clamp(px + Math.cos(ang) * r, WORLD_MIN_XZ + 1, WORLD_MAX_XZ - 1);
+          const nz = THREE.MathUtils.clamp(pz + Math.sin(ang) * r, WORLD_MIN_XZ + 1, WORLD_MAX_XZ - 1);
+          if (!this.collidesAt(nx, ny, nz, world)) {
+            this.group.position.set(nx, ny, nz);
+            this.onBlockEffect?.(nx, ny + 0.5, nz, '#38bdf8');
+            return true;
+          }
+        }
+      }
+    }
+
+    const openTopY = Math.min(WORLD_MAX_Y - 2, this.findFloorBelow(px, WORLD_MAX_Y - 1, pz, world) + 0.5);
+    if (!this.collidesAt(px, openTopY, pz, world)) {
+      this.group.position.set(px, openTopY, pz);
+      this.onBlockEffect?.(px, openTopY + 0.5, pz, '#38bdf8');
+      return true;
+    }
+    return false;
+  }
+
+  private hasOverheadBlock(px: number, py: number, pz: number, world: VoxelWorld): boolean {
+    const rx = Math.round(px);
+    const rz = Math.round(pz);
+    const startY = Math.round(py + 2);
+    const endY = Math.min(WORLD_MAX_Y, startY + 4);
+    for (let y = startY; y <= endY; y++) {
+      if (world.isSolidAt(rx, y, rz)) return true;
+    }
+    return false;
+  }
+
+  private findNearestOpenAirExit(px: number, py: number, pz: number, world: VoxelWorld): { x: number; z: number } | null {
+    const startX = Math.round(px);
+    const startZ = Math.round(pz);
+    for (let r = 2; r <= 18; r += 2) {
+      for (let a = 0; a < 12; a++) {
+        const ang = (a / 12) * Math.PI * 2;
+        const cx = THREE.MathUtils.clamp(Math.round(startX + Math.cos(ang) * r), WORLD_MIN_XZ + 1, WORLD_MAX_XZ - 1);
+        const cz = THREE.MathUtils.clamp(Math.round(startZ + Math.sin(ang) * r), WORLD_MIN_XZ + 1, WORLD_MAX_XZ - 1);
+        if (!this.collidesAt(cx, py, cz, world) && !this.hasOverheadBlock(cx, py, cz, world)) {
+          return { x: cx, z: cz };
+        }
+      }
+    }
+    return null;
+  }
+
+  private findOptimalWorkVantage(
+    tx: number,
+    ty: number,
+    tz: number,
+    world: VoxelWorld
+  ): { x: number; y: number; z: number; hover: boolean } | null {
+    const curX = this.group.position.x;
+    const curZ = this.group.position.z;
+    const baseAngle = Math.atan2(curZ - tz, curX - tx);
+
+    let foundBest = false;
+    let bestScore = Infinity;
+    let bestX = 0;
+    let bestY = 0;
+    let bestZ = 0;
+    let bestHover = false;
+    const radii = [3.5, 5.5, 7.2, 1.8, 9.5, 12.5];
+    const yOffsets = [0.6, 2.2, -1.2, 4.0, -3.0, 6.0];
+
+    for (const r of radii) {
+      for (let i = 0; i < 12; i++) {
+        const ang = baseAngle + (i / 12) * Math.PI * 2;
+        const cx = THREE.MathUtils.clamp(tx + Math.cos(ang) * r, WORLD_MIN_XZ + 1, WORLD_MAX_XZ - 1);
+        const cz = THREE.MathUtils.clamp(tz + Math.sin(ang) * r, WORLD_MIN_XZ + 1, WORLD_MAX_XZ - 1);
+        const floorY = this.findFloorBelow(cx, Math.min(WORLD_MAX_Y - 1, ty + 6), cz, world);
+
+        for (const dy of yOffsets) {
+          const cy = THREE.MathUtils.clamp(ty + dy, 1.0, WORLD_MAX_Y - 2);
+          if (this.collidesAt(cx, cy, cz, world)) continue;
+
+          const isGrounded = Math.abs(cy - floorY) <= 0.9;
+          const openSky = !this.hasOverheadBlock(cx, cy, cz, world);
+          const distFromCur = Math.hypot(cx - curX, cz - curZ);
+          const distFromTarget = Math.hypot(cx - tx, cz - tz);
+          // Prefer close unobstructed spots within working reach (<= 8m) and open sky/grounded
+          const score =
+            (distFromTarget <= 8.2 ? 0 : 120) +
+            distFromTarget * 1.4 +
+            distFromCur * 0.15 -
+            (openSky ? 12 : 0) -
+            (isGrounded ? 6 : 0);
+
+          if (!foundBest || score < bestScore) {
+            foundBest = true;
+            bestScore = score;
+            bestX = cx;
+            bestY = cy;
+            bestZ = cz;
+            bestHover = !isGrounded;
+          }
+        }
+      }
+      if (foundBest && bestScore < 20) break;
+    }
+
+    if (foundBest) {
+      return { x: bestX, y: bestY, z: bestZ, hover: bestHover };
+    }
+
+    // Ultimate fallback: open sky directly above target
+    const skyY = THREE.MathUtils.clamp(
+      this.findFloorBelow(tx, WORLD_MAX_Y - 1, tz, world) + 1.5,
+      1.5,
+      WORLD_MAX_Y - 2
+    );
+    if (!this.collidesAt(tx, skyY, tz, world)) {
+      return { x: tx, y: skyY, z: tz, hover: true };
+    }
+    return null;
+  }
+
+  private getStepTargetCoords(
+    step: QueuedStep,
+    world: VoxelWorld
+  ): { x: number; y: number; z: number; key: string } | null {
+    if (step.kind === 'place' || step.kind === 'remove') {
+      return { x: step.x, y: step.y, z: step.z, key: `blk:${step.x},${step.y},${step.z}` };
+    }
+    if (step.kind === 'move') {
+      const ty = step.y ?? this.findFloorBelow(step.x, WORLD_MAX_Y - 1, step.z, world);
+      return { x: step.x, y: ty, z: step.z, key: `mov:${step.x},${ty.toFixed(1)},${step.z}` };
+    }
+    if (step.kind === 'use_switch' || step.kind === 'pick_up' || step.kind === 'drop_item') {
+      return { x: step.x, y: step.y, z: step.z, key: `${step.kind}:${step.x},${step.y},${step.z}` };
+    }
+    if (step.kind === 'use_device') {
+      const coords = this.onFindDeviceCoords?.(step.action.targetName);
+      if (!coords) return null;
+      const ty = world.getSurfaceY(coords.x, coords.z) + 0.5;
+      return { x: coords.x, y: ty, z: coords.z, key: `dev:${coords.x},${coords.z}` };
+    }
+    if (step.kind === 'spawn_invention' || step.kind === 'spawn_bot') {
+      const ty = world.getSurfaceY(step.action.x, step.action.z) + 0.5;
+      return {
+        x: step.action.x,
+        y: ty,
+        z: step.action.z,
+        key: `${step.kind}:${step.action.x},${step.action.z}`,
+      };
+    }
+    return null;
+  }
+
+  private runIntelligentStallWatchdog(
+    dt: number,
+    headStep: QueuedStep,
+    world: VoxelWorld,
+    elapsed: number
+  ) {
+    this.workStagnationTimer += dt;
+    this.navProbeTimer += dt;
+
+    const target = this.getStepTargetCoords(headStep, world);
+    if (target) {
+      if (target.key !== this.navRefKey) {
+        this.navRefKey = target.key;
+        this.navRefDist = Math.hypot(
+          target.x - this.group.position.x,
+          target.y - this.group.position.y,
+          target.z - this.group.position.z
+        );
+        this.navProbeTimer = 0;
+      } else if (this.navProbeTimer >= 1.2) {
+        const curDist = Math.hypot(
+          target.x - this.group.position.x,
+          target.y - this.group.position.y,
+          target.z - this.group.position.z
+        );
+        if (curDist < this.navRefDist - 1.6) {
+          // Making genuine travel progress across the map (e.g. long flight/walk to far coordinates)
+          this.navRefDist = curDist;
+          this.workStagnationTimer = Math.max(0, this.workStagnationTimer - 1.1);
+          this.recoveryStage = 0;
+        }
+        this.navProbeTimer = 0;
+      }
+    }
+
+    const tx = target?.x ?? this.group.position.x;
+    const ty = target?.y ?? this.group.position.y;
+    const tz = target?.z ?? this.group.position.z;
+    const dx = tx - this.group.position.x;
+    const dz = tz - this.group.position.z;
+
+    // Stage 1 (~3.5s): Inspect local collision / doors / replan wide A*
+    if (this.workStagnationTimer >= 3.5 && this.recoveryStage < 1) {
+      this.recoveryStage = 1;
+      this.popOutOfSolidBlocks(world);
+      this.tryAutoOpenDoorAhead(dx, dz, world);
+      this.wallFollowSign = this.wallFollowSign === 1 ? -1 : 1;
+      this.activePath.length = 0;
+      this.pathReplanCooldown = 0;
+      this.moveStuckTimer = 0;
+      this.emitStatus(
+        true,
+        'Checking obstacle & rerouting...',
+        this.totalBatchBlocks > 0
+          ? Math.min(1, this.processedBatchBlocks / this.totalBatchBlocks)
+          : 0
+      );
+    }
+
+    // Stage 2 (~7.5s): Engage aerial hover + exit overhead ceilings if trapped indoors
+    if (this.workStagnationTimer >= 7.5 && this.recoveryStage < 2) {
+      this.recoveryStage = 2;
+      this.popOutOfSolidBlocks(world);
+      this.builderHoverActive = true;
+      if (this.hasOverheadBlock(this.group.position.x, this.group.position.y, this.group.position.z, world)) {
+        const exit = this.findNearestOpenAirExit(this.group.position.x, this.group.position.y, this.group.position.z, world);
+        if (exit) {
+          const exitY = Math.max(
+            this.group.position.y,
+            this.findFloorBelow(exit.x, WORLD_MAX_Y - 1, exit.z, world) + 0.5
+          );
+          if (!this.collidesAt(exit.x, exitY, exit.z, world)) {
+            this.group.position.set(exit.x, exitY, exit.z);
+            this.onBlockEffect?.(exit.x, exitY + 0.4, exit.z, '#38bdf8');
+          }
+        }
+      }
+      this.tryBreachEscape(dx, dz, world);
+      this.activePath.length = 0;
+      this.moveStuckTimer = 0;
+      this.emitStatus(
+        true,
+        'Escaping tight spot & flying over...',
+        this.totalBatchBlocks > 0
+          ? Math.min(1, this.processedBatchBlocks / this.totalBatchBlocks)
+          : 0
+      );
+    }
+
+    // Stage 3 (~11.5s): Find clear 3D working vantage point within reach
+    if (this.workStagnationTimer >= 11.5 && this.recoveryStage < 3) {
+      this.recoveryStage = 3;
+      const vantage = this.findOptimalWorkVantage(tx, ty, tz, world);
+      if (vantage) {
+        this.group.position.set(vantage.x, vantage.y, vantage.z);
+        this.builderHoverActive = vantage.hover;
+        this.onBlockEffect?.(vantage.x, vantage.y + 0.5, vantage.z, '#38bdf8');
+      } else {
+        this.popOutOfSolidBlocks(world);
+        this.builderHoverActive = true;
+      }
+      this.moveStuckTimer = 0;
+      this.verticalBlockedTimer = 0;
+      this.activePath.length = 0;
+      this.emitStatus(
+        true,
+        'Found clear angle — resuming...',
+        this.totalBatchBlocks > 0
+          ? Math.min(1, this.processedBatchBlocks / this.totalBatchBlocks)
+          : 0
+      );
+    }
+
+    // Stage 4 (15.0s HARD GUARANTEE): Never exceed 15s without placing a block or executing task!
+    if (this.workStagnationTimer >= 15.0) {
+      const vantage = this.findOptimalWorkVantage(tx, ty, tz, world);
+      if (vantage) {
+        this.group.position.set(vantage.x, vantage.y, vantage.z);
+        this.builderHoverActive = vantage.hover;
+      } else {
+        this.popOutOfSolidBlocks(world);
+        this.builderHoverActive = true;
+      }
+
+      if (headStep.kind === 'place' || headStep.kind === 'remove') {
+        this.approachBlocked = true;
+      } else if (headStep.kind === 'move') {
+        const landX = THREE.MathUtils.clamp(tx, WORLD_MIN_XZ + 1, WORLD_MAX_XZ - 1);
+        const landZ = THREE.MathUtils.clamp(tz, WORLD_MIN_XZ + 1, WORLD_MAX_XZ - 1);
+        const landY =
+          headStep.y !== undefined
+            ? THREE.MathUtils.clamp(headStep.y, 1, WORLD_MAX_Y - 2)
+            : this.findFloorBelow(landX, WORLD_MAX_Y - 1, landZ, world);
+        if (!this.collidesAt(landX, landY, landZ, world)) {
+          this.group.position.set(landX, landY, landZ);
+        }
+        this.builderHoverActive = false;
+        this.activePath.length = 0;
+        this.queue.shift();
+      } else {
+        this.approachBlocked = true;
+      }
+
+      this.moveStuckTimer = 0;
+      this.breachAttempts = 0;
+      this.verticalBlockedTimer = 0;
+      this.buildApproachProbeTimer = 0;
+      this.workStagnationTimer = 0;
+      this.recoveryStage = 0;
+      this.stepTimer = Math.max(this.stepTimer, 0.05);
+      this.onBlockEffect?.(
+        this.group.position.x,
+        this.group.position.y + 0.6,
+        this.group.position.z,
+        '#34d399'
+      );
+
+      if (elapsed - this.lastRecoveryToastAt > 12) {
+        this.lastRecoveryToastAt = elapsed;
+        this.onSelfRecover?.('AI detected a stuck spot, rerouted cleanly & resumed building');
+      }
+    }
+  }
+
   public update(
     delta: number,
     world: VoxelWorld,
@@ -2716,6 +3067,14 @@ export class CompanionActor {
 
     const headStep = this.queue[0];
     if (!headStep) {
+      this.workStagnationTimer = 0;
+      this.recoveryStage = 0;
+      this.navProbeTimer = 0;
+      this.navRefDist = Infinity;
+      this.navRefKey = '';
+      this.lastBuildApproachDist = Infinity;
+      this.buildApproachProbeTimer = 0;
+      this.verticalBlockedTimer = 0;
       this.builderHoverActive = false;
       this.buildCursorMesh.visible = false;
       this.syncCarriedVisual();
@@ -2921,25 +3280,32 @@ export class CompanionActor {
           }
         }
       }
-    } else if (headStep.kind === 'move') {
+    } else {
+      this.runIntelligentStallWatchdog(dt, headStep, world, elapsed);
+      const activeHead = this.queue[0];
+      if (!activeHead) {
+        // Watchdog completed a blocked move step cleanly
+      } else if (activeHead.kind === 'move') {
       this.buildCursorMesh.visible = false;
       this.buildTargetAimY = null;
-      const dx = headStep.x - this.group.position.x;
-      const dz = headStep.z - this.group.position.z;
+      const dx = activeHead.x - this.group.position.x;
+      const dz = activeHead.z - this.group.position.z;
       const dist = Math.hypot(dx, dz);
       const targetFloorY =
-        headStep.y !== undefined
-          ? Math.max(0.5, headStep.y)
-          : this.findFloorBelow(headStep.x, WORLD_MAX_Y - 1, headStep.z, world);
+        activeHead.y !== undefined
+          ? Math.max(0.5, activeHead.y)
+          : this.findFloorBelow(activeHead.x, WORLD_MAX_Y - 1, activeHead.z, world);
       const vertDiff = targetFloorY - this.group.position.y;
       const needsElevatedFlight =
-        (headStep.y !== undefined && Math.abs(vertDiff) > 2.2) ||
+        (activeHead.y !== undefined && Math.abs(vertDiff) > 2.2) ||
         this.moveStuckTimer > 0.75;
 
-      if (dist < 0.9 && (headStep.y === undefined || Math.abs(vertDiff) < 1.6)) {
+      if (dist < 0.9 && (activeHead.y === undefined || Math.abs(vertDiff) < 1.6)) {
         this.moveStuckTimer = 0;
         this.breachAttempts = 0;
         this.progressProbeTimer = 0;
+        this.workStagnationTimer = 0;
+        this.recoveryStage = 0;
         this.builderHoverActive = false;
         this.activePath.length = 0;
         this.queue.shift();
@@ -2968,23 +3334,28 @@ export class CompanionActor {
         const desiredY = dist < 2.2 ? targetFloorY : THREE.MathUtils.clamp(safeCruiseY, 1.5, WORLD_MAX_Y - 1.5);
         const yStep = Math.min(Math.abs(desiredY - this.group.position.y), 18 * dt);
         if (Math.abs(desiredY - this.group.position.y) > 0.05) {
-          this.group.position.y += Math.sign(desiredY - this.group.position.y) * yStep;
+          const nextFlyY = this.group.position.y + Math.sign(desiredY - this.group.position.y) * yStep;
+          if (!this.collidesAt(this.group.position.x, nextFlyY, this.group.position.z, world)) {
+            this.group.position.y = nextFlyY;
+          }
         }
         const flew = dist >= 0.4 ? this.tryAirFlyMove(dx, dz, flyStep, world) : true;
         if (!flew) {
           this.moveStuckTimer += dt;
           if (this.moveStuckTimer > 3.6) {
             // Final unstoppable fallback: clean hover-warp to walkable landing spot
-            const landX = THREE.MathUtils.clamp(headStep.x, WORLD_MIN_XZ + 1, WORLD_MAX_XZ - 1);
-            const landZ = THREE.MathUtils.clamp(headStep.z, WORLD_MIN_XZ + 1, WORLD_MAX_XZ - 1);
+            const landX = THREE.MathUtils.clamp(activeHead.x, WORLD_MIN_XZ + 1, WORLD_MAX_XZ - 1);
+            const landZ = THREE.MathUtils.clamp(activeHead.z, WORLD_MIN_XZ + 1, WORLD_MAX_XZ - 1);
             const landY =
-              headStep.y !== undefined
-                ? THREE.MathUtils.clamp(headStep.y, 1, WORLD_MAX_Y - 2)
+              activeHead.y !== undefined
+                ? THREE.MathUtils.clamp(activeHead.y, 1, WORLD_MAX_Y - 2)
                 : this.findFloorBelow(landX, WORLD_MAX_Y - 1, landZ, world);
             this.group.position.set(landX, landY, landZ);
             this.onBlockEffect?.(landX, landY + 0.6, landZ, '#38bdf8');
             this.moveStuckTimer = 0;
             this.breachAttempts = 0;
+            this.workStagnationTimer = 0;
+            this.recoveryStage = 0;
             this.builderHoverActive = false;
             this.activePath.length = 0;
             this.queue.shift();
@@ -3000,8 +3371,8 @@ export class CompanionActor {
         const speed = 13.5 * this.movementSpeedMultiplier;
         const stepDist = Math.min(dist, speed * dt);
         const { moved, aimX, aimZ } = this.moveAlongPathOrSteer(
-          headStep.x,
-          headStep.z,
+          activeHead.x,
+          activeHead.z,
           stepDist,
           0.6,
           world,
@@ -3040,8 +3411,8 @@ export class CompanionActor {
         const targetYaw = Math.atan2(aimX, aimZ);
         this.group.rotation.y = lerpAngle(this.group.rotation.y, targetYaw, dt * 13);
       }
-    } else if (headStep.kind === 'use_device') {
-      const targetCoords = this.onFindDeviceCoords?.(headStep.action.targetName);
+    } else if (activeHead.kind === 'use_device') {
+      const targetCoords = this.onFindDeviceCoords?.(activeHead.action.targetName);
       const dx = targetCoords ? targetCoords.x - this.group.position.x : 0;
       const dz = targetCoords ? targetCoords.z - this.group.position.z : 0;
       const dist = targetCoords ? Math.hypot(dx, dz) : 0;
@@ -3068,11 +3439,13 @@ export class CompanionActor {
           this.group.rotation.y = lerpAngle(this.group.rotation.y, Math.atan2(dx, dz), dt * 14);
         }
         this.queue.shift();
+        this.workStagnationTimer = 0;
+        this.recoveryStage = 0;
         this.approachBlocked = false;
         this.moveStuckTimer = 0;
         this.activePath.length = 0;
         this.swingTimer = 0.2;
-        const devRes = this.onUseDevice?.(headStep.action);
+        const devRes = this.onUseDevice?.(activeHead.action);
         if (devRes) {
           this.taskInteractions.push(devRes);
         }
@@ -3089,10 +3462,10 @@ export class CompanionActor {
         }
         soundEngine.playChime();
       }
-    } else if (headStep.kind === 'use_switch' || headStep.kind === 'pick_up' || headStep.kind === 'drop_item') {
-      const tx = headStep.x;
-      const ty = headStep.y;
-      const tz = headStep.z;
+    } else if (activeHead.kind === 'use_switch' || activeHead.kind === 'pick_up' || activeHead.kind === 'drop_item') {
+      const tx = activeHead.x;
+      const ty = activeHead.y;
+      const tz = activeHead.z;
       const dx = tx - this.group.position.x;
       const dz = tz - this.group.position.z;
       const dist = Math.hypot(dx, dz);
@@ -3126,34 +3499,36 @@ export class CompanionActor {
       } else {
         this.group.rotation.y = lerpAngle(this.group.rotation.y, Math.atan2(dx, dz), dt * 14);
         this.queue.shift();
+        this.workStagnationTimer = 0;
+        this.recoveryStage = 0;
         this.approachBlocked = false;
         this.moveStuckTimer = 0;
         this.activePath.length = 0;
         this.swingTimer = 0.18;
-        if (headStep.kind === 'use_switch') {
+        if (activeHead.kind === 'use_switch') {
           const res = this.onUseBlock?.(tx, ty, tz);
           if (res) {
             this.taskInteractions.push(`${res}@(${tx},${ty},${tz})`);
             this.onBlockEffect?.(tx, ty + 0.4, tz, '#ef4444');
           }
           this.triggerGesture('point', tx, tz);
-        } else if (headStep.kind === 'pick_up') {
+        } else if (activeHead.kind === 'pick_up') {
           const res = this.executePickUpAt(tx, ty, tz, world);
           if (res) {
             this.taskInteractions.push(res);
           }
           this.triggerGesture('nod');
         } else {
-          const res = this.executeDropAt(tx, ty, tz, headStep.facing, world);
+          const res = this.executeDropAt(tx, ty, tz, activeHead.facing, world);
           if (res) {
             this.taskInteractions.push(res);
           }
           this.triggerGesture('point', tx, tz);
         }
       }
-    } else if (headStep.kind === 'spawn_invention' || headStep.kind === 'spawn_bot') {
-      const tx = headStep.action.x;
-      const tz = headStep.action.z;
+    } else if (activeHead.kind === 'spawn_invention' || activeHead.kind === 'spawn_bot') {
+      const tx = activeHead.action.x;
+      const tz = activeHead.action.z;
       const dx = tx - this.group.position.x;
       const dz = tz - this.group.position.z;
       const dist = Math.hypot(dx, dz);
@@ -3187,89 +3562,107 @@ export class CompanionActor {
       } else {
         this.group.rotation.y = lerpAngle(this.group.rotation.y, Math.atan2(dx, dz), dt * 12);
         this.queue.shift();
+        this.workStagnationTimer = 0;
+        this.recoveryStage = 0;
         this.approachBlocked = false;
         this.activePath.length = 0;
         this.swingTimer = 0.18;
-        if (headStep.kind === 'spawn_invention') {
-          this.onSpawnInvention?.(headStep.action);
-          this.taskSpawned.push(`invention:${headStep.action.name}`);
+        if (activeHead.kind === 'spawn_invention') {
+          this.onSpawnInvention?.(activeHead.action);
+          this.taskSpawned.push(`invention:${activeHead.action.name}`);
           this.onBlockEffect?.(tx, world.getSurfaceY(tx, tz) + 1, tz, '#38bdf8');
           this.triggerGesture('point', tx, tz);
         } else {
-          const spawnedLabel = this.onSpawnBot?.(headStep.action);
+          const spawnedLabel = this.onSpawnBot?.(activeHead.action);
           this.taskSpawned.push(
-            spawnedLabel || `bot:${headStep.action.name}(${headStep.action.role})`
+            spawnedLabel || `bot:${activeHead.action.name}(${activeHead.action.role})`
           );
           const fxY =
-            headStep.action.y !== undefined ? headStep.action.y + 1 : world.getSurfaceY(tx, tz) + 1;
+            activeHead.action.y !== undefined ? activeHead.action.y + 1 : world.getSurfaceY(tx, tz) + 1;
           this.onBlockEffect?.(tx, fxY, tz, '#34d399');
           this.triggerGesture('nod');
         }
         soundEngine.playChime();
       }
-    } else if (headStep.kind === 'command_bots') {
+    } else if (activeHead.kind === 'command_bots') {
       this.queue.shift();
-      if (headStep.action.x !== undefined && headStep.action.z !== undefined) {
-        const dx = headStep.action.x - this.group.position.x;
-        const dz = headStep.action.z - this.group.position.z;
+      this.workStagnationTimer = 0;
+      this.recoveryStage = 0;
+      if (activeHead.action.x !== undefined && activeHead.action.z !== undefined) {
+        const dx = activeHead.action.x - this.group.position.x;
+        const dz = activeHead.action.z - this.group.position.z;
         if (Math.hypot(dx, dz) > 0.4) {
           this.group.rotation.y = Math.atan2(dx, dz);
         }
         const fxY =
-          headStep.action.y !== undefined
-            ? headStep.action.y + 1
-            : world.getSurfaceY(headStep.action.x, headStep.action.z) + 1;
-        this.onBlockEffect?.(headStep.action.x, fxY, headStep.action.z, '#38bdf8');
+          activeHead.action.y !== undefined
+            ? activeHead.action.y + 1
+            : world.getSurfaceY(activeHead.action.x, activeHead.action.z) + 1;
+        this.onBlockEffect?.(activeHead.action.x, fxY, activeHead.action.z, '#38bdf8');
       }
-      const cmdLabel = this.onCommandBots?.(headStep.action);
-      this.taskInteractions.push(cmdLabel || `bots:${headStep.action.command}`);
+      const cmdLabel = this.onCommandBots?.(activeHead.action);
+      this.taskInteractions.push(cmdLabel || `bots:${activeHead.action.command}`);
       this.swingTimer = 0.16;
-      this.triggerGesture('point', headStep.action.x, headStep.action.z);
+      this.triggerGesture('point', activeHead.action.x, activeHead.action.z);
       soundEngine.playChime();
-    } else if (headStep.kind === 'spawn_creature') {
+    } else if (activeHead.kind === 'spawn_creature') {
       this.queue.shift();
-      const tx = headStep.action.x;
-      const tz = headStep.action.z;
+      this.workStagnationTimer = 0;
+      this.recoveryStage = 0;
+      const tx = activeHead.action.x;
+      const tz = activeHead.action.z;
       const dx = tx - this.group.position.x;
       const dz = tz - this.group.position.z;
       if (Math.hypot(dx, dz) > 0.4) {
         this.group.rotation.y = Math.atan2(dx, dz);
       }
-      const spawned = this.onSpawnCreature?.(headStep.action);
-      this.taskSpawned.push(spawned || `creature:${headStep.action.species}`);
-      const fxY = headStep.action.y ?? world.getSurfaceY(tx, tz) + 1.5;
+      const spawned = this.onSpawnCreature?.(activeHead.action);
+      this.taskSpawned.push(spawned || `creature:${activeHead.action.species}`);
+      const fxY = activeHead.action.y ?? world.getSurfaceY(tx, tz) + 1.5;
       this.onBlockEffect?.(tx, fxY, tz, '#4ade80');
       this.swingTimer = 0.16;
       this.triggerGesture('point', tx, tz);
       soundEngine.playChime();
-    } else if (headStep.kind === 'command_creatures') {
+    } else if (activeHead.kind === 'command_creatures') {
       this.queue.shift();
-      const res = this.onCommandCreatures?.(headStep.action);
-      this.taskInteractions.push(res || `creatures:${headStep.action.command}`);
+      this.workStagnationTimer = 0;
+      this.recoveryStage = 0;
+      const res = this.onCommandCreatures?.(activeHead.action);
+      this.taskInteractions.push(res || `creatures:${activeHead.action.command}`);
       this.swingTimer = 0.14;
-      this.triggerGesture('point', headStep.action.x, headStep.action.z);
+      this.triggerGesture('point', activeHead.action.x, activeHead.action.z);
       soundEngine.playChime();
-    } else if (headStep.kind === 'look_at_player') {
+    } else if (activeHead.kind === 'look_at_player') {
       const dx = playerPos.x - this.group.position.x;
       const dz = playerPos.z - this.group.position.z;
       this.group.rotation.y = Math.atan2(dx, dz);
       this.queue.shift();
-    } else if (headStep.kind === 'gesture') {
-      this.triggerGesture(headStep.gesture, headStep.targetX, headStep.targetZ);
+      this.workStagnationTimer = 0;
+      this.recoveryStage = 0;
+    } else if (activeHead.kind === 'gesture') {
+      this.triggerGesture(activeHead.gesture, activeHead.targetX, activeHead.targetZ);
       this.queue.shift();
-    } else if (headStep.kind === 'place' || headStep.kind === 'remove') {
-      const dx = headStep.x - this.group.position.x;
-      const dz = headStep.z - this.group.position.z;
+      this.workStagnationTimer = 0;
+      this.recoveryStage = 0;
+    } else if (activeHead.kind === 'place' || activeHead.kind === 'remove') {
+      const dx = activeHead.x - this.group.position.x;
+      const dz = activeHead.z - this.group.position.z;
       const flatDist = Math.hypot(dx, dz);
-      this.buildTargetAimY = headStep.y;
+      this.buildTargetAimY = activeHead.y;
 
-      const sectorKey = `${Math.floor(headStep.x / 10)},${Math.floor(headStep.z / 10)}`;
+      const sectorKey = `${Math.floor(activeHead.x / 10)},${Math.floor(activeHead.z / 10)}`;
       if (sectorKey !== this.lastBuildSectorKey) {
         this.lastBuildSectorKey = sectorKey;
         this.approachBlocked = false;
         this.moveStuckTimer = 0;
         this.breachAttempts = 0;
+        this.lastBuildApproachDist = flatDist;
+        this.buildApproachProbeTimer = 0;
+        this.verticalBlockedTimer = 0;
       }
+
+      // Immediately escape if newly placed blocks trapped the companion capsule
+      this.popOutOfSolidBlocks(world);
 
       // Determine whether this build target is elevated/sky-based so companion hovers stably instead of pillar-spamming & falling
       const floorHere = this.findFloorBelow(
@@ -3278,9 +3671,9 @@ export class CompanionActor {
         this.group.position.z,
         world
       );
-      const floorUnderTarget = this.findFloorBelow(headStep.x, headStep.y - 0.5, headStep.z, world);
-      const needsHighReach = headStep.y > this.group.position.y + 6.2;
-      const targetIsElevated = headStep.y - floorUnderTarget > 5.5;
+      const floorUnderTarget = this.findFloorBelow(activeHead.x, activeHead.y - 0.5, activeHead.z, world);
+      const needsHighReach = activeHead.y > this.group.position.y + 6.2;
+      const targetIsElevated = activeHead.y - floorUnderTarget > 5.5;
       const alreadyHoveringOverGap =
         this.builderHoverActive && this.group.position.y - floorHere > 1.8;
 
@@ -3288,8 +3681,8 @@ export class CompanionActor {
         this.builderHoverActive = true;
       } else if (
         this.builderHoverActive &&
-        headStep.y <= floorHere + 5.2 &&
-        Math.abs(headStep.y - this.group.position.y) <= 4.5
+        activeHead.y <= floorHere + 5.2 &&
+        Math.abs(activeHead.y - this.group.position.y) <= 4.5
       ) {
         this.builderHoverActive = false;
       }
@@ -3308,8 +3701,8 @@ export class CompanionActor {
           );
         }
 
-        // Pick a clear working altitude right beside/above the active build layer
-        let desiredWorkY = THREE.MathUtils.clamp(headStep.y + 0.65, 1.5, WORLD_MAX_Y - 1.5);
+        // Pick a clear working altitude right beside/above the active build layer without phasing into ceilings
+        let desiredWorkY = THREE.MathUtils.clamp(activeHead.y + 0.65, 1.5, WORLD_MAX_Y - 1.5);
         if (
           this.collidesAt(
             this.group.position.x,
@@ -3330,57 +3723,103 @@ export class CompanionActor {
         const vertDiff = desiredWorkY - this.group.position.y;
         const vertSpeed = 22.0 * this.movementSpeedMultiplier;
         const maxVertStep = vertSpeed * dt;
-        if (Math.abs(vertDiff) > maxVertStep) {
-          this.group.position.y += Math.sign(vertDiff) * maxVertStep;
+        let vertBlocked = false;
+        if (Math.abs(vertDiff) > 0.08) {
+          const stepY = Math.abs(vertDiff) > maxVertStep ? Math.sign(vertDiff) * maxVertStep : vertDiff;
+          const nextFlyY = this.group.position.y + stepY;
+          if (!this.collidesAt(this.group.position.x, nextFlyY, this.group.position.z, world)) {
+            this.group.position.y = nextFlyY;
+            this.verticalBlockedTimer = 0;
+          } else {
+            vertBlocked = true;
+            this.verticalBlockedTimer += dt;
+          }
         } else {
-          this.group.position.y = desiredWorkY;
+          this.verticalBlockedTimer = 0;
         }
 
         const reachH = 9.6;
         const outOfVertReach =
-          headStep.y > this.group.position.y + 7.8 ||
-          headStep.y < this.group.position.y - 8.2;
+          activeHead.y > this.group.position.y + 7.8 ||
+          activeHead.y < this.group.position.y - 8.2;
 
         // Fly cleanly across gaps at working altitude without dropping to the ground
         if (flatDist > reachH && !this.approachBlocked) {
-          // If still far below sky build, ascend first so we clear trees/terrain below cleanly
           const flySpeed =
-            (headStep.y - this.group.position.y > 9.0 ? 8.5 : 16.5) *
+            (activeHead.y - this.group.position.y > 9.0 ? 8.5 : 16.5) *
             this.movementSpeedMultiplier;
           const stepDist = Math.min(flatDist - 4.5, flySpeed * dt);
           const moved = this.tryAirFlyMove(dx, dz, stepDist, world);
-          if (!moved) {
-            this.moveStuckTimer += dt;
-            if (this.moveStuckTimer > 1.2) {
-              this.approachBlocked = true;
+          this.buildApproachProbeTimer += dt;
+          if (this.buildApproachProbeTimer >= 0.75) {
+            if (flatDist >= this.lastBuildApproachDist - 0.35) {
+              this.moveStuckTimer += 0.65;
+            } else {
+              this.lastBuildApproachDist = flatDist;
               this.moveStuckTimer = 0;
             }
-          } else {
+            this.buildApproachProbeTimer = 0;
+          }
+          if (!moved) {
+            this.moveStuckTimer += dt;
+          }
+          if (this.moveStuckTimer > 1.2) {
+            this.approachBlocked = true;
             this.moveStuckTimer = 0;
           }
           if (flatDist > 0.18) {
             this.group.rotation.y = lerpAngle(this.group.rotation.y, Math.atan2(dx, dz), dt * 13);
           }
-        } else if (outOfVertReach && !this.approachBlocked) {
-          // Still smoothly ascending/descending into vertical reach — hold position & look toward target
+        } else if ((outOfVertReach || vertBlocked) && !this.approachBlocked) {
+          // If blocked by an overhead roof/floor while trying to climb to target layer, fly horizontally toward open air exit!
+          const flySpeed = 14.0 * this.movementSpeedMultiplier;
+          if (vertBlocked && this.verticalBlockedTimer > 0.35) {
+            const exit = this.findNearestOpenAirExit(
+              this.group.position.x,
+              this.group.position.y,
+              this.group.position.z,
+              world
+            );
+            const exDx = exit ? exit.x - this.group.position.x : -dx;
+            const exDz = exit ? exit.z - this.group.position.z : -dz;
+            const movedOut = this.tryAirFlyMove(exDx, exDz, flySpeed * dt, world);
+            if (!movedOut || this.verticalBlockedTimer > 1.4) {
+              this.approachBlocked = true;
+              this.verticalBlockedTimer = 0;
+            }
+          }
           if (flatDist > 0.18) {
             this.group.rotation.y = lerpAngle(this.group.rotation.y, Math.atan2(dx, dz), dt * 13);
           }
         }
       } else {
-        // Grounded walking approach with A* pathfinding around walls
+        // Grounded walking approach with A* pathfinding around walls + net-progress anti-oscillation check
         if (flatDist > 9.2 && !this.approachBlocked) {
           const speed = 13.8 * this.movementSpeedMultiplier;
           const stepDist = Math.min(flatDist - 4.8, speed * dt);
           const { moved, aimX, aimZ } = this.moveAlongPathOrSteer(
-            headStep.x,
-            headStep.z,
+            activeHead.x,
+            activeHead.z,
             stepDist,
             7.2,
             world,
             playerPos
           );
           isWalking = moved;
+
+          this.buildApproachProbeTimer += dt;
+          if (this.buildApproachProbeTimer >= 0.8) {
+            if (flatDist >= this.lastBuildApproachDist - 0.4) {
+              // Oscillating or blocked horizontally — switch cleanly to hover-flight instead of walking back-and-forth!
+              this.moveStuckTimer += 0.75;
+              this.wallFollowSign = this.wallFollowSign === 1 ? -1 : 1;
+            } else {
+              this.lastBuildApproachDist = flatDist;
+              this.moveStuckTimer = 0;
+            }
+            this.buildApproachProbeTimer = 0;
+          }
+
           if (!moved) {
             this.moveStuckTimer += dt;
             if (this.moveStuckTimer > 0.4 && this.breachAttempts < 5) {
@@ -3390,16 +3829,14 @@ export class CompanionActor {
                 this.pathReplanCooldown = 0;
               }
             }
-          } else {
-            this.moveStuckTimer = 0;
-            this.breachAttempts = 0;
           }
           const targetYaw = Math.atan2(aimX, aimZ);
           this.group.rotation.y = lerpAngle(this.group.rotation.y, targetYaw, dt * 13);
-          if (this.moveStuckTimer > 1.8) {
+          if (this.moveStuckTimer > 1.35) {
             this.moveStuckTimer = 0;
             this.breachAttempts = 0;
-            this.approachBlocked = true;
+            // Lift into aerial builder mode to fly straight over blocking wall/cliff!
+            this.builderHoverActive = true;
             isWalking = false;
           }
         }
@@ -3408,11 +3845,11 @@ export class CompanionActor {
       const inHoverReach =
         this.builderHoverActive &&
         flatDist <= 9.8 &&
-        headStep.y <= this.group.position.y + 8.0 &&
-        headStep.y >= this.group.position.y - 8.4;
+        activeHead.y <= this.group.position.y + 8.0 &&
+        activeHead.y >= this.group.position.y - 8.4;
       const canBuildNow = this.builderHoverActive
         ? inHoverReach || this.approachBlocked
-        : !isWalking;
+        : !isWalking && flatDist <= 9.4;
 
       if (canBuildNow) {
         if (flatDist > 0.18) {
@@ -3422,151 +3859,168 @@ export class CompanionActor {
 
         const remaining = this.queue.length;
         const speedMul = Math.max(0.4, Math.min(4.0, this.buildSpeedMultiplier));
-        // Adaptive cadence: smooth hand-placed pace for small builds, high throughput for 30K-100K+ mega-builds
-        const baseInterval =
-          remaining > 15000
-            ? 0.003
-            : remaining > 5000
-            ? 0.0045
-            : remaining > 2000
-            ? 0.006
+        // Adaptive cadence: smooth hand-placed pace for small builds, burst throughput for 30K-120K+ mega-builds
+        const interval =
+          (remaining > 2000
+            ? 0.012
             : remaining > 750
-            ? 0.009
+            ? 0.014
             : remaining > 220
-            ? 0.013
-            : 0.018;
-        const interval = baseInterval / speedMul;
-        const baseMaxOps =
-          remaining > 15000
-            ? 180
-            : remaining > 5000
-            ? 110
-            : remaining > 2000
+            ? 0.016
+            : 0.018) / speedMul;
+        const burstPerTick =
+          remaining > 20000
+            ? 95
+            : remaining > 10000
             ? 64
+            : remaining > 5000
+            ? 42
+            : remaining > 2000
+            ? 24
             : remaining > 750
-            ? 32
+            ? 12
             : remaining > 220
-            ? 14
-            : 6;
-        const maxOpsThisFrame = Math.max(1, Math.round(baseMaxOps * Math.max(0.85, speedMul)));
+            ? 5
+            : 2;
+        const maxOpsThisFrame = Math.max(1, Math.round(burstPerTick * Math.max(0.85, speedMul)));
         this.stepTimer += dt;
 
         let changed = false;
         let opsThisFrame = 0;
         const activeReachH = this.builderHoverActive ? 9.9 : 9.4;
-        while (this.stepTimer >= interval && this.queue.length > 0 && opsThisFrame < maxOpsThisFrame) {
-          const step = this.queue[0];
-          if (step.kind !== 'place' && step.kind !== 'remove') break;
-          const sDist = Math.hypot(step.x - this.group.position.x, step.z - this.group.position.z);
-          const outOfReachY =
-            step.y > this.group.position.y + 8.0 ||
-            (this.builderHoverActive && step.y < this.group.position.y - 8.5);
-          if ((sDist > activeReachH || outOfReachY) && !this.approachBlocked) {
-            break;
-          }
+        const particleStride = remaining > 5000 ? 28 : remaining > 1000 ? 12 : 1;
 
-          this.queue.shift();
-          this.stepTimer -= interval;
-          opsThisFrame++;
+        if (this.stepTimer >= interval) {
+          this.stepTimer = Math.min(this.stepTimer - interval, interval * 2);
+          while (this.queue.length > 0 && opsThisFrame < maxOpsThisFrame) {
+            const step = this.queue[0];
+            if (step.kind !== 'place' && step.kind !== 'remove') break;
+            const sDist = Math.hypot(step.x - this.group.position.x, step.z - this.group.position.z);
+            const outOfReachY =
+              step.y > this.group.position.y + 8.0 ||
+              (this.builderHoverActive && step.y < this.group.position.y - 8.5);
+            if ((sDist > activeReachH || outOfReachY) && !this.approachBlocked) {
+              break;
+            }
 
-          this.buildCursorMesh.position.set(step.x, step.y, step.z);
-          this.buildCursorMesh.visible = true;
-          this.buildTargetAimY = step.y;
+            this.queue.shift();
+            opsThisFrame++;
 
-          if (step.kind === 'place') {
-            const meta = BLOCK_CATALOG[step.type];
-            (this.heldBlockMesh.material as THREE.MeshStandardMaterial).color.set(meta.color);
-            this.heldBlockMesh.visible = true;
+            this.buildCursorMesh.position.set(step.x, step.y, step.z);
+            this.buildCursorMesh.visible = true;
+            this.buildTargetAimY = step.y;
 
-            if (
-              meta.solid &&
-              Math.abs(step.x - this.group.position.x) < 0.68 &&
-              Math.abs(step.z - this.group.position.z) < 0.68 &&
-              step.y >= Math.round(this.group.position.y) &&
-              step.y <= Math.round(this.group.position.y + 1.5)
-            ) {
-              const bCenterX =
-                this.buildCenterCount > 0 ? this.buildCenterSumX / this.buildCenterCount : step.x;
-              const bCenterZ =
-                this.buildCenterCount > 0 ? this.buildCenterSumZ / this.buildCenterCount : step.z;
-              const adj: Array<[number, number]> = [
-                [1, 0],
-                [-1, 0],
-                [0, 1],
-                [0, -1],
-                [1, 1],
-                [-1, -1],
-                [1, -1],
-                [-1, 1],
-                [2, 0],
-                [-2, 0],
-                [0, 2],
-                [0, -2],
-              ];
-              adj.sort((a, b) => {
-                const da = Math.hypot(step.x + a[0] - bCenterX, step.z + a[1] - bCenterZ);
-                const db = Math.hypot(step.x + b[0] - bCenterX, step.z + b[1] - bCenterZ);
-                return db - da;
-              });
-              let steppedClear = false;
-              for (const [ox, oz] of adj) {
-                const cx = step.x + ox;
-                const cz = step.z + oz;
-                if (!this.collidesAt(cx, this.group.position.y, cz, world)) {
-                  this.group.position.x = cx;
-                  this.group.position.z = cz;
-                  steppedClear = true;
-                  break;
+            if (step.kind === 'place') {
+              const meta = BLOCK_CATALOG[step.type];
+              (this.heldBlockMesh.material as THREE.MeshStandardMaterial).color.set(meta.color);
+              this.heldBlockMesh.visible = true;
+
+              if (
+                meta.solid &&
+                Math.abs(step.x - this.group.position.x) < 0.68 &&
+                Math.abs(step.z - this.group.position.z) < 0.68 &&
+                step.y >= Math.round(this.group.position.y) &&
+                step.y <= Math.round(this.group.position.y + 1.5)
+              ) {
+                const bCenterX =
+                  this.buildCenterCount > 0 ? this.buildCenterSumX / this.buildCenterCount : step.x;
+                const bCenterZ =
+                  this.buildCenterCount > 0 ? this.buildCenterSumZ / this.buildCenterCount : step.z;
+                const adj: Array<[number, number]> = [
+                  [1, 0],
+                  [-1, 0],
+                  [0, 1],
+                  [0, -1],
+                  [1, 1],
+                  [-1, -1],
+                  [1, -1],
+                  [-1, 1],
+                  [2, 0],
+                  [-2, 0],
+                  [0, 2],
+                  [0, -2],
+                ];
+                adj.sort((a, b) => {
+                  const da = Math.hypot(step.x + a[0] - bCenterX, step.z + a[1] - bCenterZ);
+                  const db = Math.hypot(step.x + b[0] - bCenterX, step.z + b[1] - bCenterZ);
+                  return db - da;
+                });
+                let steppedClear = false;
+                for (const [ox, oz] of adj) {
+                  const cx = step.x + ox;
+                  const cz = step.z + oz;
+                  if (!this.collidesAt(cx, this.group.position.y, cz, world)) {
+                    this.group.position.x = cx;
+                    this.group.position.z = cz;
+                    steppedClear = true;
+                    break;
+                  }
+                }
+                if (!steppedClear) {
+                  const stepUpY = Math.max(this.group.position.y, step.y + 0.55);
+                  if (!this.collidesAt(this.group.position.x, stepUpY, this.group.position.z, world)) {
+                    this.group.position.y = stepUpY;
+                  }
                 }
               }
-              if (!steppedClear) {
-                this.group.position.y = Math.max(this.group.position.y, step.y + 0.55);
-              }
-            }
 
-            const existingBefore = world.getBlock(step.x, step.y, step.z);
-            if (
-              world.setBlock(
-                step.x,
-                step.y,
-                step.z,
-                step.type,
-                true,
-                this.activeUndoLog,
-                step.shape ?? 'cube',
-                step.facing ?? 'n'
-              )
-            ) {
-              changed = true;
-              if (existingBefore) {
-                this.taskReplacedCount++;
-              }
-              this.recordPlacedStat(step.x, step.y, step.z, step.type);
-              soundEngine.playPlace((step.y % 6) * 0.25);
-              this.onBlockEffect?.(step.x, step.y, step.z, meta.color);
-            }
-          } else {
-            if (!this.carriedItem) {
-              this.heldBlockMesh.visible = false;
-            }
-            const prev = world.getBlock(step.x, step.y, step.z);
-            if (world.removeBlock(step.x, step.y, step.z, this.activeUndoLog)) {
-              changed = true;
-              this.taskRemovedCount++;
-              soundEngine.playBreak();
-              if (prev) {
-                this.onBlockEffect?.(
+              const existingBefore = world.getBlock(step.x, step.y, step.z);
+              if (
+                world.setBlock(
                   step.x,
                   step.y,
                   step.z,
-                  BLOCK_CATALOG[prev.type].color
-                );
+                  step.type,
+                  true,
+                  this.activeUndoLog,
+                  step.shape ?? 'cube',
+                  step.facing ?? 'n'
+                )
+              ) {
+                changed = true;
+                if (existingBefore) {
+                  this.taskReplacedCount++;
+                }
+                this.recordPlacedStat(step.x, step.y, step.z, step.type);
+                if (opsThisFrame === 1 || opsThisFrame % particleStride === 0) {
+                  if (opsThisFrame === 1) {
+                    soundEngine.playPlace((step.y % 6) * 0.25);
+                  }
+                  this.onBlockEffect?.(step.x, step.y, step.z, meta.color);
+                }
+              }
+            } else {
+              if (!this.carriedItem) {
+                this.heldBlockMesh.visible = false;
+              }
+              const prev = world.getBlock(step.x, step.y, step.z);
+              if (world.removeBlock(step.x, step.y, step.z, this.activeUndoLog)) {
+                changed = true;
+                this.taskRemovedCount++;
+                if (opsThisFrame === 1 || opsThisFrame % particleStride === 0) {
+                  if (opsThisFrame === 1) {
+                    soundEngine.playBreak();
+                  }
+                  if (prev) {
+                    this.onBlockEffect?.(
+                      step.x,
+                      step.y,
+                      step.z,
+                      BLOCK_CATALOG[prev.type].color
+                    );
+                  }
+                }
               }
             }
-          }
 
-          this.swingTimer = 0.16;
-          this.processedBatchBlocks++;
+            this.swingTimer = 0.16;
+            this.processedBatchBlocks++;
+          }
+        }
+
+        if (opsThisFrame > 0) {
+          this.workStagnationTimer = 0;
+          this.recoveryStage = 0;
         }
 
         if (changed) {
@@ -3623,9 +4077,10 @@ export class CompanionActor {
         }
       }
     }
+    }
 
     // Ground & jump physics (supports manual pilot jumping, sky-builder hover, & gentle landing)
-    if (this.behaviorMode === 'pilot' && !headStep) {
+    if (this.behaviorMode === 'pilot' && !this.queue[0]) {
       this.pilotVelY -= 21 * dt;
       const nextY = this.group.position.y + this.pilotVelY * dt;
       const floorY = this.findFloorBelow(
