@@ -1714,7 +1714,9 @@ export default function App() {
 
         {activeVehicle && (
           <div className="flex flex-wrap items-center gap-2 rounded-lg border border-sky-500/60 bg-slate-950/92 px-2.5 py-1.5 text-xs text-sky-100 backdrop-blur-md shadow-lg w-fit">
-            {activeVehicle.type === 'plane' || activeVehicle.type === 'helicopter' ? (
+            {activeVehicle.type === 'plane' ||
+            activeVehicle.type === 'helicopter' ||
+            activeVehicle.type === 'jet' ? (
               <Plane className="h-3.5 w-3.5 text-sky-400 shrink-0" />
             ) : (
               <Gauge className="h-3.5 w-3.5 text-sky-400 shrink-0" />
@@ -1723,7 +1725,9 @@ export default function App() {
             <span className="font-mono-tabular text-emerald-300 whitespace-nowrap">
               {activeVehicle.speedKmh} km/h
             </span>
-            {(activeVehicle.type === 'plane' || activeVehicle.type === 'helicopter') && (
+            {(activeVehicle.type === 'plane' ||
+              activeVehicle.type === 'helicopter' ||
+              activeVehicle.type === 'jet') && (
               <span className="font-mono-tabular text-amber-300 whitespace-nowrap">
                 ALT {activeVehicle.altitude}m
               </span>
@@ -1965,7 +1969,7 @@ export default function App() {
           </div>
 
           <p className="mt-2.5 text-[11px] text-slate-400">
-            Tip: Walk close to any Redstone lever, button, door, computer, calculator, car, or plane for an automatic <span className="text-emerald-300 font-medium">[E]</span> prompt. Drag the top HUD or bottom dock to move them anywhere, and drag their edges/corners to resize.
+            Tip: Walk close to any Redstone lever, button, door, computer (Terminal + Phone Games!), machine, car, bike, plane, or jet for an automatic <span className="text-emerald-300 font-medium">[E]</span> prompt. Drag the top HUD or bottom dock to move them anywhere, and drag their edges/corners to resize.
           </p>
         </div>
       )}

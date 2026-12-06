@@ -12,9 +12,12 @@ import {
   type BotRole,
   type CompanionAction,
   type CompanionBehaviorMode,
+  type CreatureBehavior,
+  type CreatureSpecies,
   type GeometricShape,
   type GestureType,
   type InventionDeviceKind,
+  type InventionMachineKind,
   type InventionPart,
   type InventionPartShape,
   type InventionVehicleType,
@@ -61,13 +64,15 @@ function sanitizeColorHex(val: unknown, fallback = '#cbd5e1'): string {
 }
 
 function inferVehicleType(name: string, explicit?: unknown): InventionVehicleType {
-  const valid: InventionVehicleType[] = ['none', 'car', 'plane', 'helicopter', 'boat'];
+  const valid: InventionVehicleType[] = ['none', 'car', 'bike', 'plane', 'jet', 'helicopter', 'boat'];
   if (typeof explicit === 'string' && valid.includes(explicit as InventionVehicleType)) {
     return explicit as InventionVehicleType;
   }
   const lower = name.toLowerCase();
+  if (/\b(motorcycle|motorbike|bike|scooter|superbike)\b/.test(lower)) return 'bike';
   if (/\b(helicopter|chopper|heli|drone|quadcopter)\b/.test(lower)) return 'helicopter';
-  if (/\b(plane|airplane|aircraft|jet|fighter|glider|shuttle|spaceship)\b/.test(lower)) return 'plane';
+  if (/\b(jet|fighter|supersonic|stealth)\b/.test(lower)) return 'jet';
+  if (/\b(plane|airplane|aircraft|glider|shuttle|spaceship)\b/.test(lower)) return 'plane';
   if (/\b(car|truck|suv|sedan|racecar|buggy|rover|jeep|van|vehicle|cart)\b/.test(lower)) return 'car';
   if (/\b(boat|ship|yacht|speedboat|kayak)\b/.test(lower)) return 'boat';
   return 'none';
@@ -80,11 +85,87 @@ function inferDeviceKind(name: string, explicit?: unknown): InventionDeviceKind 
   }
   const lower = name.toLowerCase();
   if (/\b(calculator|calc)\b/.test(lower)) return 'calculator';
-  if (/\b(computer|pc|workstation|laptop|terminal|desktop)\b/.test(lower)) return 'computer';
+  if (/\b(computer|pc|workstation|laptop|terminal|desktop|arcade|phone|nokia|console)\b/.test(lower)) {
+    return 'computer';
+  }
   if (/\b(display|monitor|screen|tv|billboard|scoreboard|dashboard|panel)\b/.test(lower)) {
     return 'display';
   }
   return 'none';
+}
+
+function inferMachineKind(name: string, explicit?: unknown): InventionMachineKind {
+  const valid: InventionMachineKind[] = [
+    'none',
+    'generator',
+    'turbine',
+    'crane',
+    'drill',
+    'radar',
+    'turret',
+    'pump',
+    'arcade',
+    'elevator',
+  ];
+  if (typeof explicit === 'string' && valid.includes(explicit as InventionMachineKind)) {
+    return explicit as InventionMachineKind;
+  }
+  const s = name.toLowerCase();
+  if (/\b(arcade|game\s*machine|console)\b/.test(s)) return 'arcade';
+  if (/\b(turbine|windmill)\b/.test(s)) return 'turbine';
+  if (/\b(generator|reactor|power\s*plant|engine)\b/.test(s)) return 'generator';
+  if (/\b(crane)\b/.test(s)) return 'crane';
+  if (/\b(drill|excavator|borer)\b/.test(s)) return 'drill';
+  if (/\b(radar|satellite|dish|scanner)\b/.test(s)) return 'radar';
+  if (/\b(turret|cannon|laser)\b/.test(s)) return 'turret';
+  if (/\b(pump|fountain\s*pump|sprinkler)\b/.test(s)) return 'pump';
+  if (/\b(elevator|lift)\b/.test(s)) return 'elevator';
+  return 'none';
+}
+
+const VALID_CREATURE_SPECIES: CreatureSpecies[] = [
+  'eagle', 'parrot', 'pigeon', 'owl', 'seagull', 'duck',
+  'deer', 'fox', 'wolf', 'dog', 'cat', 'rabbit', 'horse', 'cow', 'sheep', 'lion', 'elephant', 'frog',
+  'fish', 'clownfish', 'shark', 'dolphin', 'turtle',
+];
+
+function sanitizeCreatureSpecies(raw: unknown): CreatureSpecies {
+  const s = typeof raw === 'string' ? raw.toLowerCase().trim() : '';
+  if (VALID_CREATURE_SPECIES.includes(s as CreatureSpecies)) return s as CreatureSpecies;
+  if (s.includes('eagle') || s.includes('hawk') || s.includes('falcon')) return 'eagle';
+  if (s.includes('parrot') || s.includes('macaw')) return 'parrot';
+  if (s.includes('pigeon') || s.includes('dove') || s.includes('sparrow') || s.includes('bird') || s.includes('crow')) return 'pigeon';
+  if (s.includes('owl')) return 'owl';
+  if (s.includes('seagull') || s.includes('gull')) return 'seagull';
+  if (s.includes('duck') || s.includes('swan')) return 'duck';
+  if (s.includes('deer') || s.includes('stag')) return 'deer';
+  if (s.includes('fox')) return 'fox';
+  if (s.includes('wolf')) return 'wolf';
+  if (s.includes('dog') || s.includes('puppy')) return 'dog';
+  if (s.includes('cat') || s.includes('kitten') || s.includes('tiger')) return 'cat';
+  if (s.includes('rabbit') || s.includes('bunny')) return 'rabbit';
+  if (s.includes('horse') || s.includes('pony')) return 'horse';
+  if (s.includes('cow') || s.includes('bull')) return 'cow';
+  if (s.includes('sheep') || s.includes('lamb') || s.includes('goat')) return 'sheep';
+  if (s.includes('lion')) return 'lion';
+  if (s.includes('elephant')) return 'elephant';
+  if (s.includes('frog') || s.includes('toad')) return 'frog';
+  if (s.includes('clown')) return 'clownfish';
+  if (s.includes('shark')) return 'shark';
+  if (s.includes('dolphin') || s.includes('whale')) return 'dolphin';
+  if (s.includes('turtle') || s.includes('tortoise')) return 'turtle';
+  if (s.includes('fish') || s.includes('salmon') || s.includes('koi')) return 'fish';
+  return 'deer';
+}
+
+function looksLikeOrganicCreature(name: string): boolean {
+  const s = name.toLowerCase();
+  if (/\b(robot|mech|bot|statue|drone|plane|jet|car|bike|boat|machine|turret)\b/.test(s)) {
+    return false;
+  }
+  return /\b(eagle|hawk|parrot|pigeon|dove|bird|owl|seagull|duck|swan|deer|fox|wolf|dog|puppy|cat|kitten|rabbit|bunny|horse|cow|sheep|lion|elephant|frog|fish|clownfish|shark|dolphin|whale|turtle)\b/.test(
+    s
+  );
 }
 
 export function parseFunctionCallToActions(
@@ -414,10 +495,38 @@ export function parseFunctionCallToActions(
           : 'Custom Invention';
       const x = clampInt(args.x, WORLD_MIN_XZ + 2, WORLD_MAX_XZ - 2, 0);
       const z = clampInt(args.z, WORLD_MIN_XZ + 2, WORLD_MAX_XZ - 2, 0);
+
+      // Prevent AI from accidentally turning living animals/birds/fish into blocky inventions!
+      if (looksLikeOrganicCreature(nameStr) && !args.vehicleType && !args.deviceKind && !args.machineKind) {
+        const species = sanitizeCreatureSpecies(nameStr);
+        const isBird = ['eagle', 'parrot', 'pigeon', 'owl', 'seagull', 'duck'].includes(species);
+        const isFish = ['fish', 'clownfish', 'shark', 'dolphin', 'turtle'].includes(species);
+        const y = isBird ? WORLD_BASE_SURFACE_Y + 14 : WORLD_BASE_SURFACE_Y + 1;
+        return {
+          actions: [
+            {
+              kind: 'spawn_creature',
+              species,
+              name: nameStr,
+              x,
+              y,
+              z,
+              behavior: isBird ? 'soar' : isFish ? 'swim' : 'wander',
+            },
+          ],
+          summary: `Spawned living ${species} ("${nameStr}") at (${x}, ${z})`,
+        };
+      }
+
       const yawDeg =
         args.yawDeg !== undefined ? clampFloat(args.yawDeg, -360, 360, 0) : undefined;
       const vehicleType = inferVehicleType(nameStr, args.vehicleType);
       const deviceKind = inferDeviceKind(nameStr, args.deviceKind);
+      const machineKind = inferMachineKind(nameStr, args.machineKind);
+      const primaryColor =
+        typeof args.primaryColor === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(args.primaryColor.trim())
+          ? args.primaryColor.trim()
+          : undefined;
       const screenText =
         typeof args.screenText === 'string' && args.screenText.trim()
           ? args.screenText.trim().slice(0, 240)
@@ -444,9 +553,9 @@ export function parseFunctionCallToActions(
           x: clampFloat(p.x, -10, 10, 0),
           y: clampFloat(p.y, -2, 18, 0.5),
           z: clampFloat(p.z, -10, 10, 0),
-          sx: clampFloat(p.sx, 0.1, 12, 1),
-          sy: clampFloat(p.sy, 0.1, 12, 1),
-          sz: clampFloat(p.sz, 0.1, 12, 1),
+          sx: clampFloat(p.sx, 0.05, 12, 1),
+          sy: clampFloat(p.sy, 0.05, 12, 1),
+          sz: clampFloat(p.sz, 0.05, 12, 1),
           ...(p.rx !== undefined ? { rx: clampFloat(p.rx, -360, 360, 0) } : {}),
           ...(p.ry !== undefined ? { ry: clampFloat(p.ry, -360, 360, 0) } : {}),
           ...(p.rz !== undefined ? { rz: clampFloat(p.rz, -360, 360, 0) } : {}),
@@ -466,7 +575,7 @@ export function parseFunctionCallToActions(
           ...(p.screenFace ? { screenFace: true } : {}),
         });
       }
-      if (parts.length === 0) {
+      if (parts.length === 0 && vehicleType === 'none' && deviceKind === 'none' && machineKind === 'none') {
         return { actions: [], summary: 'No valid parts for spawn_invention.' };
       }
       const description =
@@ -481,12 +590,63 @@ export function parseFunctionCallToActions(
             yawDeg,
             ...(vehicleType !== 'none' ? { vehicleType } : {}),
             ...(deviceKind !== 'none' ? { deviceKind } : {}),
+            ...(machineKind !== 'none' ? { machineKind } : {}),
+            ...(primaryColor ? { primaryColor } : {}),
             ...(screenText ? { screenText } : {}),
             parts,
             description,
           },
         ],
-        summary: `Invented ${nameStr} (${parts.length} parts) at (${x}, ${z})`,
+        summary: `Invented ${nameStr}${machineKind !== 'none' ? ` [${machineKind}]` : vehicleType !== 'none' ? ` [${vehicleType}]` : ''} at (${x}, ${z})`,
+      };
+    }
+
+    case 'spawn_creature': {
+      const species = sanitizeCreatureSpecies(args.species ?? args.name);
+      const nameStr =
+        typeof args.name === 'string' && args.name.trim()
+          ? args.name.trim().slice(0, 32)
+          : `${species.charAt(0).toUpperCase()}${species.slice(1)}`;
+      const x = clampInt(args.x, WORLD_MIN_XZ + 4, WORLD_MAX_XZ - 4, 0);
+      const z = clampInt(args.z, WORLD_MIN_XZ + 4, WORLD_MAX_XZ - 4, 0);
+      const y =
+        args.y !== undefined ? clampInt(args.y, 2, WORLD_MAX_Y - 2, WORLD_BASE_SURFACE_Y + 2) : undefined;
+      const color =
+        typeof args.color === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(args.color.trim())
+          ? args.color.trim()
+          : undefined;
+      const validBehaviors: CreatureBehavior[] = ['wander', 'follow', 'circle', 'stay', 'soar', 'swim'];
+      const behavior =
+        typeof args.behavior === 'string' && validBehaviors.includes(args.behavior as CreatureBehavior)
+          ? (args.behavior as CreatureBehavior)
+          : undefined;
+      const scale = args.scale !== undefined ? clampFloat(args.scale, 0.55, 2.2, 1) : undefined;
+      return {
+        actions: [{ kind: 'spawn_creature', species, name: nameStr, x, y, z, color, behavior, scale }],
+        summary: `Spawned ${species} "${nameStr}" at (${x}, ${z})`,
+      };
+    }
+
+    case 'command_creatures': {
+      const validCmds = ['wander', 'follow', 'circle', 'stay', 'soar', 'swim', 'remove'] as const;
+      const rawCmd = typeof args.command === 'string' ? args.command.toLowerCase() : 'follow';
+      const command = (validCmds as readonly string[]).includes(rawCmd)
+        ? (rawCmd as (typeof validCmds)[number])
+        : 'follow';
+      const species = args.species !== undefined ? sanitizeCreatureSpecies(args.species) : undefined;
+      const targetName =
+        typeof args.targetName === 'string' && args.targetName.trim()
+          ? args.targetName.trim().slice(0, 32)
+          : undefined;
+      const x =
+        args.x !== undefined ? clampInt(args.x, WORLD_MIN_XZ + 4, WORLD_MAX_XZ - 4, 0) : undefined;
+      const y =
+        args.y !== undefined ? clampInt(args.y, 2, WORLD_MAX_Y - 2, WORLD_BASE_SURFACE_Y + 2) : undefined;
+      const z =
+        args.z !== undefined ? clampInt(args.z, WORLD_MIN_XZ + 4, WORLD_MAX_XZ - 4, 0) : undefined;
+      return {
+        actions: [{ kind: 'command_creatures', command, species, targetName, x, y, z }],
+        summary: `Commanded creatures: ${command}${species ? ` (${species})` : ''}${targetName ? ` "${targetName}"` : ''}`,
       };
     }
 

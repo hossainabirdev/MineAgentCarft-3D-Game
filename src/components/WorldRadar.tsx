@@ -149,7 +149,7 @@ export const WorldRadar: React.FC<WorldRadarProps> = ({
           <div
             key={`${inv.name}-${i}`}
             style={{ left: `${toPercent(inv.x)}%`, top: `${toPercent(inv.z)}%` }}
-            title={`${inv.name} (${inv.x}, ${inv.z})`}
+            title={`${inv.name}${inv.machineKind && inv.machineKind !== 'none' ? ` [${inv.machineKind}]` : ''} (${inv.x}, ${inv.z})`}
             className="pointer-events-none absolute h-2 w-2 -translate-x-1/2 -translate-y-1/2 rotate-45 border border-sky-200/80 bg-sky-400"
           />
         ))}

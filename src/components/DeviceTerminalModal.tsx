@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   Calculator,
   Delete,
+  Gamepad2,
   Monitor,
   Play,
   Terminal,
@@ -9,6 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import type { InventionDeviceKind } from '../types/game';
+import { RetroPhoneArcade } from './RetroPhoneArcade';
 
 export interface ActiveDeviceInfo {
   id: string;
@@ -98,11 +100,14 @@ export const DeviceTerminalModal: React.FC<DeviceTerminalModalProps> = ({
   const [calcResult, setCalcResult] = useState(() => initialLines[1] || '0');
   const [calcHistory, setCalcHistory] = useState<string[]>(() => initialLines.slice(2, 4));
 
-  // Computer terminal state
+  // Computer terminal & phone-games tab state
+  const [pcTab, setPcTab] = useState<'terminal' | 'games'>(() =>
+    /arcade|game|phone/i.test(device.name) ? 'games' : 'terminal'
+  );
   const [terminalLines, setTerminalLines] = useState<string[]>(() =>
     initialLines.length > 0
       ? initialLines
-      : ['MINEOS v2.4 READY', 'Type "help" for world commands']
+      : ['MINEOS v3.0 READY', 'Type "help" or switch to Phone Games']
   );
   const [cmdInput, setCmdInput] = useState('');
 
@@ -307,53 +312,91 @@ export const DeviceTerminalModal: React.FC<DeviceTerminalModalProps> = ({
         )}
 
         {device.kind === 'computer' && (
-          <div className="mt-3 space-y-2.5">
-            <div className="h-48 overflow-y-auto rounded-lg border border-emerald-500/30 bg-slate-950 p-3 font-mono-tabular text-xs text-emerald-300 space-y-1">
-              {terminalLines.map((line, i) => (
-                <div key={i} className="whitespace-pre-wrap break-words">
-                  {line}
-                </div>
-              ))}
-            </div>
-
-            <div className="flex flex-wrap gap-1.5">
-              {['status', 'switches on', 'switches off', 'weather', 'time night', 'time day', 'help'].map(
-                (presetCmd) => (
-                  <button
-                    key={presetCmd}
-                    type="button"
-                    onClick={() => runComputerCommand(presetCmd)}
-                    className="rounded border border-slate-700 bg-slate-900 px-2 py-1 font-mono-tabular text-[11px] text-slate-200 hover:border-emerald-500/60 whitespace-nowrap cursor-pointer"
-                  >
-                    {presetCmd}
-                  </button>
-                )
-              )}
-            </div>
-
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                runComputerCommand(cmdInput);
-              }}
-              className="flex items-center gap-2"
-            >
-              <input
-                type="text"
-                value={cmdInput}
-                onChange={(e) => setCmdInput(e.target.value)}
-                placeholder="status | calc 12*8 | switches on | time sunset | say build lamp..."
-                autoFocus
-                className="flex-1 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 font-mono-tabular text-xs text-slate-100 placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
-              />
+          <div className="mt-3">
+            <div className="mb-2.5 flex gap-1.5 rounded-lg border border-slate-800 bg-slate-900/90 p-1">
               <button
-                type="submit"
-                className="flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 whitespace-nowrap shrink-0 cursor-pointer"
+                type="button"
+                onClick={() => setPcTab('terminal')}
+                className={`flex flex-1 items-center justify-center gap-1.5 rounded-md py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                  pcTab === 'terminal'
+                    ? 'bg-emerald-600 text-white'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
               >
-                <Play className="h-3.5 w-3.5" />
-                <span>Run</span>
+                <Terminal className="h-3.5 w-3.5" />
+                <span>Terminal OS</span>
               </button>
-            </form>
+              <button
+                type="button"
+                onClick={() => setPcTab('games')}
+                className={`flex flex-1 items-center justify-center gap-1.5 rounded-md py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                  pcTab === 'games'
+                    ? 'bg-sky-600 text-white'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <Gamepad2 className="h-3.5 w-3.5" />
+                <span>Phone Games</span>
+              </button>
+            </div>
+
+            {pcTab === 'games' ? (
+              <RetroPhoneArcade
+                deviceName={device.name}
+                onSyncScreen={(lines, rawText) =>
+                  onUpdateScreen(device.id, device.name, lines, rawText)
+                }
+              />
+            ) : (
+              <div className="space-y-2.5">
+                <div className="h-48 overflow-y-auto rounded-lg border border-emerald-500/30 bg-slate-950 p-3 font-mono-tabular text-xs text-emerald-300 space-y-1">
+                  {terminalLines.map((line, i) => (
+                    <div key={i} className="whitespace-pre-wrap break-words">
+                      {line}
+                    </div>
+                  ))}
+                </div>
+
+                <div className="flex flex-wrap gap-1.5">
+                  {['status', 'switches on', 'switches off', 'weather', 'time night', 'time day', 'help'].map(
+                    (presetCmd) => (
+                      <button
+                        key={presetCmd}
+                        type="button"
+                        onClick={() => runComputerCommand(presetCmd)}
+                        className="rounded border border-slate-700 bg-slate-900 px-2 py-1 font-mono-tabular text-[11px] text-slate-200 hover:border-emerald-500/60 whitespace-nowrap cursor-pointer"
+                      >
+                        {presetCmd}
+                      </button>
+                    )
+                  )}
+                </div>
+
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    runComputerCommand(cmdInput);
+                  }}
+                  className="flex items-center gap-2"
+                >
+                  <input
+                    type="text"
+                    value={cmdInput}
+                    onChange={(e) => setCmdInput(e.target.value)}
+                    placeholder="status | calc 12*8 | switches on | time sunset | say build lamp..."
+                    autoFocus
+                    className="flex-1 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 font-mono-tabular text-xs text-slate-100 placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    className="flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Play className="h-3.5 w-3.5" />
+                    <span>Run</span>
+                  </button>
+                </form>
+              </div>
+            )}
           </div>
         )}
 

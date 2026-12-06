@@ -213,7 +213,8 @@ export class RedstoneSystem {
     actorPositions: THREE.Vector3[],
     onSpark?: (x: number, y: number, z: number, color: string) => void,
     onTechTrigger?: (kind: TechTriggerKind, x: number, y: number, z: number) => void,
-    weatherActive = false
+    weatherActive = false,
+    externalPowerCoords?: Array<{ x: number; y: number; z: number }>
   ) {
     // Decrement active push buttons and manual plate pulses
     if (this.buttonTimers.size > 0) {
@@ -341,6 +342,39 @@ export class RedstoneSystem {
         const target = world.getBlock(fx, b.y, fz);
         if (target?.type === 'redstone_wire') {
           addWirePower(fx, b.y, fz, 15);
+        }
+      }
+    }
+
+    // 1a. Active generator/turbine machine coils energize nearby Redstone utilities
+    if (externalPowerCoords && externalPowerCoords.length > 0) {
+      for (const ep of externalPowerCoords) {
+        const px = Math.round(ep.x);
+        const py = Math.round(ep.y);
+        const pz = Math.round(ep.z);
+        for (let dx = -2; dx <= 2; dx++) {
+          for (let dy = -1; dy <= 2; dy++) {
+            for (let dz = -2; dz <= 2; dz++) {
+              if (dx * dx + dy * dy + dz * dz > 6) continue;
+              const nx = px + dx;
+              const ny = py + dy;
+              const nz = pz + dz;
+              const nb = world.getBlock(nx, ny, nz);
+              if (!nb) continue;
+              if (
+                nb.type === 'tnt' ||
+                nb.type === 'nuke_core' ||
+                nb.type === 'thruster' ||
+                nb.type === 'weather_beacon'
+              ) {
+                continue;
+              }
+              weakPower.add(coordKey(nx, ny, nz));
+              if (nb.type === 'redstone_wire') {
+                addWirePower(nx, ny, nz, 15);
+              }
+            }
+          }
         }
       }
     }

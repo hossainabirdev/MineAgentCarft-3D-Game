@@ -247,8 +247,46 @@ export type ToolMode = 'auto' | 'mine' | 'place' | 'use' | 'pick';
 export type WorldPreset = 'classic' | 'flat' | 'alpine' | 'desert';
 export type WeatherMode = 'clear' | 'rain' | 'storm';
 
-export type InventionVehicleType = 'none' | 'car' | 'plane' | 'helicopter' | 'boat';
+export type InventionVehicleType = 'none' | 'car' | 'bike' | 'plane' | 'jet' | 'helicopter' | 'boat';
 export type InventionDeviceKind = 'none' | 'display' | 'calculator' | 'computer';
+export type InventionMachineKind =
+  | 'none'
+  | 'generator'
+  | 'turbine'
+  | 'crane'
+  | 'drill'
+  | 'radar'
+  | 'turret'
+  | 'pump'
+  | 'arcade'
+  | 'elevator';
+
+export type CreatureSpecies =
+  | 'eagle'
+  | 'parrot'
+  | 'pigeon'
+  | 'owl'
+  | 'seagull'
+  | 'duck'
+  | 'deer'
+  | 'fox'
+  | 'wolf'
+  | 'dog'
+  | 'cat'
+  | 'rabbit'
+  | 'horse'
+  | 'cow'
+  | 'sheep'
+  | 'lion'
+  | 'elephant'
+  | 'frog'
+  | 'fish'
+  | 'clownfish'
+  | 'shark'
+  | 'dolphin'
+  | 'turtle';
+
+export type CreatureBehavior = 'wander' | 'soar' | 'swim' | 'follow' | 'circle' | 'stay' | 'wild';
 
 export type CarriedItem =
   | {
@@ -263,6 +301,8 @@ export type CarriedItem =
       yawDeg?: number;
       vehicleType?: InventionVehicleType;
       deviceKind?: InventionDeviceKind;
+      machineKind?: InventionMachineKind;
+      primaryColor?: string;
       screenText?: string;
       parts: InventionPart[];
     };
@@ -383,6 +423,8 @@ export interface SerializedWorldState {
     yawDeg?: number;
     vehicleType?: InventionVehicleType;
     deviceKind?: InventionDeviceKind;
+    machineKind?: InventionMachineKind;
+    primaryColor?: string;
     screenText?: string;
     parts: InventionPart[];
   }>;
@@ -397,6 +439,22 @@ export interface SerializedWorldState {
     radius?: number;
     blockType?: BlockType;
     mode?: 'patrol' | 'work' | 'follow' | 'gather';
+  }>;
+  creatures?: Array<{
+    id?: string;
+    name: string;
+    species: CreatureSpecies;
+    x: number;
+    y?: number;
+    z: number;
+    yaw?: number;
+    color?: string;
+    scale?: number;
+    behavior?: CreatureBehavior;
+    homeX?: number;
+    homeY?: number;
+    homeZ?: number;
+    ambient?: boolean;
   }>;
 }
 
@@ -541,9 +599,33 @@ export type CompanionAction =
       yawDeg?: number;
       vehicleType?: InventionVehicleType;
       deviceKind?: InventionDeviceKind;
+      machineKind?: InventionMachineKind;
+      primaryColor?: string;
       screenText?: string;
       parts: InventionPart[];
       description?: string;
+    }
+  | {
+      kind: 'spawn_creature';
+      species: CreatureSpecies;
+      name?: string;
+      x: number;
+      y?: number;
+      z: number;
+      count?: number;
+      color?: string;
+      scale?: number;
+      behavior?: CreatureBehavior;
+      description?: string;
+    }
+  | {
+      kind: 'command_creatures';
+      command: 'wander' | 'follow' | 'circle' | 'stay' | 'soar' | 'swim' | 'remove';
+      species?: CreatureSpecies;
+      targetName?: string;
+      x?: number;
+      y?: number;
+      z?: number;
     }
   | {
       kind: 'spawn_bot';
@@ -626,6 +708,7 @@ export interface WorldRadarSnapshot {
     z: number;
     vehicleType: InventionVehicleType;
     deviceKind: InventionDeviceKind;
+    machineKind?: InventionMachineKind;
   }>;
   structures: Array<{
     id: string;
@@ -661,6 +744,7 @@ export interface WorldContextSnapshot {
   playerCarrying?: string | null;
   activeBotsSummary?: string;
   activeInventionsSummary?: string;
+  activeCreaturesSummary?: string;
   companionMode?: CompanionBehaviorMode;
   activeQueueCount?: number;
   activeTaskLabel?: string;

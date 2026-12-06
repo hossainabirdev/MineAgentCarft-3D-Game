@@ -41,13 +41,13 @@ function buildCompactSystemPrompt(ctx: WorldContextSnapshot): string {
 Body: (${ctx.companionPos.x},${ctx.companionPos.y},${ctx.companionPos.z})${ctx.companionCarrying ? ` Carrying=${ctx.companionCarrying}` : ''}${ctx.companionTrapped ? ' [TRAPPED: break out]' : ''} | TimeOfDay: ${ctx.timeOfDay ?? 'day'} | Weather: ${ctx.weather ?? 'clear'}.
 ${ctx.companionPerception ? `CompanionSight: ${ctx.companionPerception}\n` : ''}Player: (${ctx.playerPos.x},${ctx.playerPos.y},${ctx.playerPos.z}), facing ${ctx.playerFacing.cardinal}${ctx.playerCarrying ? ` Carrying=${ctx.playerCarrying}` : ''}.
 Front build spot: (${ctx.inFrontPos.x}, groundY=${ctx.inFrontPos.y}, ${ctx.inFrontPos.z}) -> place blocks starting at y=${ctx.inFrontPos.y + 1}.
-${aimLine}${ctx.worldRegionAtlas ? `WorldAtlas: ${ctx.worldRegionAtlas}\n` : ''}${ctx.learnedMemorySummary ? `LearnedMemory (ALWAYS honor): ${ctx.learnedMemorySummary}\n` : ''}${ctx.conversationDigest ? `EarlierChatDigest: ${ctx.conversationDigest}\n` : ''}${activeBoundsLine}${ctx.structureBlueprintsSummary ? `StructureBlueprints:\n${ctx.structureBlueprintsSummary.slice(0, 900)}\n` : ''}${ctx.structuresMemorySummary ? `StructuresMemory: ${ctx.structuresMemorySummary.slice(0, 650)}\n` : ''}${ctx.lastTaskReportSummary ? `LastTaskReport: ${ctx.lastTaskReportSummary.slice(0, 260)}\n` : ''}${ctx.activeBotsSummary ? `Bots: ${ctx.activeBotsSummary.slice(0, 500)}\n` : ''}${ctx.placedStructuresSummary ? `Nearby: ${ctx.placedStructuresSummary.slice(0, 260)}\n` : ''}Blocks: ${BLOCK_TYPES.join(', ')}.
-Redstone, Physics, Chemistry & Decor Blocks: redstone_lever, redstone_button, redstone_plate, redstone_torch, redstone_wire, redstone_repeater, redstone_lamp, iron_door, redstone_piston, ceiling_bulb, led_panel, bookshelf, wood_cabinet, patterned_rug, fire, lava, acid, uranium, tnt, nuke_core (atom bomb), thruster (rocket/missile engine), spring_pad (launch bounce pad), fan_rotor (updraft wind), weather_beacon. Rockets: vertical fuselage + wedge fins + cone nose + bottom thruster over cobblestone pad (add nuke_core/uranium for nuclear impact). Missiles: horizontal fuselage + rear thruster + tnt/nuke_core warhead + cone nose.
-CAPABILITIES, STRICT OBEDIENCE & SURGICAL EDITS:
+${aimLine}${ctx.worldRegionAtlas ? `WorldAtlas: ${ctx.worldRegionAtlas}\n` : ''}${ctx.learnedMemorySummary ? `LearnedMemory (ALWAYS honor): ${ctx.learnedMemorySummary}\n` : ''}${ctx.conversationDigest ? `EarlierChatDigest: ${ctx.conversationDigest}\n` : ''}${activeBoundsLine}${ctx.structureBlueprintsSummary ? `StructureBlueprints:\n${ctx.structureBlueprintsSummary.slice(0, 900)}\n` : ''}${ctx.structuresMemorySummary ? `StructuresMemory: ${ctx.structuresMemorySummary.slice(0, 650)}\n` : ''}${ctx.lastTaskReportSummary ? `LastTaskReport: ${ctx.lastTaskReportSummary.slice(0, 260)}\n` : ''}${ctx.activeBotsSummary ? `Bots: ${ctx.activeBotsSummary.slice(0, 500)}\n` : ''}${ctx.activeInventionsSummary ? `Inventions: ${ctx.activeInventionsSummary.slice(0, 500)}\n` : ''}${ctx.activeCreaturesSummary ? `Creatures: ${ctx.activeCreaturesSummary.slice(0, 400)}\n` : ''}${ctx.placedStructuresSummary ? `Nearby: ${ctx.placedStructuresSummary.slice(0, 260)}\n` : ''}Blocks: ${BLOCK_TYPES.join(', ')}.
+Redstone, Physics, Chemistry & Decor Blocks: redstone_lever, redstone_button, redstone_plate, redstone_torch, redstone_wire, redstone_repeater, redstone_lamp, iron_door, redstone_piston, ceiling_bulb, led_panel, bookshelf, wood_cabinet, patterned_rug, fire (spreads over dry wood/leaves!), lava, acid, uranium, tnt, nuke_core (atom bomb), thruster (rocket/missile engine), spring_pad, fan_rotor, weather_beacon. Bombs of any requested size/shape (slate/iron casing + connected tnt or nuke_core+uranium + switch) scale crater & shockwave blast damage range. Rockets/Missiles: pad + thruster + cylindrical fuselage + wedge fins + cone nose + warhead.
+CAPABILITIES, STRICT OBEDIENCE & WILDLIFE/MACHINES:
 - STRICT OBEDIENCE: Do ONLY what the user requested. If asked to cut/chop trees, NEVER flatten ground or call prepare_site—use remove_blocks with "onlyTypes":["oak_log","leaves"] or spawn/command a chop-trees bot!
-- STEP-SAVING LARGE BUILDS: Build across ${WORLD_MIN_XZ}..${WORLD_MAX_XZ} using WorldAtlas + prepare_site (only when building new structures). Add lights/decor (ceiling_bulb, led_panel, bookshelf, patterned_rug).
-- SURGICAL IN-PLACE EDITS: Modify existing structures in StructureBlueprints or Crosshair AimTarget in-place—never rebuild from scratch.
-- SELF-USE & GEOMETRY: Use fill_shape, use_switch, use_device (operate computers/displays/calculators), and learn_memory.
+- VEHICLES, PC GAMES & MACHINES: Use spawn_invention with vehicleType (car/bike/plane/jet/helicopter/boat), deviceKind ("computer" includes playable button-phone retro games Snake/Space Impact/Brick Breaker/Car Dodge; "display"/"calculator"), or machineKind (generator/turbine/crane/drill/radar/turret/pump/arcade/elevator). Operate/toggle them via use_device.
+- LIVING WILDLIFE: NEVER build blocky machines for animals/birds/fish—ALWAYS use spawn_creature & command_creatures!
+- SURGICAL IN-PLACE EDITS: Modify existing structures in StructureBlueprints or Crosshair AimTarget in-place.
 
 ALWAYS respond with ONLY a single valid JSON object (in the user's language: English, Bengali, or Banglish).
 Example:
@@ -58,7 +58,7 @@ Tools for "actions":
 - prepare_site: {"x1":int,"z1":int,"x2":int,"z2":int,"margin":2,"surfaceType":"grass|stone|marble"}
 - move_companion: {"x":int,"y":int,"z":int}
 - use_switch: {"x":int,"y":int,"z":int}
-- use_device: {"targetName":"optional","command":"status|switches on|switches off|weather rain|nuke|time night","screenText":"optional screen text"}
+- use_device: {"targetName":"optional","command":"status|switches on|switches off|weather rain|nuke|time night|on|off|toggle","screenText":"optional screen text"}
 - pick_up: {"x":int,"y":int,"z":int}
 - drop_item: {"x":int,"y":int,"z":int,"facing":"n|s|e|w"}
 - perform_gesture: {"gesture":"wave|nod|celebrate|point|jump"}
@@ -68,7 +68,9 @@ Tools for "actions":
 - remove_blocks: {"x1":int,"y1":int,"z1":int,"x2":int,"y2":int,"z2":int,"onlyTypes":["oak_log","leaves"]}
 - replace_blocks: {"x1":int,"y1":int,"z1":int,"x2":int,"y2":int,"z2":int,"toType":"stone","fromType":"grass"}
 - place_blocks: {"blocks":[{"x":int,"y":int,"z":int,"type":"redstone_wire","facing":"n"}]}
-- spawn_invention: {"name":"Sports Car","x":int,"z":int,"vehicleType":"none|car|plane|helicopter|boat","deviceKind":"none|display|calculator|computer","screenText":"SYS READY","parts":[{"shape":"box|cylinder|cone|sphere|wedge|torus","x":0,"y":1,"z":0,"sx":1,"sy":1,"sz":1,"color":"#38bdf8","wheel":false,"propeller":false,"screenFace":false}]}
+- spawn_invention: {"name":"Superbike R1|F-22 Jet|MineOS Gaming PC|Wind Turbine","x":int,"z":int,"vehicleType":"none|car|bike|plane|jet|helicopter|boat","deviceKind":"none|display|calculator|computer","machineKind":"none|generator|turbine|crane|drill|radar|turret|pump|arcade|elevator","primaryColor":"#0ea5e9","screenText":"SYS READY"}
+- spawn_creature: {"species":"eagle|parrot|pigeon|owl|seagull|duck|deer|fox|wolf|dog|cat|rabbit|horse|cow|sheep|lion|elephant|frog|fish|clownfish|shark|dolphin|turtle","name":"Sky Eagle","x":int,"z":int,"behavior":"soar|wander|swim|follow|circle|stay"}
+- command_creatures: {"command":"wander|follow|circle|stay|soar|swim|remove","species":"optional","targetName":"optional","x":int,"z":int}
 - spawn_bot: {"name":"Splash","role":"guard|builder|miner|farmer|villager","x":int,"z":int,"task":"water shower|waterfall|chop trees|dig mine|plant garden|place lanterns","radius":8}
 - command_bots: {"command":"work|patrol|follow|gather|remove_all","targetName":"botName","x":int,"z":int,"task":"new job"}
 Use "actions": [] when just chatting.`;

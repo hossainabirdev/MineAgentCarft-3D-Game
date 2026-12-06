@@ -42,6 +42,8 @@ type QueuedStep =
   | { kind: 'spawn_invention'; action: Extract<CompanionAction, { kind: 'spawn_invention' }> }
   | { kind: 'spawn_bot'; action: Extract<CompanionAction, { kind: 'spawn_bot' }> }
   | { kind: 'command_bots'; action: Extract<CompanionAction, { kind: 'command_bots' }> }
+  | { kind: 'spawn_creature'; action: Extract<CompanionAction, { kind: 'spawn_creature' }> }
+  | { kind: 'command_creatures'; action: Extract<CompanionAction, { kind: 'command_creatures' }> }
   | { kind: 'gesture'; gesture: GestureType; targetX?: number; targetZ?: number }
   | { kind: 'look_at_player' };
 
@@ -299,6 +301,12 @@ export class CompanionActor {
   public onSpawnBot?: (action: Extract<CompanionAction, { kind: 'spawn_bot' }>) => string | void;
   public onCommandBots?: (
     action: Extract<CompanionAction, { kind: 'command_bots' }>
+  ) => string | void;
+  public onSpawnCreature?: (
+    action: Extract<CompanionAction, { kind: 'spawn_creature' }>
+  ) => string | void;
+  public onCommandCreatures?: (
+    action: Extract<CompanionAction, { kind: 'command_creatures' }>
   ) => string | void;
   public onBuildComplete?: (label: string, x: number, y: number, z: number) => void;
   public onMidBuildCheckpoint?: (info: {
@@ -1631,6 +1639,14 @@ export class CompanionActor {
           newSteps.push({ kind: 'command_bots', action });
           break;
         }
+        case 'spawn_creature': {
+          newSteps.push({ kind: 'spawn_creature', action });
+          break;
+        }
+        case 'command_creatures': {
+          newSteps.push({ kind: 'command_creatures', action });
+          break;
+        }
         case 'use_switch': {
           newSteps.push({
             kind: 'use_switch',
@@ -1712,6 +1728,8 @@ export class CompanionActor {
             s.kind === 'spawn_invention' ||
             s.kind === 'spawn_bot' ||
             s.kind === 'command_bots' ||
+            s.kind === 'spawn_creature' ||
+            s.kind === 'command_creatures' ||
             s.kind === 'gesture' ||
             s.kind === 'look_at_player' ||
             s.kind === 'place' ||
@@ -1918,7 +1936,11 @@ export class CompanionActor {
         if (st.kind === 'move' || st.kind === 'use_switch' || st.kind === 'pick_up' || st.kind === 'drop_item') {
           refX = st.x;
           refZ = st.z;
-        } else if (st.kind === 'spawn_invention' || st.kind === 'spawn_bot') {
+        } else if (
+          st.kind === 'spawn_invention' ||
+          st.kind === 'spawn_bot' ||
+          st.kind === 'spawn_creature'
+        ) {
           refX = st.action.x;
           refZ = st.action.z;
         }
@@ -3202,6 +3224,29 @@ export class CompanionActor {
       const cmdLabel = this.onCommandBots?.(headStep.action);
       this.taskInteractions.push(cmdLabel || `bots:${headStep.action.command}`);
       this.swingTimer = 0.16;
+      this.triggerGesture('point', headStep.action.x, headStep.action.z);
+      soundEngine.playChime();
+    } else if (headStep.kind === 'spawn_creature') {
+      this.queue.shift();
+      const tx = headStep.action.x;
+      const tz = headStep.action.z;
+      const dx = tx - this.group.position.x;
+      const dz = tz - this.group.position.z;
+      if (Math.hypot(dx, dz) > 0.4) {
+        this.group.rotation.y = Math.atan2(dx, dz);
+      }
+      const spawned = this.onSpawnCreature?.(headStep.action);
+      this.taskSpawned.push(spawned || `creature:${headStep.action.species}`);
+      const fxY = headStep.action.y ?? world.getSurfaceY(tx, tz) + 1.5;
+      this.onBlockEffect?.(tx, fxY, tz, '#4ade80');
+      this.swingTimer = 0.16;
+      this.triggerGesture('point', tx, tz);
+      soundEngine.playChime();
+    } else if (headStep.kind === 'command_creatures') {
+      this.queue.shift();
+      const res = this.onCommandCreatures?.(headStep.action);
+      this.taskInteractions.push(res || `creatures:${headStep.action.command}`);
+      this.swingTimer = 0.14;
       this.triggerGesture('point', headStep.action.x, headStep.action.z);
       soundEngine.playChime();
     } else if (headStep.kind === 'look_at_player') {
