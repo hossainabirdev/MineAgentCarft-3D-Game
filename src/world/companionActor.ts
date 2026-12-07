@@ -12,6 +12,7 @@ import {
   type CompanionBehaviorMode,
   type GestureType,
   type TaskExecutionReport,
+  type WeatherMode,
 } from '../types/game';
 import { soundEngine } from './sound';
 import { type UndoRecord, type VoxelWorld } from './voxelWorld';
@@ -44,6 +45,8 @@ type QueuedStep =
   | { kind: 'command_bots'; action: Extract<CompanionAction, { kind: 'command_bots' }> }
   | { kind: 'spawn_creature'; action: Extract<CompanionAction, { kind: 'spawn_creature' }> }
   | { kind: 'command_creatures'; action: Extract<CompanionAction, { kind: 'command_creatures' }> }
+  | { kind: 'set_weather'; weather: WeatherMode; extinguishFires?: boolean; reason?: string }
+  | { kind: 'detonate'; action: Extract<CompanionAction, { kind: 'detonate' }> }
   | { kind: 'gesture'; gesture: GestureType; targetX?: number; targetZ?: number }
   | { kind: 'look_at_player' };
 
@@ -288,12 +291,23 @@ export class CompanionActor {
   private buildApproachProbeTimer = 0;
   private verticalBlockedTimer = 0;
   private lastRecoveryToastAt = -30;
+  private readonly blastVel = new THREE.Vector3();
+  private panicTimer = 0;
+  private panicYaw = 0;
 
   public onStatusChange?: (status: {
     busy: boolean;
     label: string;
     progress: number;
   }) => void;
+  public onSetWeather?: (
+    weather: WeatherMode,
+    extinguishFires?: boolean,
+    reason?: string
+  ) => string | void;
+  public onDetonate?: (
+    action: Extract<CompanionAction, { kind: 'detonate' }>
+  ) => { summary: string; dangerX?: number; dangerZ?: number } | string | void;
   public onSelfRecover?: (message: string) => void;
   public onBehaviorModeChange?: (mode: CompanionBehaviorMode) => void;
   public onCarryingChange?: (item: CarriedItem | null) => void;
@@ -1665,6 +1679,19 @@ export class CompanionActor {
           newSteps.push({ kind: 'command_creatures', action });
           break;
         }
+        case 'set_weather': {
+          newSteps.push({
+            kind: 'set_weather',
+            weather: action.weather,
+            extinguishFires: action.extinguishFires,
+            reason: action.reason,
+          });
+          break;
+        }
+        case 'detonate': {
+          newSteps.push({ kind: 'detonate', action });
+          break;
+        }
         case 'use_switch': {
           newSteps.push({
             kind: 'use_switch',
@@ -1748,6 +1775,8 @@ export class CompanionActor {
             s.kind === 'command_bots' ||
             s.kind === 'spawn_creature' ||
             s.kind === 'command_creatures' ||
+            s.kind === 'set_weather' ||
+            s.kind === 'detonate' ||
             s.kind === 'gesture' ||
             s.kind === 'look_at_player' ||
             s.kind === 'place' ||
@@ -2555,6 +2584,19 @@ export class CompanionActor {
       this.curiousLookYaw = THREE.MathUtils.clamp(-sideSign * 0.28, -0.4, 0.4);
     }
     return moved;
+  }
+
+  public launchByBlast(vx: number, vy: number, vz: number, panicSec = 3.2) {
+    this.blastVel.set(vx, Math.max(this.blastVel.y, vy), vz);
+    this.panicTimer = Math.max(this.panicTimer, panicSec);
+    const spd = Math.hypot(vx, vz);
+    if (spd > 0.25) {
+      this.panicYaw = Math.atan2(vx, vz);
+      this.group.rotation.y = this.panicYaw;
+    }
+    this.activePath.length = 0;
+    this.builderHoverActive = false;
+    this.pilotOnGround = false;
   }
 
   public isTrapped(world: VoxelWorld): boolean {
@@ -3644,6 +3686,57 @@ export class CompanionActor {
       this.queue.shift();
       this.workStagnationTimer = 0;
       this.recoveryStage = 0;
+    } else if (activeHead.kind === 'set_weather') {
+      this.queue.shift();
+      this.workStagnationTimer = 0;
+      this.recoveryStage = 0;
+      const res = this.onSetWeather?.(
+        activeHead.weather,
+        activeHead.extinguishFires,
+        activeHead.reason
+      );
+      this.taskInteractions.push(res || `weather:${activeHead.weather}`);
+      this.swingTimer = 0.16;
+      this.triggerGesture(activeHead.weather === 'clear' ? 'wave' : 'celebrate');
+      this.onBlockEffect?.(
+        this.group.position.x,
+        this.group.position.y + 2.2,
+        this.group.position.z,
+        activeHead.weather === 'clear' ? '#facc15' : '#38bdf8'
+      );
+      soundEngine.playChime();
+    } else if (activeHead.kind === 'detonate') {
+      this.queue.shift();
+      this.workStagnationTimer = 0;
+      this.recoveryStage = 0;
+      const res = this.onDetonate?.(activeHead.action);
+      const summary =
+        typeof res === 'string'
+          ? res
+          : res && typeof res === 'object'
+          ? res.summary
+          : 'detonate';
+      this.taskInteractions.push(summary);
+      this.swingTimer = 0.2;
+      this.onBlockEffect?.(
+        this.group.position.x,
+        this.group.position.y + 1.4,
+        this.group.position.z,
+        '#f97316'
+      );
+      if (res && typeof res === 'object' && res.dangerX !== undefined && res.dangerZ !== undefined) {
+        const dx = this.group.position.x - res.dangerX;
+        const dz = this.group.position.z - res.dangerZ;
+        const d = Math.hypot(dx, dz);
+        if (d < 16) {
+          this.panicYaw = d > 0.2 ? Math.atan2(dx, dz) : this.group.rotation.y + Math.PI;
+          this.panicTimer = Math.max(this.panicTimer, 2.5);
+        }
+        this.triggerGesture('point', res.dangerX, res.dangerZ);
+      } else {
+        this.triggerGesture('point');
+      }
+      soundEngine.playChime();
     } else if (activeHead.kind === 'place' || activeHead.kind === 'remove') {
       const dx = activeHead.x - this.group.position.x;
       const dz = activeHead.z - this.group.position.z;
@@ -4079,8 +4172,66 @@ export class CompanionActor {
     }
     }
 
-    // Ground & jump physics (supports manual pilot jumping, sky-builder hover, & gentle landing)
-    if (this.behaviorMode === 'pilot' && !this.queue[0]) {
+    if (this.panicTimer > 0) {
+      this.panicTimer = Math.max(0, this.panicTimer - dt);
+      if (this.blastVel.lengthSq() <= 0.08 && !this.queue[0] && this.behaviorMode !== 'pilot') {
+        const fleeStep = 8.2 * dt;
+        const fx = Math.sin(this.panicYaw) * fleeStep;
+        const fz = Math.cos(this.panicYaw) * fleeStep;
+        if (!this.tryMoveHorizontal(fx, fz, world)) {
+          this.panicYaw += Math.PI * 0.65;
+        }
+        this.group.rotation.y = lerpAngle(this.group.rotation.y, this.panicYaw, dt * 12);
+        isWalking = true;
+      }
+    }
+
+    // Ground & jump physics (supports blast launch, manual pilot jumping, sky-builder hover, & gentle landing)
+    if (this.blastVel.lengthSq() > 0.04) {
+      this.blastVel.y -= 22 * dt;
+      const hMoved = this.tryMoveHorizontal(this.blastVel.x * dt, this.blastVel.z * dt, world);
+      if (!hMoved) {
+        this.blastVel.x *= 0.35;
+        this.blastVel.z *= 0.35;
+      }
+      const nextY = this.group.position.y + this.blastVel.y * dt;
+      const floorY = this.findFloorBelow(
+        this.group.position.x,
+        Math.max(this.group.position.y, nextY) + 0.35,
+        this.group.position.z,
+        world
+      );
+      if (this.blastVel.y <= 0 && nextY <= floorY) {
+        this.group.position.y = floorY;
+        if (this.blastVel.y < -6.5) {
+          this.blastVel.y = Math.abs(this.blastVel.y) * 0.28;
+        } else {
+          this.blastVel.y = 0;
+        }
+        this.blastVel.x *= 0.68;
+        this.blastVel.z *= 0.68;
+      } else if (this.collidesAt(this.group.position.x, nextY, this.group.position.z, world)) {
+        if (this.blastVel.y > 0) {
+          this.blastVel.y = -Math.abs(this.blastVel.y) * 0.2;
+        } else {
+          this.group.position.y = floorY;
+          this.blastVel.set(0, 0, 0);
+        }
+      } else {
+        this.group.position.y = THREE.MathUtils.clamp(nextY, 0.5, WORLD_MAX_Y + 6);
+      }
+      this.blastVel.x *= Math.max(0, 1 - dt * 1.35);
+      this.blastVel.z *= Math.max(0, 1 - dt * 1.35);
+      if (
+        Math.abs(this.blastVel.x) < 0.16 &&
+        Math.abs(this.blastVel.z) < 0.16 &&
+        Math.abs(this.blastVel.y) < 0.3 &&
+        this.group.position.y <= floorY + 0.25
+      ) {
+        this.blastVel.set(0, 0, 0);
+      }
+      this.isFlyingThisFrame = true;
+    } else if (this.behaviorMode === 'pilot' && !this.queue[0]) {
       this.pilotVelY -= 21 * dt;
       const nextY = this.group.position.y + this.pilotVelY * dt;
       const floorY = this.findFloorBelow(

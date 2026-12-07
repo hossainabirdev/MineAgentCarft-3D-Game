@@ -146,6 +146,9 @@ export interface WorldBot {
   patrolAngle: number;
   mode: 'patrol' | 'work' | 'follow' | 'gather';
   actionTimer: number;
+  blastVel: THREE.Vector3;
+  panicTimer: number;
+  panicYaw: number;
 }
 
 export interface SavedBotEntry {
@@ -367,6 +370,9 @@ export class BotManager {
       patrolAngle: Math.random() * Math.PI * 2,
       mode: initialMode,
       actionTimer: 0,
+      blastVel: new THREE.Vector3(),
+      panicTimer: 0,
+      panicYaw: 0,
     };
     this.bots.push(bot);
     if (this.bots.length > 16) {
@@ -640,6 +646,21 @@ export class BotManager {
       bot.walkPhase += 0.22;
     }
     return moved;
+  }
+
+  public launchBotByBlast(
+    bot: WorldBot,
+    vx: number,
+    vy: number,
+    vz: number,
+    panicSec = 5.0
+  ) {
+    bot.blastVel.set(vx, vy, vz);
+    bot.panicTimer = Math.max(bot.panicTimer, panicSec);
+    bot.panicYaw = Math.atan2(vx, vz);
+    bot.workTarget = null;
+    bot.target = null;
+    bot.stuckTimer = 0;
   }
 
   private getZoneBaseY(bot: WorldBot, world: VoxelWorld): number {
@@ -983,14 +1004,19 @@ export class BotManager {
       case 'water_shower': {
         bot.workCooldown = 0.85;
         const baseY = this.getZoneBaseY(bot, world);
-        // Extinguish any nearby open fire within 3 blocks
-        for (let dx = -2; dx <= 2; dx++) {
-          for (let dz = -2; dz <= 2; dz++) {
-            const top = world.getBlock(bx + dx, baseY + 1, bz + dz);
-            if (top && top.type === 'fire') {
-              if (world.removeBlock(bx + dx, baseY + 1, bz + dz)) {
-                worldChanged = true;
-                this.onPlaySound?.('splash', bx + dx, baseY + 1, bz + dz);
+        // Extinguish any nearby open fire within 3 blocks & vertical flames
+        for (let dx = -3; dx <= 3; dx++) {
+          for (let dz = -3; dz <= 3; dz++) {
+            for (let dy = 0; dy <= 4; dy++) {
+              const fy = baseY + dy;
+              if (fy < 1 || fy > WORLD_MAX_Y) continue;
+              const top = world.getBlock(bx + dx, fy, bz + dz);
+              if (top && top.type === 'fire') {
+                if (world.removeBlock(bx + dx, fy, bz + dz)) {
+                  worldChanged = true;
+                  this.onBlockEffect?.(bx + dx, fy + 0.3, bz + dz, '#bae6fd', 4);
+                  this.onPlaySound?.('splash', bx + dx, fy, bz + dz);
+                }
               }
             }
           }
@@ -1231,98 +1257,172 @@ export class BotManager {
     for (let i = 0; i < this.bots.length; i++) {
       const bot = this.bots[i];
       let walking = false;
-
-      if (this.executeBotSkill(bot, dt, world)) {
-        anyWorldChanged = true;
+      if (bot.panicTimer > 0) {
+        bot.panicTimer = Math.max(0, bot.panicTimer - dt);
       }
 
-      if (bot.mode === 'follow') {
-        const pdx = playerPos.x - bot.group.position.x + Math.cos(i * 2.1) * 2.4;
-        const pdz = playerPos.z - bot.group.position.z + Math.sin(i * 2.1) * 2.4;
-        const dist = Math.hypot(pdx, pdz);
-        if (dist > 3.0) {
-          const step = Math.min(dist - 2.0, 4.4 * dt);
-          const steered = this.moveWithSteering(bot, pdx, pdz, step, world, playerPos);
-          walking = steered.moved;
-          bot.group.rotation.y = lerpAngle(
-            bot.group.rotation.y,
-            Math.atan2(steered.aimX, steered.aimZ),
-            dt * 8
-          );
+      const inBlastFlight = bot.blastVel.lengthSq() > 0.05;
+      if (inBlastFlight) {
+        const nextX = THREE.MathUtils.clamp(
+          bot.group.position.x + bot.blastVel.x * dt,
+          WORLD_MIN_XZ + 1.5,
+          WORLD_MAX_XZ - 1.5
+        );
+        const nextZ = THREE.MathUtils.clamp(
+          bot.group.position.z + bot.blastVel.z * dt,
+          WORLD_MIN_XZ + 1.5,
+          WORLD_MAX_XZ - 1.5
+        );
+        if (!this.collidesAt(nextX, bot.group.position.y, bot.group.position.z, world)) {
+          bot.group.position.x = nextX;
+        } else {
+          bot.blastVel.x *= -0.35;
         }
-      } else {
-        if (!bot.target) {
-          bot.waitTimer -= dt;
-          if (bot.waitTimer <= 0) {
-            if (bot.workTarget) {
-              bot.target = { x: bot.workTarget.x, z: bot.workTarget.z };
-            } else if (bot.mode === 'patrol' || bot.skill === 'guard_patrol') {
-              bot.patrolAngle += Math.PI / 2;
-              const rad = Math.min(Math.max(4, bot.radius), 10);
-              bot.target = {
-                x: THREE.MathUtils.clamp(
-                  Math.round(bot.homeX + Math.cos(bot.patrolAngle) * rad),
-                  WORLD_MIN_XZ + 2,
-                  WORLD_MAX_XZ - 2
-                ),
-                z: THREE.MathUtils.clamp(
-                  Math.round(bot.homeZ + Math.sin(bot.patrolAngle) * rad),
-                  WORLD_MIN_XZ + 2,
-                  WORLD_MAX_XZ - 2
-                ),
-              };
-            } else {
-              const ang = Math.random() * Math.PI * 2;
-              const maxR =
-                bot.mode === 'gather'
-                  ? 3
-                  : bot.skill === 'waterfall' || bot.skill === 'fire_beacon'
-                  ? 3.5
-                  : Math.max(3, Math.min(bot.radius, 10));
-              const rad = 1.5 + Math.random() * maxR;
-              bot.target = {
-                x: THREE.MathUtils.clamp(
-                  Math.round(bot.homeX + Math.cos(ang) * rad),
-                  WORLD_MIN_XZ + 2,
-                  WORLD_MAX_XZ - 2
-                ),
-                z: THREE.MathUtils.clamp(
-                  Math.round(bot.homeZ + Math.sin(ang) * rad),
-                  WORLD_MIN_XZ + 2,
-                  WORLD_MAX_XZ - 2
-                ),
-              };
-            }
-            bot.stuckTimer = 0;
+        if (!this.collidesAt(bot.group.position.x, bot.group.position.y, nextZ, world)) {
+          bot.group.position.z = nextZ;
+        } else {
+          bot.blastVel.z *= -0.35;
+        }
+
+        bot.blastVel.y -= 23.0 * dt;
+        const candY = bot.group.position.y + bot.blastVel.y * dt;
+        const floorY = this.findFloorBelow(
+          bot.group.position.x,
+          Math.max(bot.group.position.y + 0.5, candY + 0.5),
+          bot.group.position.z,
+          world
+        );
+        if (candY <= floorY && bot.blastVel.y <= 0) {
+          bot.group.position.y = floorY;
+          if (bot.blastVel.y < -6.5) {
+            bot.blastVel.y = Math.abs(bot.blastVel.y) * 0.25;
+            bot.blastVel.x *= 0.5;
+            bot.blastVel.z *= 0.5;
+          } else {
+            bot.blastVel.y = 0;
+            bot.blastVel.x *= 0.45;
+            bot.blastVel.z *= 0.45;
           }
         } else {
-          const dx = bot.target.x - bot.group.position.x;
-          const dz = bot.target.z - bot.group.position.z;
-          const dist = Math.hypot(dx, dz);
-          const stopDist = bot.workTarget ? 2.2 : 0.65;
-          if (dist < stopDist || bot.stuckTimer > 2.2) {
-            if (bot.stuckTimer > 2.2 && bot.workTarget) {
-              bot.workTarget = null;
-            }
-            bot.target = null;
-            bot.waitTimer = bot.skill === 'wander' || bot.skill === 'guard_patrol' ? 1.4 + Math.random() * 1.8 : 0.35 + Math.random() * 0.5;
-            bot.actionTimer = Math.max(bot.actionTimer, 0.7);
-          } else {
-            const speed =
-              bot.role === 'guard' || bot.workTarget ? 3.8 : 3.0;
-            const step = Math.min(dist, speed * dt);
-            const steered = this.moveWithSteering(bot, dx, dz, step, world, playerPos);
+          bot.group.position.y = Math.min(WORLD_MAX_Y - 1, Math.max(0.5, candY));
+        }
+
+        const drag = Math.pow(0.84, dt * 10);
+        bot.blastVel.x *= drag;
+        bot.blastVel.z *= drag;
+        if (bot.blastVel.lengthSq() < 0.2) {
+          bot.blastVel.set(0, 0, 0);
+        }
+        bot.group.rotation.y = lerpAngle(bot.group.rotation.y, bot.panicYaw, dt * 10);
+        walking = true;
+      } else if (bot.panicTimer > 0) {
+        // Sprint away from blast zone temporarily
+        const fx = Math.sin(bot.panicYaw);
+        const fz = Math.cos(bot.panicYaw);
+        const fleeStep = 6.8 * dt;
+        const steered = this.moveWithSteering(bot, fx, fz, fleeStep, world, playerPos);
+        walking = steered.moved;
+        if (!steered.moved) {
+          bot.panicYaw += (Math.random() > 0.5 ? 1 : -1) * 0.9;
+        }
+        bot.group.rotation.y = lerpAngle(
+          bot.group.rotation.y,
+          Math.atan2(steered.aimX, steered.aimZ),
+          dt * 12
+        );
+      } else {
+        if (this.executeBotSkill(bot, dt, world)) {
+          anyWorldChanged = true;
+        }
+
+        if (bot.mode === 'follow') {
+          const pdx = playerPos.x - bot.group.position.x + Math.cos(i * 2.1) * 2.4;
+          const pdz = playerPos.z - bot.group.position.z + Math.sin(i * 2.1) * 2.4;
+          const dist = Math.hypot(pdx, pdz);
+          if (dist > 3.0) {
+            const step = Math.min(dist - 2.0, 4.4 * dt);
+            const steered = this.moveWithSteering(bot, pdx, pdz, step, world, playerPos);
             walking = steered.moved;
-            if (!walking) {
-              bot.stuckTimer += dt;
-            } else {
-              bot.stuckTimer = 0;
-            }
             bot.group.rotation.y = lerpAngle(
               bot.group.rotation.y,
               Math.atan2(steered.aimX, steered.aimZ),
-              dt * 9
+              dt * 8
             );
+          }
+        } else {
+          if (!bot.target) {
+            bot.waitTimer -= dt;
+            if (bot.waitTimer <= 0) {
+              if (bot.workTarget) {
+                bot.target = { x: bot.workTarget.x, z: bot.workTarget.z };
+              } else if (bot.mode === 'patrol' || bot.skill === 'guard_patrol') {
+                bot.patrolAngle += Math.PI / 2;
+                const rad = Math.min(Math.max(4, bot.radius), 10);
+                bot.target = {
+                  x: THREE.MathUtils.clamp(
+                    Math.round(bot.homeX + Math.cos(bot.patrolAngle) * rad),
+                    WORLD_MIN_XZ + 2,
+                    WORLD_MAX_XZ - 2
+                  ),
+                  z: THREE.MathUtils.clamp(
+                    Math.round(bot.homeZ + Math.sin(bot.patrolAngle) * rad),
+                    WORLD_MIN_XZ + 2,
+                    WORLD_MAX_XZ - 2
+                  ),
+                };
+              } else {
+                const ang = Math.random() * Math.PI * 2;
+                const maxR =
+                  bot.mode === 'gather'
+                    ? 3
+                    : bot.skill === 'waterfall' || bot.skill === 'fire_beacon'
+                    ? 3.5
+                    : Math.max(3, Math.min(bot.radius, 10));
+                const rad = 1.5 + Math.random() * maxR;
+                bot.target = {
+                  x: THREE.MathUtils.clamp(
+                    Math.round(bot.homeX + Math.cos(ang) * rad),
+                    WORLD_MIN_XZ + 2,
+                    WORLD_MAX_XZ - 2
+                  ),
+                  z: THREE.MathUtils.clamp(
+                    Math.round(bot.homeZ + Math.sin(ang) * rad),
+                    WORLD_MIN_XZ + 2,
+                    WORLD_MAX_XZ - 2
+                  ),
+                };
+              }
+              bot.stuckTimer = 0;
+            }
+          } else {
+            const dx = bot.target.x - bot.group.position.x;
+            const dz = bot.target.z - bot.group.position.z;
+            const dist = Math.hypot(dx, dz);
+            const stopDist = bot.workTarget ? 2.2 : 0.65;
+            if (dist < stopDist || bot.stuckTimer > 2.2) {
+              if (bot.stuckTimer > 2.2 && bot.workTarget) {
+                bot.workTarget = null;
+              }
+              bot.target = null;
+              bot.waitTimer = bot.skill === 'wander' || bot.skill === 'guard_patrol' ? 1.4 + Math.random() * 1.8 : 0.35 + Math.random() * 0.5;
+              bot.actionTimer = Math.max(bot.actionTimer, 0.7);
+            } else {
+              const speed =
+                bot.role === 'guard' || bot.workTarget ? 3.8 : 3.0;
+              const step = Math.min(dist, speed * dt);
+              const steered = this.moveWithSteering(bot, dx, dz, step, world, playerPos);
+              walking = steered.moved;
+              if (!walking) {
+                bot.stuckTimer += dt;
+              } else {
+                bot.stuckTimer = 0;
+              }
+              bot.group.rotation.y = lerpAngle(
+                bot.group.rotation.y,
+                Math.atan2(steered.aimX, steered.aimZ),
+                dt * 9
+              );
+            }
           }
         }
       }
@@ -1358,22 +1458,28 @@ export class BotManager {
         }
       }
 
-      const targetFloor = this.findFloorBelow(
-        bot.group.position.x,
-        bot.group.position.y,
-        bot.group.position.z,
-        world
-      );
-      bot.group.position.y = THREE.MathUtils.damp(bot.group.position.y, targetFloor, 14, dt);
+      if (!inBlastFlight) {
+        const targetFloor = this.findFloorBelow(
+          bot.group.position.x,
+          bot.group.position.y,
+          bot.group.position.z,
+          world
+        );
+        bot.group.position.y = THREE.MathUtils.damp(bot.group.position.y, targetFloor, 14, dt);
+      }
 
       if (bot.actionTimer > 0) bot.actionTimer = Math.max(0, bot.actionTimer - dt);
 
       let legTarget = 0;
       let rightArmTarget = Math.sin(elapsed * 2 + i) * 0.05;
-      if (walking) {
-        bot.walkPhase += dt * 9.5;
-        legTarget = Math.sin(bot.walkPhase) * 0.58;
-        rightArmTarget = legTarget * 0.7;
+      if (inBlastFlight) {
+        bot.walkPhase += dt * 16;
+        legTarget = Math.sin(bot.walkPhase) * 0.78;
+        rightArmTarget = -1.1 + Math.sin(bot.walkPhase) * 0.65;
+      } else if (walking) {
+        bot.walkPhase += dt * (bot.panicTimer > 0 ? 15.5 : 9.5);
+        legTarget = Math.sin(bot.walkPhase) * (bot.panicTimer > 0 ? 0.78 : 0.58);
+        rightArmTarget = legTarget * (bot.panicTimer > 0 ? 1.15 : 0.7);
       } else if (bot.actionTimer > 0 && bot.skill !== 'wander') {
         rightArmTarget = -0.85 + Math.sin(elapsed * 11) * 0.58;
       } else if (bot.skill === 'guard_patrol') {

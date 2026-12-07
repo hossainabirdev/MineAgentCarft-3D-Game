@@ -682,6 +682,20 @@ export type CompanionAction =
       facing?: BlockFacing;
       description?: string;
     }
+  | {
+      kind: 'set_weather';
+      weather: WeatherMode;
+      extinguishFires?: boolean;
+      reason?: string;
+    }
+  | {
+      kind: 'detonate';
+      target?: 'nearest' | 'all' | 'nuke' | 'tnt' | 'missile';
+      x?: number;
+      y?: number;
+      z?: number;
+      description?: string;
+    }
   | { kind: 'set_behavior_mode'; mode: CompanionBehaviorMode }
   | { kind: 'look_at_player' }
   | { kind: 'gesture'; gesture: GestureType; targetX?: number; targetZ?: number }
@@ -745,6 +759,7 @@ export interface WorldContextSnapshot {
   activeBotsSummary?: string;
   activeInventionsSummary?: string;
   activeCreaturesSummary?: string;
+  activeExplosivesSummary?: string;
   companionMode?: CompanionBehaviorMode;
   activeQueueCount?: number;
   activeTaskLabel?: string;

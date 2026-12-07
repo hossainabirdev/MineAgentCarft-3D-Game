@@ -1646,6 +1646,126 @@ export class VoxelWorld {
     return parts.join(' | ');
   }
 
+  public getExplosivesAndSwitchesSummary(refX: number, refZ: number): string {
+    const entries = this.getRedstoneEntries();
+    if (entries.length === 0) return '';
+
+    const explosives = entries.filter(
+      (e) => e.type === 'nuke_core' || e.type === 'tnt' || e.type === 'thruster'
+    );
+    const switches = entries.filter(
+      (e) =>
+        e.type === 'redstone_lever' ||
+        e.type === 'redstone_button' ||
+        e.type === 'redstone_plate' ||
+        e.type === 'weather_beacon'
+    );
+    const wires = entries.filter((e) => e.type === 'redstone_wire');
+
+    if (explosives.length === 0 && switches.length === 0) return '';
+
+    // Cluster nearby explosives (within 5m Manhattan/Euclidean) so big bombs read cleanly
+    const visited = new Set<number>();
+    const clusters: Array<{
+      kind: 'nuke' | 'tnt' | 'missile';
+      cx: number;
+      cy: number;
+      cz: number;
+      count: number;
+      dist: number;
+    }> = [];
+
+    for (let i = 0; i < explosives.length; i++) {
+      if (visited.has(i)) continue;
+      const seed = explosives[i];
+      visited.add(i);
+      const q = [seed];
+      const members = [seed];
+      let hasNuke = seed.type === 'nuke_core';
+      let hasThruster = seed.type === 'thruster';
+      while (q.length > 0 && members.length < 180) {
+        const cur = q.shift()!;
+        for (let j = 0; j < explosives.length; j++) {
+          if (visited.has(j)) continue;
+          const other = explosives[j];
+          if (
+            Math.abs(other.x - cur.x) <= 4 &&
+            Math.abs(other.y - cur.y) <= 4 &&
+            Math.abs(other.z - cur.z) <= 4
+          ) {
+            visited.add(j);
+            q.push(other);
+            members.push(other);
+            if (other.type === 'nuke_core') hasNuke = true;
+            if (other.type === 'thruster') hasThruster = true;
+          }
+        }
+      }
+      let sx = 0,
+        sy = 0,
+        sz = 0;
+      for (const m of members) {
+        sx += m.x;
+        sy += m.y;
+        sz += m.z;
+      }
+      const cx = Math.round(sx / members.length);
+      const cy = Math.round(sy / members.length);
+      const cz = Math.round(sz / members.length);
+      clusters.push({
+        kind: hasThruster ? 'missile' : hasNuke ? 'nuke' : 'tnt',
+        cx,
+        cy,
+        cz,
+        count: members.length,
+        dist: Math.round(Math.hypot(cx - refX, cz - refZ)),
+      });
+    }
+
+    clusters.sort((a, b) => a.dist - b.dist);
+    const switchList = [...switches]
+      .sort(
+        (a, b) =>
+          Math.hypot(a.x - refX, a.z - refZ) - Math.hypot(b.x - refX, b.z - refZ)
+      )
+      .slice(0, 14);
+
+    const out: string[] = [];
+    if (clusters.length > 0) {
+      const cTexts = clusters.slice(0, 8).map((c) => {
+        // Find nearest switch or wire connection
+        const nearSw = switchList.find(
+          (s) => Math.hypot(s.x - c.cx, s.z - c.cz) <= 22 && Math.abs(s.y - c.cy) <= 10
+        );
+        const hasWireNear = wires.some(
+          (w) => Math.hypot(w.x - c.cx, w.z - c.cz) <= 5 && Math.abs(w.y - c.cy) <= 4
+        );
+        const tag = nearSw
+          ? `switch@${nearSw.type}(${nearSw.x},${nearSw.y},${nearSw.z})${nearSw.powered ? '[ON]' : '[OFF]'}`
+          : hasWireNear
+          ? 'wired(no switch!)'
+          : 'UNWIRED(no switch)';
+        const label =
+          c.kind === 'missile'
+            ? 'Rocket/Missile'
+            : c.kind === 'nuke'
+            ? 'AtomBomb/Nuke'
+            : 'Bomb/TNT';
+        return `${label}(${c.count}blk)@(${c.cx},${c.cy},${c.cz})[${c.dist}m, ${tag}]`;
+      });
+      out.push(`Bombs/Rockets: ${cTexts.join('; ')}`);
+    }
+
+    if (switchList.length > 0) {
+      const sTexts = switchList.map(
+        (s) => `${s.type}@(${s.x},${s.y},${s.z})[${s.powered ? 'ON' : 'OFF'}]`
+      );
+      out.push(`Switches: ${sTexts.join(', ')}`);
+    }
+
+    return out.join(' | ');
+  }
+
   public exportDiffs(): SerializedVoxelDiff[] {
     const diffs: SerializedVoxelDiff[] = [];
     for (const idx of this.modifiedKeys) {

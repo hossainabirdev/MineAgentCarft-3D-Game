@@ -404,7 +404,36 @@ export class RedstoneSystem {
       const cur = bfsQueue[head++];
       weakPower.add(coordKey(cur.x, cur.y, cur.z));
       for (const [dx, dy, dz] of NEIGHBORS_6) {
-        weakPower.add(coordKey(cur.x + dx, cur.y + dy, cur.z + dz));
+        const ax = cur.x + dx;
+        const ay = cur.y + dy;
+        const az = cur.z + dz;
+        weakPower.add(coordKey(ax, ay, az));
+        const adjBlk = world.getBlock(ax, ay, az);
+        // Conduct wire trigger pulse through metal/stone bomb casings & thruster pads directly into enclosed warheads/engines
+        if (
+          adjBlk &&
+          BLOCK_CATALOG[adjBlk.type].solid &&
+          adjBlk.type !== 'glass' &&
+          adjBlk.type !== 'tinted_glass' &&
+          adjBlk.type !== 'redstone_lamp' &&
+          adjBlk.type !== 'redstone_piston'
+        ) {
+          for (const [cx, cy, cz] of NEIGHBORS_6) {
+            const tx = ax + cx;
+            const ty = ay + cy;
+            const tz = az + cz;
+            const inner = world.getBlock(tx, ty, tz);
+            if (
+              inner &&
+              (inner.type === 'tnt' ||
+                inner.type === 'nuke_core' ||
+                inner.type === 'uranium' ||
+                inner.type === 'thruster')
+            ) {
+              weakPower.add(coordKey(tx, ty, tz));
+            }
+          }
+        }
       }
       if (cur.power <= 1) continue;
       const nextP = cur.power - 1;

@@ -49,6 +49,7 @@ interface CreatureEntity {
   habitat: HabitatKind;
   position: THREE.Vector3;
   velocity: THREE.Vector3;
+  blastVel: THREE.Vector3;
   yaw: number;
   targetYaw: number;
   home: THREE.Vector3;
@@ -57,6 +58,10 @@ interface CreatureEntity {
   colorHex: string;
   phase: number;
   decisionTimer: number;
+  panicTimer: number;
+  tumblePitch: number;
+  tumbleRoll: number;
+  tumbleSpin: number;
   speed: number;
   cruiseAlt: number;
   leapTimer: number;
@@ -65,6 +70,11 @@ interface CreatureEntity {
   rig: CreatureRig;
   geometries: THREE.BufferGeometry[];
   materials: THREE.Material[];
+}
+
+export interface CreatureBlastResult {
+  vanished: Array<{ x: number; y: number; z: number; color: string; habitat: HabitatKind }>;
+  launched: Array<{ x: number; y: number; z: number; color: string; habitat: HabitatKind }>;
 }
 
 const SKY_SPECIES = new Set<CreatureSpecies>([
@@ -235,6 +245,7 @@ export class CreatureManager {
       habitat,
       position: new THREE.Vector3(opts.x, opts.y, opts.z),
       velocity: new THREE.Vector3(),
+      blastVel: new THREE.Vector3(),
       yaw,
       targetYaw: yaw,
       home: new THREE.Vector3(opts.homeX ?? opts.x, opts.homeY ?? opts.y, opts.homeZ ?? opts.z),
@@ -243,6 +254,10 @@ export class CreatureManager {
       colorHex: mainHex,
       phase: Math.random() * Math.PI * 2,
       decisionTimer: 0.4 + Math.random() * 2.5,
+      panicTimer: 0,
+      tumblePitch: 0,
+      tumbleRoll: 0,
+      tumbleSpin: 0,
       speed: baseSpeed,
       cruiseAlt: habitat === 'sky' ? Math.max(opts.y, 18) : opts.y,
       leapTimer: 4 + Math.random() * 7,
@@ -903,19 +918,86 @@ export class CreatureManager {
   ) {
     const step = Math.min(dt, 0.05);
     for (const c of this.creatures) {
-      c.phase += step * (c.habitat === 'sky' ? 8.5 : c.habitat === 'water' ? 6.5 : 7.5);
+      if (c.panicTimer > 0) {
+        c.panicTimer = Math.max(0, c.panicTimer - step);
+      }
+      const panicRateMul = c.panicTimer > 0 ? 2.25 : 1.0;
+      c.phase += step * (c.habitat === 'sky' ? 8.5 : c.habitat === 'water' ? 6.5 : 7.5) * panicRateMul;
       c.decisionTimer -= step;
 
+      // 3D Shockwave ballistic launch & tumble arc
+      const inBlastFlight = c.blastVel.lengthSq() > 0.05;
+      if (inBlastFlight) {
+        c.position.x = THREE.MathUtils.clamp(
+          c.position.x + c.blastVel.x * step,
+          WORLD_MIN_XZ + 3,
+          WORLD_MAX_XZ - 3
+        );
+        c.position.z = THREE.MathUtils.clamp(
+          c.position.z + c.blastVel.z * step,
+          WORLD_MIN_XZ + 3,
+          WORLD_MAX_XZ - 3
+        );
+        c.position.y += c.blastVel.y * step;
+        c.blastVel.y -= 22.0 * step;
+        const airDrag = Math.pow(0.84, step * 10);
+        c.blastVel.x *= airDrag;
+        c.blastVel.z *= airDrag;
+
+        c.tumblePitch += c.tumbleSpin * step;
+        c.tumbleRoll += c.tumbleSpin * 0.72 * step;
+
+        if (c.habitat === 'sky') {
+          const groundBelow = world.getSurfaceY(Math.round(c.position.x), Math.round(c.position.z));
+          const minAirY = groundBelow + 2.5;
+          if (c.position.y <= minAirY) {
+            c.position.y = minAirY;
+            c.blastVel.y = Math.max(2.5, Math.abs(c.blastVel.y) * 0.35);
+          }
+          if (c.blastVel.y < -2.0) {
+            c.blastVel.multiplyScalar(0.88);
+          }
+        } else if (c.habitat === 'water') {
+          if (c.position.y <= WORLD_WATER_Y - 0.3 && c.blastVel.y <= 0) {
+            c.position.y = WORLD_WATER_Y - 0.3;
+            c.blastVel.y = 0;
+            c.blastVel.x *= 0.45;
+            c.blastVel.z *= 0.45;
+          }
+        } else {
+          const surfY = world.getSurfaceY(Math.round(c.position.x), Math.round(c.position.z)) + 1.0;
+          if (c.position.y <= surfY && c.blastVel.y <= 0) {
+            c.position.y = surfY;
+            if (c.blastVel.y < -6.5) {
+              c.blastVel.y = Math.abs(c.blastVel.y) * 0.28;
+              c.blastVel.x *= 0.55;
+              c.blastVel.z *= 0.55;
+            } else {
+              c.blastVel.y = 0;
+              c.blastVel.x *= 0.5;
+              c.blastVel.z *= 0.5;
+            }
+          }
+        }
+
+        if (c.blastVel.lengthSq() < 0.25) {
+          c.blastVel.set(0, 0, 0);
+        }
+      } else if (Math.abs(c.tumblePitch) > 0.01 || Math.abs(c.tumbleRoll) > 0.01) {
+        c.tumblePitch = THREE.MathUtils.damp(c.tumblePitch, 0, 12, step);
+        c.tumbleRoll = THREE.MathUtils.damp(c.tumbleRoll, 0, 12, step);
+      }
+
       if (c.habitat === 'sky') {
-        this.updateSkyCreature(c, step, world, playerPos);
+        this.updateSkyCreature(c, step, world, playerPos, inBlastFlight);
       } else if (c.habitat === 'water') {
-        this.updateWaterCreature(c, step, world, playerPos);
+        this.updateWaterCreature(c, step, world, playerPos, inBlastFlight);
       } else {
-        this.updateLandCreature(c, step, world, playerPos, companionPos);
+        this.updateLandCreature(c, step, world, playerPos, companionPos, inBlastFlight);
       }
 
       c.rig.root.position.copy(c.position);
-      c.rig.root.rotation.y = c.yaw;
+      c.rig.root.rotation.set(c.tumblePitch, c.yaw, c.tumbleRoll);
     }
   }
 
@@ -923,9 +1005,11 @@ export class CreatureManager {
     c: CreatureEntity,
     dt: number,
     world: VoxelWorld,
-    playerPos: THREE.Vector3
+    playerPos: THREE.Vector3,
+    inBlastFlight = false
   ) {
-    if (c.behavior === 'stay') {
+    const panicking = c.panicTimer > 0;
+    if (c.behavior === 'stay' && !panicking && !inBlastFlight) {
       c.rig.body.rotation.z *= 0.85;
       c.rig.body.rotation.x *= 0.85;
       if (c.rig.leftWingInner && c.rig.rightWingInner) {
@@ -940,7 +1024,13 @@ export class CreatureManager {
     const dz = center.z - c.position.z;
     const dist = Math.hypot(dx, dz);
 
-    if (c.behavior === 'follow' || c.behavior === 'circle') {
+    if (panicking) {
+      // Keep flying outward from danger during temporary panic
+      if (c.decisionTimer <= 0) {
+        c.decisionTimer = 0.8 + Math.random() * 0.9;
+        c.targetYaw += (Math.random() - 0.5) * 0.45;
+      }
+    } else if (c.behavior === 'follow' || c.behavior === 'circle') {
       const orbitAngle = Math.atan2(c.position.z - center.z, c.position.x - center.x) + 0.55;
       const desiredR = c.behavior === 'follow' ? 8 : 14;
       const tx = center.x + Math.cos(orbitAngle) * desiredR;
@@ -954,7 +1044,7 @@ export class CreatureManager {
     }
 
     const yawDiff = clampAngleDiff(c.yaw, c.targetYaw);
-    c.yaw += THREE.MathUtils.clamp(yawDiff, -2.2 * dt, 2.2 * dt);
+    c.yaw += THREE.MathUtils.clamp(yawDiff, -(panicking ? 4.2 : 2.2) * dt, (panicking ? 4.2 : 2.2) * dt);
 
     // Banking into turns
     c.rig.body.rotation.z = THREE.MathUtils.lerp(
@@ -963,24 +1053,27 @@ export class CreatureManager {
       dt * 5
     );
 
-    const groundBelow = world.getSurfaceY(Math.round(c.position.x), Math.round(c.position.z));
-    const minAlt = Math.max(c.cruiseAlt, groundBelow + 6);
-    const targetY =
-      (c.behavior === 'follow' ? Math.max(playerPos.y + 8, groundBelow + 6) : minAlt) +
-      Math.sin(c.phase * 0.18) * 1.6;
-    const dy = THREE.MathUtils.clamp(targetY - c.position.y, -3, 3);
-    c.position.y += dy * dt * 1.6;
-    c.rig.body.rotation.x = THREE.MathUtils.lerp(c.rig.body.rotation.x, -dy * 0.08, dt * 4);
+    if (!inBlastFlight) {
+      const groundBelow = world.getSurfaceY(Math.round(c.position.x), Math.round(c.position.z));
+      const minAlt = Math.max(c.cruiseAlt + (panicking ? 5 : 0), groundBelow + (panicking ? 11 : 6));
+      const targetY =
+        (c.behavior === 'follow' && !panicking ? Math.max(playerPos.y + 8, groundBelow + 6) : minAlt) +
+        Math.sin(c.phase * 0.18) * 1.6;
+      const dy = THREE.MathUtils.clamp(targetY - c.position.y, -4, 4);
+      c.position.y += dy * dt * (panicking ? 2.4 : 1.6);
+      c.rig.body.rotation.x = THREE.MathUtils.lerp(c.rig.body.rotation.x, -dy * 0.08, dt * 4);
 
-    const nx = Math.sin(c.yaw) * c.speed * dt;
-    const nz = Math.cos(c.yaw) * c.speed * dt;
-    c.position.x = THREE.MathUtils.clamp(c.position.x + nx, WORLD_MIN_XZ + 4, WORLD_MAX_XZ - 4);
-    c.position.z = THREE.MathUtils.clamp(c.position.z + nz, WORLD_MIN_XZ + 4, WORLD_MAX_XZ - 4);
+      const moveSpeed = c.speed * (panicking ? 2.15 : 1.0);
+      const nx = Math.sin(c.yaw) * moveSpeed * dt;
+      const nz = Math.cos(c.yaw) * moveSpeed * dt;
+      c.position.x = THREE.MathUtils.clamp(c.position.x + nx, WORLD_MIN_XZ + 4, WORLD_MAX_XZ - 4);
+      c.position.z = THREE.MathUtils.clamp(c.position.z + nz, WORLD_MIN_XZ + 4, WORLD_MAX_XZ - 4);
+    }
 
-    // Multi-segment graceful flapping with periodic soaring glide
-    const glideBlend = Math.sin(c.phase * 0.12) > 0.35 ? 0.18 : 1.0;
-    const flap = Math.sin(c.phase * 1.15) * 0.65 * glideBlend;
-    const outerLag = Math.sin(c.phase * 1.15 - 0.55) * 0.48 * glideBlend;
+    // Multi-segment graceful flapping with periodic soaring glide (rapid frantic flaps while panicking)
+    const glideBlend = panicking ? 1.0 : Math.sin(c.phase * 0.12) > 0.35 ? 0.18 : 1.0;
+    const flap = Math.sin(c.phase * 1.15) * (panicking ? 0.85 : 0.65) * glideBlend;
+    const outerLag = Math.sin(c.phase * 1.15 - 0.55) * (panicking ? 0.65 : 0.48) * glideBlend;
     if (c.rig.leftWingInner && c.rig.rightWingInner) {
       c.rig.leftWingInner.rotation.z = flap;
       c.rig.rightWingInner.rotation.z = -flap;
@@ -998,9 +1091,11 @@ export class CreatureManager {
     c: CreatureEntity,
     dt: number,
     world: VoxelWorld,
-    playerPos: THREE.Vector3
+    playerPos: THREE.Vector3,
+    inBlastFlight = false
   ) {
-    if (c.behavior === 'stay') return;
+    const panicking = c.panicTimer > 0;
+    if (c.behavior === 'stay' && !panicking && !inBlastFlight) return;
 
     const ix = Math.round(c.position.x);
     const iz = Math.round(c.position.z);
@@ -1012,6 +1107,11 @@ export class CreatureManager {
     if (!aheadWater) {
       c.targetYaw = c.yaw + Math.PI * (0.65 + Math.random() * 0.5);
       c.decisionTimer = 1.2;
+    } else if (panicking) {
+      if (c.decisionTimer <= 0) {
+        c.decisionTimer = 0.7 + Math.random() * 0.8;
+        c.targetYaw += (Math.random() - 0.5) * 0.4;
+      }
     } else if (c.behavior === 'follow') {
       const targetWater = world.getBlock(Math.round(playerPos.x), WORLD_WATER_Y, Math.round(playerPos.z))?.type === 'water';
       if (targetWater) {
@@ -1028,47 +1128,50 @@ export class CreatureManager {
     }
 
     const yawDiff = clampAngleDiff(c.yaw, c.targetYaw);
-    c.yaw += THREE.MathUtils.clamp(yawDiff, -2.5 * dt, 2.5 * dt);
+    c.yaw += THREE.MathUtils.clamp(yawDiff, -(panicking ? 4.5 : 2.5) * dt, (panicking ? 4.5 : 2.5) * dt);
 
-    const nx = c.position.x + Math.sin(c.yaw) * c.speed * dt;
-    const nz = c.position.z + Math.cos(c.yaw) * c.speed * dt;
-    const nextIsWater =
-      world.getBlock(Math.round(nx), WORLD_WATER_Y, Math.round(nz))?.type === 'water' ||
-      world.getBlock(Math.round(nx), WORLD_WATER_Y - 1, Math.round(nz))?.type === 'water';
+    if (!inBlastFlight) {
+      const swimSpeed = c.speed * (panicking ? 2.25 : 1.0);
+      const nx = c.position.x + Math.sin(c.yaw) * swimSpeed * dt;
+      const nz = c.position.z + Math.cos(c.yaw) * swimSpeed * dt;
+      const nextIsWater =
+        world.getBlock(Math.round(nx), WORLD_WATER_Y, Math.round(nz))?.type === 'water' ||
+        world.getBlock(Math.round(nx), WORLD_WATER_Y - 1, Math.round(nz))?.type === 'water';
 
-    if (nextIsWater) {
-      c.position.x = THREE.MathUtils.clamp(nx, WORLD_MIN_XZ + 3, WORLD_MAX_XZ - 3);
-      c.position.z = THREE.MathUtils.clamp(nz, WORLD_MIN_XZ + 3, WORLD_MAX_XZ - 3);
-    } else {
-      c.targetYaw = c.yaw + Math.PI * 0.85;
-    }
-
-    // Dolphins leap periodically out of water
-    if (c.species === 'dolphin') {
-      c.leapTimer -= dt;
-      if (c.leapTimer <= 0 && c.leapVy === 0 && nextIsWater) {
-        c.leapVy = 6.2;
-        c.leapTimer = 6 + Math.random() * 8;
+      if (nextIsWater) {
+        c.position.x = THREE.MathUtils.clamp(nx, WORLD_MIN_XZ + 3, WORLD_MAX_XZ - 3);
+        c.position.z = THREE.MathUtils.clamp(nz, WORLD_MIN_XZ + 3, WORLD_MAX_XZ - 3);
+      } else {
+        c.targetYaw = c.yaw + Math.PI * 0.85;
       }
-      if (c.leapVy !== 0 || c.position.y > WORLD_WATER_Y + 0.25) {
-        c.position.y += c.leapVy * dt;
-        c.leapVy -= 13.5 * dt;
-        c.rig.body.rotation.x = THREE.MathUtils.clamp(-c.leapVy * 0.09, -0.75, 0.75);
-        if (c.position.y <= WORLD_WATER_Y - 0.35) {
-          c.position.y = WORLD_WATER_Y - 0.35;
-          c.leapVy = 0;
-          c.rig.body.rotation.x = 0;
+
+      // Dolphins leap periodically out of water
+      if (c.species === 'dolphin') {
+        c.leapTimer -= dt;
+        if (c.leapTimer <= 0 && c.leapVy === 0 && nextIsWater) {
+          c.leapVy = 6.2;
+          c.leapTimer = 6 + Math.random() * 8;
+        }
+        if (c.leapVy !== 0 || c.position.y > WORLD_WATER_Y + 0.25) {
+          c.position.y += c.leapVy * dt;
+          c.leapVy -= 13.5 * dt;
+          c.rig.body.rotation.x = THREE.MathUtils.clamp(-c.leapVy * 0.09, -0.75, 0.75);
+          if (c.position.y <= WORLD_WATER_Y - 0.35) {
+            c.position.y = WORLD_WATER_Y - 0.35;
+            c.leapVy = 0;
+            c.rig.body.rotation.x = 0;
+          }
+        } else {
+          const targetY = WORLD_WATER_Y - 0.35 + Math.sin(c.phase * 0.3) * 0.28;
+          c.position.y = THREE.MathUtils.lerp(c.position.y, targetY, dt * 3);
+          c.rig.body.rotation.x = THREE.MathUtils.lerp(c.rig.body.rotation.x, 0, dt * 4);
         }
       } else {
-        const targetY = WORLD_WATER_Y - 0.35 + Math.sin(c.phase * 0.3) * 0.28;
-        c.position.y = THREE.MathUtils.lerp(c.position.y, targetY, dt * 3);
-        c.rig.body.rotation.x = THREE.MathUtils.lerp(c.rig.body.rotation.x, 0, dt * 4);
+        const floorY = world.getSurfaceY(ix, iz);
+        const waterDepthY = Math.max(floorY + 0.65, Math.min(WORLD_WATER_Y - 0.45, c.home.y));
+        const bob = waterDepthY + Math.sin(c.phase * 0.45) * 0.22;
+        c.position.y = THREE.MathUtils.lerp(c.position.y, bob, dt * 2.8);
       }
-    } else {
-      const floorY = world.getSurfaceY(ix, iz);
-      const waterDepthY = Math.max(floorY + 0.65, Math.min(WORLD_WATER_Y - 0.45, c.home.y));
-      const bob = waterDepthY + Math.sin(c.phase * 0.45) * 0.22;
-      c.position.y = THREE.MathUtils.lerp(c.position.y, bob, dt * 2.8);
     }
 
     // Tail & fin swim kinematics
@@ -1096,10 +1199,35 @@ export class CreatureManager {
     dt: number,
     world: VoxelWorld,
     playerPos: THREE.Vector3,
-    companionPos: THREE.Vector3
+    companionPos: THREE.Vector3,
+    inBlastFlight = false
   ) {
-    let moving = c.behavior !== 'stay';
-    if (c.behavior === 'follow') {
+    const panicking = c.panicTimer > 0;
+    let moving = panicking || c.behavior !== 'stay';
+
+    // Flee automatically if standing beside open fire or molten lava
+    const cxRound = Math.round(c.position.x);
+    const cyRound = Math.round(c.position.y);
+    const czRound = Math.round(c.position.z);
+    for (let hdx = -1; hdx <= 1; hdx++) {
+      for (let hdz = -1; hdz <= 1; hdz++) {
+        const hb = world.getBlock(cxRound + hdx, cyRound, czRound + hdz) ?? world.getBlock(cxRound + hdx, cyRound - 1, czRound + hdz);
+        if (hb && (hb.type === 'fire' || hb.type === 'lava' || hb.type === 'acid')) {
+          c.panicTimer = Math.max(c.panicTimer, 2.8);
+          c.targetYaw = Math.atan2(-hdx || (Math.random() - 0.5), -hdz || (Math.random() - 0.5));
+          moving = true;
+          break;
+        }
+      }
+    }
+
+    if (panicking) {
+      moving = true;
+      if (c.decisionTimer <= 0) {
+        c.decisionTimer = 0.75 + Math.random() * 0.75;
+        c.targetYaw += (Math.random() - 0.5) * 0.55;
+      }
+    } else if (c.behavior === 'follow') {
       const d = Math.hypot(playerPos.x - c.position.x, playerPos.z - c.position.z);
       if (d < 3.4) {
         moving = false;
@@ -1129,45 +1257,61 @@ export class CreatureManager {
       if (c.velocity.x === 0) moving = false;
     }
 
-    // Gentle separation from companion if close
-    if (Math.hypot(companionPos.x - c.position.x, companionPos.z - c.position.z) < 1.6) {
+    // Gentle separation from companion if close (skipped while bolting from a blast)
+    if (!panicking && Math.hypot(companionPos.x - c.position.x, companionPos.z - c.position.z) < 1.6) {
       c.targetYaw = Math.atan2(c.position.x - companionPos.x, c.position.z - companionPos.z);
     }
 
     const yawDiff = clampAngleDiff(c.yaw, c.targetYaw);
-    c.yaw += THREE.MathUtils.clamp(yawDiff, -3.0 * dt, 3.0 * dt);
+    c.yaw += THREE.MathUtils.clamp(yawDiff, -(panicking ? 6.5 : 3.0) * dt, (panicking ? 6.5 : 3.0) * dt);
 
-    const curGroundY = world.getSurfaceY(Math.round(c.position.x), Math.round(c.position.z));
+    const curGroundY = world.getSurfaceY(cxRound, czRound);
     let hopOffset = 0;
 
-    if (moving) {
-      const nx = c.position.x + Math.sin(c.yaw) * c.speed * dt;
-      const nz = c.position.z + Math.cos(c.yaw) * c.speed * dt;
-      const rx = Math.round(nx);
-      const rz = Math.round(nz);
-      const nextTop = world.getBlock(rx, world.getSurfaceY(rx, rz), rz);
-      const nextGroundY = world.getSurfaceY(rx, rz);
-      const waterAtNext = world.getBlock(rx, nextGroundY + 1, rz)?.type === 'water' || nextTop?.type === 'water' || nextTop?.type === 'lava';
-      const climb = nextGroundY - curGroundY;
+    if (!inBlastFlight) {
+      if (moving) {
+        const moveSpeed = c.speed * (panicking ? 2.65 : 1.0);
+        const nx = c.position.x + Math.sin(c.yaw) * moveSpeed * dt;
+        const nz = c.position.z + Math.cos(c.yaw) * moveSpeed * dt;
+        const rx = Math.round(nx);
+        const rz = Math.round(nz);
+        const nextGroundY = world.getSurfaceY(rx, rz);
+        const nextTop = world.getBlock(rx, nextGroundY, rz);
+        const aboveTop = world.getBlock(rx, nextGroundY + 1, rz);
+        const hazardAtNext =
+          aboveTop?.type === 'water' ||
+          aboveTop?.type === 'fire' ||
+          nextTop?.type === 'water' ||
+          nextTop?.type === 'lava' ||
+          nextTop?.type === 'acid';
+        const climb = nextGroundY - curGroundY;
+        const maxClimb = panicking ? 2 : 1;
+        const maxDrop = panicking ? -6 : -3;
 
-      if (!waterAtNext && climb <= 1 && climb >= -3) {
-        c.position.x = THREE.MathUtils.clamp(nx, WORLD_MIN_XZ + 4, WORLD_MAX_XZ - 4);
-        c.position.z = THREE.MathUtils.clamp(nz, WORLD_MIN_XZ + 4, WORLD_MAX_XZ - 4);
-      } else {
-        c.targetYaw = c.yaw + Math.PI * (0.65 + Math.random() * 0.5);
-        c.decisionTimer = 0.9;
+        if (!hazardAtNext && climb <= maxClimb && climb >= maxDrop) {
+          c.position.x = THREE.MathUtils.clamp(nx, WORLD_MIN_XZ + 4, WORLD_MAX_XZ - 4);
+          c.position.z = THREE.MathUtils.clamp(nz, WORLD_MIN_XZ + 4, WORLD_MAX_XZ - 4);
+        } else {
+          c.targetYaw = c.yaw + Math.PI * (0.55 + Math.random() * 0.55);
+          c.decisionTimer = panicking ? 0.35 : 0.9;
+        }
+
+        if (c.species === 'rabbit' || c.species === 'frog' || panicking) {
+          hopOffset = Math.abs(Math.sin(c.phase * 1.4)) * (panicking ? 0.32 : 0.42);
+        }
       }
 
-      if (c.species === 'rabbit' || c.species === 'frog') {
-        hopOffset = Math.abs(Math.sin(c.phase * 1.4)) * 0.42;
-      }
+      const targetGroundY = world.getSurfaceY(Math.round(c.position.x), Math.round(c.position.z)) + 1.0;
+      c.position.y = THREE.MathUtils.lerp(c.position.y, targetGroundY + hopOffset, Math.min(1, dt * 10));
     }
 
-    const targetGroundY = world.getSurfaceY(Math.round(c.position.x), Math.round(c.position.z)) + 1.0;
-    c.position.y = THREE.MathUtils.lerp(c.position.y, targetGroundY + hopOffset, Math.min(1, dt * 10));
-
     // Quadruped gait / idle head look
-    const stride = moving ? Math.sin(c.phase * 1.35) * (c.species === 'rabbit' || c.species === 'frog' ? 0.65 : 0.48) : 0;
+    const stride =
+      inBlastFlight
+        ? Math.sin(c.phase * 2.2) * 0.72
+        : moving
+          ? Math.sin(c.phase * 1.35) * (c.species === 'rabbit' || c.species === 'frog' || panicking ? 0.72 : 0.48)
+          : 0;
     if (c.rig.legs.length >= 4) {
       c.rig.legs[0].rotation.x = stride;
       c.rig.legs[1].rotation.x = -stride;
@@ -1175,7 +1319,7 @@ export class CreatureManager {
       c.rig.legs[3].rotation.x = stride;
     }
     if (c.rig.head) {
-      c.rig.head.rotation.x = moving ? Math.sin(c.phase * 1.35) * 0.06 : Math.sin(c.phase * 0.35) * 0.14;
+      c.rig.head.rotation.x = moving ? Math.sin(c.phase * 1.35) * 0.08 : Math.sin(c.phase * 0.35) * 0.14;
       c.rig.head.rotation.y = moving ? 0 : Math.sin(c.phase * 0.22) * 0.28;
     }
     if (c.rig.tail) {
@@ -1242,31 +1386,125 @@ export class CreatureManager {
     }
   }
 
-  public applyBlastWave(cx: number, cy: number, cz: number, innerRadius: number, outerRadius: number): number {
-    let affected = 0;
-    const innerSq = innerRadius * innerRadius;
-    const outerSq = outerRadius * outerRadius;
+  public applyBlastWave(
+    cx: number,
+    cy: number,
+    cz: number,
+    vanishRadius: number,
+    shockRadius: number
+  ): CreatureBlastResult {
+    const vanished: CreatureBlastResult['vanished'] = [];
+    const launched: CreatureBlastResult['launched'] = [];
+    const vanishSq = vanishRadius * vanishRadius;
+    const shockSq = shockRadius * shockRadius;
+
     for (let i = this.creatures.length - 1; i >= 0; i--) {
       const c = this.creatures[i];
       const dx = c.position.x - cx;
       const dy = c.position.y - cy;
       const dz = c.position.z - cz;
       const distSq = dx * dx + dy * dy + dz * dz;
-      if (distSq > outerSq) continue;
-      affected++;
-      if (distSq <= innerSq) {
+      if (distSq > shockSq) continue;
+
+      if (distSq <= vanishSq) {
+        vanished.push({
+          x: c.position.x,
+          y: c.position.y,
+          z: c.position.z,
+          color: c.colorHex,
+          habitat: c.habitat,
+        });
         const [dead] = this.creatures.splice(i, 1);
         this.disposeEntity(dead);
       } else {
         const dist = Math.sqrt(distSq) || 1;
-        const knock = Math.max(2.5, (1 - dist / outerRadius) * 10.5);
-        c.position.x = THREE.MathUtils.clamp(c.position.x + (dx / dist) * knock, WORLD_MIN_XZ + 4, WORLD_MAX_XZ - 4);
-        c.position.z = THREE.MathUtils.clamp(c.position.z + (dz / dist) * knock, WORLD_MIN_XZ + 4, WORLD_MAX_XZ - 4);
-        c.targetYaw = Math.atan2(dx, dz);
-        c.decisionTimer = 2.5;
+        const normX = dx / dist;
+        const normZ = dz / dist;
+        const intensity = THREE.MathUtils.clamp(
+          1 - (dist - vanishRadius) / Math.max(1, shockRadius - vanishRadius),
+          0.18,
+          1.0
+        );
+        const weightFactor =
+          c.species === 'elephant' || c.species === 'cow' || c.species === 'shark'
+            ? 0.78
+            : c.habitat === 'sky' || c.species === 'rabbit' || c.species === 'frog'
+              ? 1.22
+              : 1.0;
+
+        const horizLaunch = (6.5 + intensity * 16.5) * weightFactor;
+        const upLaunch = (6.2 + intensity * 13.5) * weightFactor;
+
+        c.blastVel.set(
+          normX * horizLaunch + (Math.random() - 0.5) * 2.5,
+          upLaunch,
+          normZ * horizLaunch + (Math.random() - 0.5) * 2.5
+        );
+        c.tumbleSpin = (Math.random() > 0.5 ? 1 : -1) * (4.5 + intensity * 7.5);
+        c.panicTimer = 6.0 + Math.random() * 3.5;
+        c.targetYaw = Math.atan2(normX, normZ);
+        c.decisionTimer = 0.3;
+
+        // Shift home slightly outward for ambient wild creatures so they scatter visibly before settling
+        if (c.ambient) {
+          c.home.x = THREE.MathUtils.clamp(c.position.x + normX * 26, WORLD_MIN_XZ + 10, WORLD_MAX_XZ - 10);
+          c.home.z = THREE.MathUtils.clamp(c.position.z + normZ * 26, WORLD_MIN_XZ + 10, WORLD_MAX_XZ - 10);
+        }
+
+        launched.push({
+          x: c.position.x,
+          y: c.position.y,
+          z: c.position.z,
+          color: c.colorHex,
+          habitat: c.habitat,
+        });
       }
     }
-    return affected;
+
+    return { vanished, launched };
+  }
+
+  public replenishWildlifeIfDepleted(world: VoxelWorld, playerPos: THREE.Vector3): number {
+    let ambientCount = 0;
+    for (const c of this.creatures) {
+      if (c.ambient) ambientCount++;
+    }
+    if (ambientCount >= 16) return 0;
+
+    const candidates: CreatureSpecies[] = [
+      'eagle',
+      'seagull',
+      'parrot',
+      'deer',
+      'fox',
+      'rabbit',
+      'sheep',
+      'cow',
+      'wolf',
+    ];
+    let added = 0;
+    const needed = Math.min(4, 18 - ambientCount);
+    for (let i = 0; i < needed; i++) {
+      const sp = candidates[Math.floor(Math.random() * candidates.length)];
+      const ang = Math.random() * Math.PI * 2;
+      const dist = 56 + Math.random() * 72;
+      const sx = THREE.MathUtils.clamp(Math.round(playerPos.x + Math.cos(ang) * dist), WORLD_MIN_XZ + 12, WORLD_MAX_XZ - 12);
+      const sz = THREE.MathUtils.clamp(Math.round(playerPos.z + Math.sin(ang) * dist), WORLD_MIN_XZ + 12, WORLD_MAX_XZ - 12);
+      const sy = world.getSurfaceY(sx, sz);
+      const top = world.getBlock(sx, sy, sz);
+      if (!top || top.type === 'water' || top.type === 'lava' || top.type === 'fire') continue;
+      const isSky = SKY_SPECIES.has(sp);
+      this.spawnCreature({
+        species: sp,
+        x: sx + 0.5,
+        y: isSky ? sy + 18 : sy + 1.02,
+        z: sz + 0.5,
+        behavior: isSky ? 'soar' : 'wander',
+        ambient: true,
+      });
+      added++;
+    }
+    return added;
   }
 
   private disposeEntity(entity: CreatureEntity) {

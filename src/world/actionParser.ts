@@ -21,6 +21,7 @@ import {
   type InventionPart,
   type InventionPartShape,
   type InventionVehicleType,
+  type WeatherMode,
 } from '../types/game.ts';
 
 export function clampInt(val: unknown, min: number, max: number, fallback = 0): number {
@@ -781,6 +782,66 @@ export function parseFunctionCallToActions(
       return {
         actions: [{ kind: 'drop_item', x, y, z, facing, description }],
         summary: `Dropped carried item at (${x}, ${y}, ${z})`,
+      };
+    }
+
+    case 'set_weather':
+    case 'change_weather':
+    case 'weather':
+    case 'make_rain':
+    case 'extinguish_fire': {
+      const rawWx =
+        typeof args.weather === 'string'
+          ? args.weather.toLowerCase().trim()
+          : typeof args.mode === 'string'
+          ? args.mode.toLowerCase().trim()
+          : name === 'make_rain' || name === 'extinguish_fire'
+          ? 'rain'
+          : 'rain';
+      let weather: WeatherMode = 'rain';
+      if (/storm|thunder|jhor|heavy/.test(rawWx)) weather = 'storm';
+      else if (/clear|sun|stop|dry|bondho/.test(rawWx)) weather = 'clear';
+      else weather = 'rain';
+      const extinguishFires =
+        args.extinguishFires !== undefined ? Boolean(args.extinguishFires) : weather !== 'clear';
+      const reason = typeof args.reason === 'string' ? args.reason.trim().slice(0, 140) : undefined;
+      return {
+        actions: [{ kind: 'set_weather', weather, extinguishFires, ...(reason ? { reason } : {}) }],
+        summary: `Set weather to ${weather}${extinguishFires && weather !== 'clear' ? ' (extinguishing fires)' : ''}`,
+      };
+    }
+
+    case 'detonate':
+    case 'detonate_bomb':
+    case 'blast':
+    case 'blast_bomb':
+    case 'trigger_bomb':
+    case 'trigger_explosive':
+    case 'explode':
+    case 'ignite':
+    case 'ignite_bomb':
+    case 'launch_rocket':
+    case 'fire_missile': {
+      const rawTarget =
+        typeof args.target === 'string'
+          ? args.target.toLowerCase().trim()
+          : name === 'launch_rocket' || name === 'fire_missile'
+          ? 'missile'
+          : 'nearest';
+      let target: 'nearest' | 'all' | 'nuke' | 'tnt' | 'missile' = 'nearest';
+      if (rawTarget === 'all' || rawTarget === 'everything') target = 'all';
+      else if (/nuke|atom|nuclear/.test(rawTarget)) target = 'nuke';
+      else if (/tnt|bomb/.test(rawTarget)) target = 'tnt';
+      else if (/missile|rocket|thruster/.test(rawTarget)) target = 'missile';
+      const x =
+        args.x !== undefined ? clampInt(args.x, WORLD_MIN_XZ, WORLD_MAX_XZ, 0) : undefined;
+      const y = args.y !== undefined ? clampInt(args.y, 1, WORLD_MAX_Y, WORLD_BASE_SURFACE_Y + 1) : undefined;
+      const z =
+        args.z !== undefined ? clampInt(args.z, WORLD_MIN_XZ, WORLD_MAX_XZ, 0) : undefined;
+      const description = typeof args.description === 'string' ? args.description : undefined;
+      return {
+        actions: [{ kind: 'detonate', target, x, y, z, description }],
+        summary: `Triggered detonation (${target}${x !== undefined && z !== undefined ? ` @ ${x},${z}` : ''})`,
       };
     }
 

@@ -407,6 +407,7 @@ export class VoxelGameEngine {
   private chemistryAccum = 0;
   private springBounceCooldown = 0;
   private hazardToastCooldown = 0;
+  private wildlifeReplenishAccum = 0;
   private readonly fluidQueue: Array<{ x: number; y: number; z: number }> = [];
   private readonly fluidInQueue = new Set<string>();
   private readonly fluidFlowDist = new Map<string, number>();
@@ -831,10 +832,41 @@ export class VoxelGameEngine {
       const affected = this.bots.commandBots(act, this.world);
       return `bots:${act.command}(${affected}${act.targetName ? `:${act.targetName}` : ''}${act.task ? `:${act.task}` : ''})`;
     };
+    this.companion.onSetWeather = (weather, extinguishFires = weather !== 'clear', reason) => {
+      this.setWeatherMode(weather);
+      if (weather !== 'clear' && extinguishFires !== false) {
+        let doused = this.extinguishOpenFiresAround(
+          Math.round(this.companion.group.position.x),
+          Math.round(this.companion.group.position.y),
+          Math.round(this.companion.group.position.z),
+          48
+        );
+        doused += this.extinguishOpenFiresAround(
+          Math.round(this.playerPos.x),
+          Math.round(this.playerPos.y),
+          Math.round(this.playerPos.z),
+          48
+        );
+        if (doused > 0) {
+          this.world.syncMeshes();
+          this.redstone.markDirty();
+          soundEngine.playSplash();
+          this.callbacks.onFeedbackToast?.(
+            `AI triggered ${weather} — extinguished ${doused} fires`
+          );
+          return `weather:${weather} (extinguished ${doused} fires${reason ? `, ${reason}` : ''})`;
+        }
+      }
+      return `weather:${weather}${reason ? ` (${reason})` : ''}`;
+    };
+    this.companion.onDetonate = (act) => {
+      return this.detonateByAI(act);
+    };
     this.companion.onBuildComplete = (label, x, y, z) => {
       this.world.registerLandmark(label, x, y, z, label);
     };
     this.companion.onTaskReport = (report) => {
+      const autoSwitchMsg = this.maybeAutoWireBombLine(report);
       const mats = Object.entries(report.materials)
         .sort((a, b) => b[1] - a[1])
         .slice(0, 4)
@@ -843,7 +875,7 @@ export class VoxelGameEngine {
       const b = report.bounds
         ? `bounds=(${report.bounds.x1},${report.bounds.y1},${report.bounds.z1})..(${report.bounds.x2},${report.bounds.y2},${report.bounds.z2})`
         : '';
-      this.lastTaskReportSummary = `[${report.status}] "${report.label}": placed=${report.blocksPlaced}, removed=${report.blocksRemoved}, replaced=${report.blocksReplaced}${mats ? `, mats=[${mats}]` : ''}${b ? `, ${b}` : ''}${report.spawned.length ? `, spawned=[${report.spawned.join(',')}]` : ''}${report.interactions.length ? `, actions=[${report.interactions.join(',')}]` : ''}`;
+      this.lastTaskReportSummary = `[${report.status}] "${report.label}": placed=${report.blocksPlaced}, removed=${report.blocksRemoved}, replaced=${report.blocksReplaced}${mats ? `, mats=[${mats}]` : ''}${b ? `, ${b}` : ''}${report.spawned.length ? `, spawned=[${report.spawned.join(',')}]` : ''}${report.interactions.length ? `, actions=[${report.interactions.join(',')}]` : ''}${autoSwitchMsg ? `, ${autoSwitchMsg}` : ''}`;
       this.callbacks.onTaskReport?.(report);
     };
     this.companion.onMidBuildCheckpoint = (info) => {
@@ -1490,6 +1522,45 @@ export class VoxelGameEngine {
     return next;
   }
 
+  private extinguishOpenFiresAround(
+    cx: number,
+    cy: number,
+    cz: number,
+    radius = 48
+  ): number {
+    let doused = 0;
+    const xMin = Math.max(WORLD_MIN_XZ, cx - radius);
+    const xMax = Math.min(WORLD_MAX_XZ, cx + radius);
+    const zMin = Math.max(WORLD_MIN_XZ, cz - radius);
+    const zMax = Math.min(WORLD_MAX_XZ, cz + radius);
+    const yMin = Math.max(1, cy - 12);
+    const yMax = Math.min(WORLD_MAX_Y, cy + 28);
+
+    for (let x = xMin; x <= xMax; x++) {
+      for (let z = zMin; z <= zMax; z++) {
+        for (let y = yMin; y <= yMax; y++) {
+          const blk = this.world.getBlock(x, y, z);
+          if (!blk || blk.type !== 'fire') continue;
+          let sheltered = false;
+          for (let sy = y + 1; sy <= Math.min(WORLD_MAX_Y, y + 14); sy++) {
+            const sb = this.world.getBlock(x, sy, z);
+            if (sb && BLOCK_CATALOG[sb.type].solid) {
+              sheltered = true;
+              break;
+            }
+          }
+          if (sheltered) continue;
+          this.world.removeBlock(x, y, z);
+          if (doused % 3 === 0) {
+            this.spawnBlockParticles(x, y + 0.35, z, '#cbd5e1', 3);
+          }
+          doused++;
+        }
+      }
+    }
+    return doused;
+  }
+
   private applyEnvironmentMood() {
     const tod = this.timeOfDay;
     const wx = this.weatherMode;
@@ -1941,6 +2012,30 @@ export class VoxelGameEngine {
     const groundHeightGrid = this.world.getGroundHeightGrid(frontX, frontZ, 4);
     const queueInfo = this.companion.getQueueSummary();
     const blueprints = this.world.getStructureBlueprintsSummary();
+    let nearbyFireCount = 0;
+    let nearestFireStr = '';
+    let bestFireDist = Infinity;
+    for (let dx = -22; dx <= 22; dx += 2) {
+      for (let dz = -22; dz <= 22; dz += 2) {
+        const fx = THREE.MathUtils.clamp(compX + dx, WORLD_MIN_XZ, WORLD_MAX_XZ);
+        const fz = THREE.MathUtils.clamp(compZ + dz, WORLD_MIN_XZ, WORLD_MAX_XZ);
+        for (let fy = Math.max(1, compY - 6); fy <= Math.min(WORLD_MAX_Y, compY + 14); fy++) {
+          if (this.world.getBlock(fx, fy, fz)?.type === 'fire') {
+            nearbyFireCount++;
+            const d = Math.hypot(fx - compX, fy - compY, fz - compZ);
+            if (d < bestFireDist) {
+              bestFireDist = d;
+              nearestFireStr = `(${fx},${fy},${fz})`;
+            }
+          }
+        }
+      }
+    }
+    const basePerception = this.companion.getPerceptionSummary(this.world, this.playerPos);
+    const perceptionWithFires =
+      nearbyFireCount > 0
+        ? `${basePerception} | ActiveFires=${nearbyFireCount}(nearest@${nearestFireStr})`
+        : basePerception;
 
     let aimTarget: AimTargetContext | undefined;
     if (!this.ridingInventionId) {
@@ -1976,6 +2071,8 @@ export class VoxelGameEngine {
       }
     }
 
+    const explosivesSummary = this.world.getExplosivesAndSwitchesSummary(compX, compZ);
+
     return {
       playerPos: { x: px, y: py, z: pz },
       playerFacing: {
@@ -1989,7 +2086,7 @@ export class VoxelGameEngine {
       ...(aimTarget ? { aimTarget } : {}),
       companionPos: { x: compX, y: compY, z: compZ },
       companionTrapped: this.companion.isTrapped(this.world),
-      companionPerception: this.companion.getPerceptionSummary(this.world, this.playerPos),
+      companionPerception: perceptionWithFires,
       groundHeightGrid,
       worldRegionAtlas: this.world.getWorldAtlasSummary(px, pz),
       placedStructuresSummary: this.world.getPlacedStructuresSummary(),
@@ -2001,6 +2098,7 @@ export class VoxelGameEngine {
       activeBotsSummary: this.bots.getSummary(),
       activeInventionsSummary: this.inventions.getSummary(),
       activeCreaturesSummary: this.creatures.getSummary(),
+      ...(explosivesSummary ? { activeExplosivesSummary: explosivesSummary } : {}),
       companionMode: this.companion.behaviorMode,
       activeQueueCount: queueInfo.count,
       activeTaskLabel: queueInfo.label,
@@ -2020,7 +2118,56 @@ export class VoxelGameEngine {
   }
 
   private interactRedstoneWithLabel(x: number, y: number, z: number): string | null {
-    const kind = this.redstone.interactAt(x, y, z, this.world);
+    let tx = x;
+    let ty = y;
+    let tz = z;
+    let kind = this.redstone.interactAt(tx, ty, tz, this.world);
+    if (!kind) {
+      // Forgiving nearby scan if AI aimed at casing, support pedestal, or was off by 1-3 blocks
+      const priorityRank: Partial<Record<BlockType, number>> = {
+        redstone_button: 1,
+        redstone_lever: 2,
+        thruster: 3,
+        nuke_core: 4,
+        tnt: 5,
+        weather_beacon: 6,
+        iron_door: 7,
+        redstone_plate: 8,
+        redstone_repeater: 9,
+      };
+      let bestScore = Infinity;
+      let bestX = x;
+      let bestY = y;
+      let bestZ = z;
+      for (let dx = -3; dx <= 3; dx++) {
+        for (let dy = -3; dy <= 3; dy++) {
+          for (let dz = -3; dz <= 3; dz++) {
+            const nx = x + dx;
+            const ny = y + dy;
+            const nz = z + dz;
+            if (ny < 1 || ny > WORLD_MAX_Y) continue;
+            const blk = this.world.getBlock(nx, ny, nz);
+            if (!blk) continue;
+            const rank = priorityRank[blk.type];
+            if (!rank) continue;
+            const d2 = dx * dx + dy * dy + dz * dz;
+            const score = d2 + rank * 0.25;
+            if (score < bestScore) {
+              bestScore = score;
+              bestX = nx;
+              bestY = ny;
+              bestZ = nz;
+            }
+          }
+        }
+      }
+      if (Number.isFinite(bestScore)) {
+        tx = bestX;
+        ty = bestY;
+        tz = bestZ;
+        kind = this.redstone.interactAt(tx, ty, tz, this.world);
+      }
+    }
     if (!kind) return null;
     if (
       kind === 'ignite_tnt' ||
@@ -2028,7 +2175,20 @@ export class VoxelGameEngine {
       kind === 'launch_thruster' ||
       kind === 'toggle_weather'
     ) {
-      return this.handleTechTrigger(kind, x, y, z);
+      return this.handleTechTrigger(kind, tx, ty, tz);
+    }
+    // If lever was toggled OFF while an un-detonated bomb/thruster is wired right nearby, re-pulse it ON so AI switch flip actually detonates!
+    if (kind === 'lever' && !this.world.getBlock(tx, ty, tz)?.powered) {
+      const nearEntries = this.world.getRedstoneEntries();
+      const wiredBomb = nearEntries.find(
+        (e) =>
+          (e.type === 'nuke_core' || e.type === 'tnt' || e.type === 'thruster') &&
+          Math.hypot(e.x - tx, e.z - tz) <= 18 &&
+          Math.abs(e.y - ty) <= 8
+      );
+      if (wiredBomb) {
+        this.redstone.interactAt(tx, ty, tz, this.world);
+      }
     }
     this.world.syncMeshes();
     this.viewSwingTimer = 0.16;
@@ -2037,6 +2197,271 @@ export class VoxelGameEngine {
     if (kind === 'repeater') return 'Adjusted Repeater';
     if (kind === 'plate') return 'Pressed Pressure Plate';
     return 'Toggled Door';
+  }
+
+  private detonateByAI(
+    action: Extract<CompanionAction, { kind: 'detonate' }>
+  ): { summary: string; dangerX?: number; dangerZ?: number } {
+    const entries = this.world.getRedstoneEntries();
+    const explosives = entries.filter(
+      (e) => e.type === 'nuke_core' || e.type === 'tnt' || e.type === 'thruster'
+    );
+    const switches = entries.filter(
+      (e) => e.type === 'redstone_lever' || e.type === 'redstone_button'
+    );
+
+    if (explosives.length === 0) {
+      // Fall back to any switch near target point if no explosives remain
+      if (action.x !== undefined && action.z !== undefined) {
+        const msg = this.interactRedstoneWithLabel(
+          action.x,
+          action.y ?? this.world.getSurfaceY(action.x, action.z) + 1,
+          action.z
+        );
+        if (msg) {
+          this.callbacks.onFeedbackToast?.(msg);
+          return { summary: msg };
+        }
+      }
+      this.callbacks.onFeedbackToast?.('No bombs, TNT, or rockets placed yet!');
+      return { summary: 'No bombs/rockets found to detonate' };
+    }
+
+    const refX = action.x ?? this.companion.group.position.x;
+    const refZ = action.z ?? this.companion.group.position.z;
+
+    // Group nearby explosives into distinct bombs / rockets
+    const used = new Set<number>();
+    const targets: Array<{
+      kind: 'nuke' | 'tnt' | 'missile';
+      seed: VoxelEntry;
+      cx: number;
+      cy: number;
+      cz: number;
+      dist: number;
+    }> = [];
+
+    for (let i = 0; i < explosives.length; i++) {
+      if (used.has(i)) continue;
+      const seed = explosives[i];
+      used.add(i);
+      const q = [seed];
+      const members = [seed];
+      let hasNuke = seed.type === 'nuke_core';
+      let hasThruster = seed.type === 'thruster';
+      let bestSeed = seed;
+      while (q.length > 0 && members.length < 180) {
+        const cur = q.shift()!;
+        for (let j = 0; j < explosives.length; j++) {
+          if (used.has(j)) continue;
+          const other = explosives[j];
+          if (
+            Math.abs(other.x - cur.x) <= 4 &&
+            Math.abs(other.y - cur.y) <= 4 &&
+            Math.abs(other.z - cur.z) <= 4
+          ) {
+            used.add(j);
+            q.push(other);
+            members.push(other);
+            if (other.type === 'nuke_core') {
+              hasNuke = true;
+              bestSeed = other;
+            }
+            if (other.type === 'thruster') {
+              hasThruster = true;
+              bestSeed = other;
+            }
+          }
+        }
+      }
+      const kind: 'nuke' | 'tnt' | 'missile' = hasThruster ? 'missile' : hasNuke ? 'nuke' : 'tnt';
+      targets.push({
+        kind,
+        seed: bestSeed,
+        cx: bestSeed.x,
+        cy: bestSeed.y,
+        cz: bestSeed.z,
+        dist: Math.hypot(bestSeed.x - refX, bestSeed.z - refZ),
+      });
+    }
+
+    const mode = action.target ?? 'nearest';
+    let filtered = targets.filter((t) => {
+      if (mode === 'nuke') return t.kind === 'nuke';
+      if (mode === 'tnt') return t.kind === 'tnt';
+      if (mode === 'missile') return t.kind === 'missile';
+      return true;
+    });
+    if (filtered.length === 0) filtered = targets;
+    filtered.sort((a, b) => a.dist - b.dist);
+
+    const chosen = mode === 'all' ? filtered : [filtered[0]];
+    const results: string[] = [];
+    let primaryDangerX: number | undefined;
+    let primaryDangerZ: number | undefined;
+
+    for (const t of chosen) {
+      // Press/flip connected remote switch if present for satisfying visual/audio click
+      const connSw = switches.find(
+        (s) => Math.hypot(s.x - t.cx, s.z - t.cz) <= 22 && Math.abs(s.y - t.cy) <= 10
+      );
+      if (connSw) {
+        this.redstone.interactAt(connSw.x, connSw.y, connSw.z, this.world);
+        this.spawnBlockParticles(connSw.x, connSw.y + 0.4, connSw.z, '#ef4444', 6);
+      }
+
+      if (t.kind === 'missile') {
+        const msg = this.launchThrusterAt(t.seed.x, t.seed.y, t.seed.z);
+        if (msg) results.push(msg);
+      } else if (t.kind === 'nuke') {
+        if (this.igniteNukeAt(t.seed.x, t.seed.y, t.seed.z)) {
+          results.push(`Armed Atom Bomb @(${t.cx},${t.cy},${t.cz})`);
+          if (primaryDangerX === undefined) {
+            primaryDangerX = t.cx;
+            primaryDangerZ = t.cz;
+          }
+        }
+      } else {
+        if (this.igniteTntAt(t.seed.x, t.seed.y, t.seed.z)) {
+          results.push(`Ignited Bomb @(${t.cx},${t.cy},${t.cz})`);
+          if (primaryDangerX === undefined) {
+            primaryDangerX = t.cx;
+            primaryDangerZ = t.cz;
+          }
+        }
+      }
+    }
+
+    this.world.syncMeshes();
+    this.redstone.markDirty();
+    if (results.length === 0) {
+      return { summary: 'Explosives already detonating or triggered' };
+    }
+    const label = results.join(' · ');
+    this.callbacks.onFeedbackToast?.(label);
+    return {
+      summary: label,
+      dangerX: primaryDangerX,
+      dangerZ: primaryDangerZ,
+    };
+  }
+
+  private maybeAutoWireBombLine(report: TaskExecutionReport): string | null {
+    if (report.status !== 'completed' || !report.bounds) return null;
+    const tntPlaced = report.materials.tnt ?? 0;
+    const nukePlaced = report.materials.nuke_core ?? 0;
+    const thrusterPlaced = report.materials.thruster ?? 0;
+    const switchPlaced =
+      (report.materials.redstone_lever ?? 0) +
+      (report.materials.redstone_button ?? 0) +
+      (report.materials.redstone_plate ?? 0);
+
+    // Only auto-wire if AI placed a static bomb/nuke cluster without any switch or thruster
+    if (tntPlaced + nukePlaced <= 0 || thrusterPlaced > 0 || switchPlaced > 0) {
+      return null;
+    }
+
+    const entries = this.world.getRedstoneEntries();
+    const { x1, y1, z1, x2, y2, z2 } = report.bounds;
+    const bombs = entries.filter(
+      (e) =>
+        (e.type === 'tnt' || e.type === 'nuke_core') &&
+        e.x >= x1 - 1 &&
+        e.x <= x2 + 1 &&
+        e.y >= y1 - 1 &&
+        e.y <= y2 + 1 &&
+        e.z >= z1 - 1 &&
+        e.z <= z2 + 1
+    );
+    if (bombs.length === 0) return null;
+
+    let sx = 0,
+      sy = 0,
+      sz = 0;
+    for (const b of bombs) {
+      sx += b.x;
+      sy += b.y;
+      sz += b.z;
+    }
+    const cx = Math.round(sx / bombs.length);
+    const cy = Math.round(sy / bombs.length);
+    const cz = Math.round(sz / bombs.length);
+
+    // Skip if a switch already exists within 20 blocks
+    const existingSw = entries.find(
+      (e) =>
+        (e.type === 'redstone_lever' ||
+          e.type === 'redstone_button' ||
+          e.type === 'redstone_plate') &&
+        Math.hypot(e.x - cx, e.z - cz) <= 20 &&
+        Math.abs(e.y - cy) <= 10
+    );
+    if (existingSw) return null;
+
+    // Choose cardinal direction pointing roughly toward player/open terrain
+    const toPlayerX = this.playerPos.x - cx;
+    const toPlayerZ = this.playerPos.z - cz;
+    const dirX = Math.abs(toPlayerX) >= Math.abs(toPlayerZ) ? Math.sign(toPlayerX) || 1 : 0;
+    const dirZ = Math.abs(toPlayerX) >= Math.abs(toPlayerZ) ? 0 : Math.sign(toPlayerZ) || 1;
+
+    // Walk outward from bomb center along chosen axis until past outer casing
+    let startDist = 1;
+    while (startDist <= 8) {
+      const px = cx + dirX * startDist;
+      const pz = cz + dirZ * startDist;
+      const blk = this.world.getBlock(px, cy, pz);
+      if (!blk || (!BOMB_EXPLOSIVE_TYPES.has(blk.type) && !BOMB_CASING_TYPES.has(blk.type))) {
+        break;
+      }
+      startDist++;
+    }
+
+    const lineLen = 10;
+    let prevY = cy;
+    let endX = cx + dirX * (startDist + lineLen);
+    let endZ = cz + dirZ * (startDist + lineLen);
+    let endY = cy;
+    let placedWireCount = 0;
+
+    for (let step = 0; step < lineLen; step++) {
+      const wx = THREE.MathUtils.clamp(cx + dirX * (startDist + step), WORLD_MIN_XZ + 1, WORLD_MAX_XZ - 1);
+      const wz = THREE.MathUtils.clamp(cz + dirZ * (startDist + step), WORLD_MIN_XZ + 1, WORLD_MAX_XZ - 1);
+      const surfY = this.world.getSurfaceY(wx, wz);
+      // Step smoothly +-1 Y per block toward surface height so Redstone signal stays unbroken
+      const targetY =
+        Math.abs(surfY + 1 - prevY) <= 1
+          ? surfY + 1
+          : prevY + Math.sign(surfY + 1 - prevY);
+      const wy = THREE.MathUtils.clamp(targetY, 2, WORLD_MAX_Y - 2);
+      if (!this.world.isSolidAt(wx, wy - 1, wz)) {
+        this.world.setBlock(wx, wy - 1, wz, 'slate', true);
+      }
+      if (!this.world.getBlock(wx, wy, wz) || !BLOCK_CATALOG[this.world.getBlock(wx, wy, wz)!.type].solid) {
+        this.world.setBlock(wx, wy, wz, 'redstone_wire', true);
+        placedWireCount++;
+      }
+      prevY = wy;
+      endX = wx;
+      endZ = wz;
+      endY = wy;
+    }
+
+    if (placedWireCount === 0) return null;
+
+    // Place clean remote detonator pedestal + button switch at end of wire line
+    const swX = THREE.MathUtils.clamp(endX + dirX, WORLD_MIN_XZ + 1, WORLD_MAX_XZ - 1);
+    const swZ = THREE.MathUtils.clamp(endZ + dirZ, WORLD_MIN_XZ + 1, WORLD_MAX_XZ - 1);
+    const pedY = THREE.MathUtils.clamp(endY, 2, WORLD_MAX_Y - 3);
+    this.world.setBlock(swX, pedY - 1, swZ, 'slate', true);
+    this.world.setBlock(swX, pedY, swZ, 'slate', true);
+    this.world.setBlock(swX, pedY + 1, swZ, 'redstone_button', true);
+    this.world.syncMeshes();
+    this.redstone.markDirty();
+    this.spawnBlockParticles(swX, pedY + 1.4, swZ, '#38bdf8', 10);
+    this.callbacks.onFeedbackToast?.(
+      `Remote detonator switch wired at (${swX}, ${pedY + 1}, ${swZ})`
+    );
+    return `autoSwitch=(${swX},${pedY + 1},${swZ})`;
   }
 
   private handleTechTrigger(kind: TechTriggerKind, x: number, y: number, z: number): string | null {
@@ -2538,32 +2963,86 @@ export class VoxelGameEngine {
       }
     }
 
-    // Blast shockwave knockback on companion
-    const compDist = Math.hypot(
-      this.companion.group.position.x - cx,
-      this.companion.group.position.y - cy,
-      this.companion.group.position.z - cz
-    );
-    if (compDist < damageRange && compDist > 0.05) {
-      const cPush = (1 - compDist / damageRange) * Math.min(4.5, powerScale * 1.4);
-      const cnx = (this.companion.group.position.x - cx) / compDist;
-      const cnz = (this.companion.group.position.z - cz) / compDist;
-      this.companion.pushBy(cnx * cPush, cnz * cPush, this.world, cnx, cnz);
+    // Blast shockwave knockback & brief scatter on companion
+    const compDx = this.companion.group.position.x - cx;
+    const compDy = this.companion.group.position.y + 0.8 - cy;
+    const compDz = this.companion.group.position.z - cz;
+    const compDist = Math.hypot(compDx, compDy, compDz);
+    const compRange = Math.max(damageRange * 1.3, effRadius * 2.6);
+    if (compDist < compRange && compDist > 0.05) {
+      const falloff = 1 - compDist / compRange;
+      const cHoriz = (nuclear ? 22 : 14) * falloff * Math.min(2.0, powerScale);
+      const cVert = (nuclear ? 13.5 : 8.5) * falloff + 3.2;
+      this.companion.launchByBlast(
+        (compDx / compDist) * cHoriz,
+        cVert,
+        (compDz / compDist) * cHoriz,
+        nuclear ? 4.2 : 2.8
+      );
     }
 
-    // Blast shockwave knockback on autonomous bots
+    // Blast shockwave launch & temporary panic flee on autonomous bots
+    const botRange = Math.max(damageRange * 1.45, effRadius * 3.0);
     for (const bot of this.bots.bots) {
       const bdx = bot.group.position.x - cx;
+      const bdy = bot.group.position.y + 0.7 - cy;
       const bdz = bot.group.position.z - cz;
-      const bDist = Math.hypot(bdx, bot.group.position.y - cy, bdz);
-      if (bDist < damageRange && bDist > 0.05) {
-        const bPush = (1 - bDist / damageRange) * Math.min(4.2, powerScale * 1.5);
-        this.bots.pushBot(bot, (bdx / bDist) * bPush, (bdz / bDist) * bPush, this.world);
+      const bDist = Math.hypot(bdx, bdy, bdz);
+      if (bDist < botRange && bDist > 0.05) {
+        const falloff = 1 - bDist / botRange;
+        const bHoriz = (nuclear ? 23 : 14) * falloff * Math.min(2.1, powerScale);
+        const bVert = (nuclear ? 14 : 9) * falloff + 3.5;
+        this.bots.launchBotByBlast(
+          bot,
+          (bdx / bDist) * bHoriz,
+          bVert,
+          (bdz / bDist) * bHoriz,
+          nuclear ? 4.8 : 3.2
+        );
       }
     }
 
-    // Blast damage & scatter on nearby wildlife creatures
-    this.creatures.applyBlastWave(cx, cy, cz, effRadius * 0.95, damageRange);
+    // Blast damage, vanish & shockwave launch + panic flee on nearby wildlife creatures
+    const vanishRange = nuclear ? effRadius * 1.32 : effRadius * 1.12;
+    const creatureShockRange = Math.max(damageRange * 1.55, effRadius * 3.4);
+    const blastRes = this.creatures.applyBlastWave(
+      cx,
+      cy,
+      cz,
+      vanishRange,
+      creatureShockRange
+    );
+    for (const v of blastRes.vanished) {
+      this.spawnBlockParticles(v.x, v.y + 0.45, v.z, v.color, 14, 7.5, 2.5, 5.5, 11, 1.1, 0.55);
+      this.spawnBlockParticles(
+        v.x,
+        v.y + 0.55,
+        v.z,
+        v.habitat === 'water' ? '#38bdf8' : '#ef4444',
+        7,
+        5.2,
+        1.8,
+        4.0,
+        9,
+        0.9,
+        0.45
+      );
+    }
+    for (const l of blastRes.launched) {
+      this.spawnBlockParticles(
+        l.x,
+        l.y + 0.3,
+        l.z,
+        l.habitat === 'water' ? '#60a5fa' : '#e2e8f0',
+        6,
+        4.2,
+        1.4,
+        2.5,
+        10,
+        0.8,
+        0.38
+      );
+    }
 
     // Blast damage / destruction on nearby vehicles, machines & devices within range
     for (let i = this.inventions.items.length - 1; i >= 0; i--) {
@@ -3101,6 +3580,17 @@ export class VoxelGameEngine {
       const posAttr = this.rainLines.geometry.getAttribute('position') as THREE.BufferAttribute;
       posAttr.needsUpdate = true;
 
+      // Ground rain splash droplets around player
+      const splashChance = isStorm ? 0.85 : 0.45;
+      if (Math.random() < splashChance) {
+        const rx = Math.round(px + (Math.random() - 0.5) * 24);
+        const rz = Math.round(pz + (Math.random() - 0.5) * 24);
+        if (rx >= WORLD_MIN_XZ && rx <= WORLD_MAX_XZ && rz >= WORLD_MIN_XZ && rz <= WORLD_MAX_XZ) {
+          const sy = this.world.getSurfaceY(rx, rz);
+          this.spawnBlockParticles(rx, sy + 0.6, rz, '#bae6fd', 2, 1.4, 1.2, 1.4, 12, 0.42, 0.22);
+        }
+      }
+
       if (isStorm) {
         this.lightningTimer -= dt;
         if (this.lightningTimer <= 0) {
@@ -3116,15 +3606,32 @@ export class VoxelGameEngine {
       this.applyEnvironmentMood();
     }
 
-    // 2. Real Fire-Spread & Burning Physics + Active Machine FX around player
+    // Gentle ecosystem wildlife replenishment if nukes/blasts heavily depleted ambient animals
+    this.wildlifeReplenishAccum += dt;
+    if (this.wildlifeReplenishAccum >= 18) {
+      this.wildlifeReplenishAccum = 0;
+      this.creatures.replenishWildlifeIfDepleted(this.world, this.playerPos);
+    }
+
+    // 2. Real Fire-Spread & Burning Physics + Active Machine FX around player & companion
     this.techScanAccum += dt;
     if (this.techScanAccum >= 0.24) {
       this.techScanAccum = 0;
-      const cx = Math.round(this.playerPos.x);
-      const cy = Math.round(this.playerPos.y);
-      const cz = Math.round(this.playerPos.z);
-      const yMin = Math.max(1, cy - 5);
-      const yMax = Math.min(WORLD_MAX_Y, cy + 12);
+      const scanCenters: Array<{ cx: number; cy: number; cz: number; allowSpread: boolean }> = [
+        {
+          cx: Math.round(this.playerPos.x),
+          cy: Math.round(this.playerPos.y),
+          cz: Math.round(this.playerPos.z),
+          allowSpread: true,
+        },
+      ];
+      const compX = Math.round(this.companion.group.position.x);
+      const compY = Math.round(this.companion.group.position.y);
+      const compZ = Math.round(this.companion.group.position.z);
+      if (Math.hypot(compX - scanCenters[0].cx, compZ - scanCenters[0].cz) > 12) {
+        scanCenters.push({ cx: compX, cy: compY, cz: compZ, allowSpread: false });
+      }
+
       let fireChanged = false;
       let extinguished = false;
       let fireOps = 0;
@@ -3138,41 +3645,45 @@ export class VoxelGameEngine {
         [0, 0, -1],
       ];
 
-      for (let x = cx - 14; x <= cx + 14; x++) {
-        for (let z = cz - 14; z <= cz + 14; z++) {
-          for (let y = yMin; y <= yMax; y++) {
-            const b = this.world.getBlock(x, y, z);
-            if (!b || b.type !== 'fire') continue;
+      for (const center of scanCenters) {
+        const yMin = Math.max(1, center.cy - 6);
+        const yMax = Math.min(WORLD_MAX_Y, center.cy + 14);
+        for (let x = center.cx - 16; x <= center.cx + 16; x++) {
+          for (let z = center.cz - 16; z <= center.cz + 16; z++) {
+            for (let y = yMin; y <= yMax; y++) {
+              const b = this.world.getBlock(x, y, z);
+              if (!b || b.type !== 'fire') continue;
 
-            const adjWater =
-              this.world.getBlock(x + 1, y, z)?.type === 'water' ||
-              this.world.getBlock(x - 1, y, z)?.type === 'water' ||
-              this.world.getBlock(x, y + 1, z)?.type === 'water' ||
-              this.world.getBlock(x, y - 1, z)?.type === 'water' ||
-              this.world.getBlock(x, y, z + 1)?.type === 'water' ||
-              this.world.getBlock(x, y, z - 1)?.type === 'water';
+              const adjWater =
+                this.world.getBlock(x + 1, y, z)?.type === 'water' ||
+                this.world.getBlock(x - 1, y, z)?.type === 'water' ||
+                this.world.getBlock(x, y + 1, z)?.type === 'water' ||
+                this.world.getBlock(x, y - 1, z)?.type === 'water' ||
+                this.world.getBlock(x, y, z + 1)?.type === 'water' ||
+                this.world.getBlock(x, y, z - 1)?.type === 'water';
 
-            let rainedOut = false;
-            if (!adjWater && this.weatherMode !== 'clear') {
-              let sheltered = false;
-              for (let sy = y + 1; sy <= Math.min(WORLD_MAX_Y, y + 12); sy++) {
-                const sb = this.world.getBlock(x, sy, z);
-                if (sb && BLOCK_CATALOG[sb.type].solid) {
-                  sheltered = true;
-                  break;
+              let rainedOut = false;
+              if (!adjWater && this.weatherMode !== 'clear') {
+                let sheltered = false;
+                for (let sy = y + 1; sy <= Math.min(WORLD_MAX_Y, y + 14); sy++) {
+                  const sb = this.world.getBlock(x, sy, z);
+                  if (sb && BLOCK_CATALOG[sb.type].solid) {
+                    sheltered = true;
+                    break;
+                  }
+                }
+                if (!sheltered && Math.random() < (this.weatherMode === 'storm' ? 0.72 : 0.42)) {
+                  rainedOut = true;
                 }
               }
-              if (!sheltered && Math.random() < (this.weatherMode === 'storm' ? 0.55 : 0.25)) {
-                rainedOut = true;
-              }
-            }
 
-            if (adjWater || rainedOut) {
-              this.world.removeBlock(x, y, z);
-              this.spawnBlockParticles(x, y + 0.3, z, '#cbd5e1', 5);
-              extinguished = true;
-              continue;
-            }
+              if (adjWater || rainedOut) {
+                this.world.removeBlock(x, y, z);
+                this.spawnBlockParticles(x, y + 0.3, z, '#cbd5e1', 5);
+                extinguished = true;
+                continue;
+              }
+              if (!center.allowSpread) continue;
 
             if (Math.random() < 0.42) {
               this.spawnBlockParticles(x, y + 0.35, z, Math.random() > 0.35 ? '#f97316' : '#fde047', 1);
@@ -3228,6 +3739,7 @@ export class VoxelGameEngine {
               this.spawnBlockParticles(x, y + 0.2, z, '#94a3b8', 2);
               fireChanged = true;
               fireOps++;
+              }
             }
           }
         }
@@ -4881,14 +5393,15 @@ export class VoxelGameEngine {
       this.onGround = activeVehicle.grounded;
       this.visualEyeY = THREE.MathUtils.damp(this.visualEyeY, this.playerPos.y + 1.45, 22, dt);
 
-      if (activeVehicle.vehicleType === 'jet' && activeVehicle.speed > 10 && Math.random() < 0.7) {
-        const bx = Math.sin(activeVehicle.heading);
-        const bz = Math.cos(activeVehicle.heading);
+      const absSpeed = Math.abs(activeVehicle.speed);
+      const bx = Math.sin(activeVehicle.heading);
+      const bz = Math.cos(activeVehicle.heading);
+      if ((activeVehicle.vehicleType === 'jet' || activeVehicle.vehicleType === 'plane') && absSpeed > 8 && Math.random() < 0.72) {
         this.spawnBlockParticles(
           activeVehicle.group.position.x + bx * 2.4,
           activeVehicle.group.position.y + 0.85,
           activeVehicle.group.position.z + bz * 2.4,
-          boost ? '#38bdf8' : '#fb923c',
+          activeVehicle.vehicleType === 'jet' ? (boost ? '#38bdf8' : '#fb923c') : '#e2e8f0',
           boost ? 2 : 1,
           0.9,
           0.3,
@@ -4896,6 +5409,59 @@ export class VoxelGameEngine {
           0,
           0.45,
           boost ? 0.65 : 0.45
+        );
+      } else if (activeVehicle.vehicleType === 'boat' && absSpeed > 2.2 && Math.random() < 0.78) {
+        this.spawnBlockParticles(
+          activeVehicle.group.position.x + bx * 1.9,
+          activeVehicle.group.position.y + 0.22,
+          activeVehicle.group.position.z + bz * 1.9,
+          '#e0f2fe',
+          2,
+          2.2,
+          0.8,
+          1.2,
+          9,
+          0.55,
+          0.35
+        );
+      } else if (activeVehicle.vehicleType === 'helicopter' && !activeVehicle.grounded && Math.random() < 0.5) {
+        const surfY = this.world.getSurfaceY(
+          Math.round(activeVehicle.group.position.x),
+          Math.round(activeVehicle.group.position.z)
+        );
+        if (activeVehicle.group.position.y - surfY < 6.5) {
+          this.spawnBlockParticles(
+            activeVehicle.group.position.x + (Math.random() - 0.5) * 1.8,
+            surfY + 0.65,
+            activeVehicle.group.position.z + (Math.random() - 0.5) * 1.8,
+            '#cbd5e1',
+            2,
+            3.5,
+            0.6,
+            0.9,
+            5,
+            0.55,
+            0.35
+          );
+        }
+      } else if (
+        (activeVehicle.vehicleType === 'car' || activeVehicle.vehicleType === 'bike') &&
+        activeVehicle.grounded &&
+        absSpeed > 6.5 &&
+        Math.random() < (boost ? 0.7 : 0.35)
+      ) {
+        this.spawnBlockParticles(
+          activeVehicle.group.position.x + bx * 1.4,
+          activeVehicle.group.position.y + 0.2,
+          activeVehicle.group.position.z + bz * 1.4,
+          boost ? '#f97316' : '#cbd5e1',
+          1,
+          1.2,
+          0.6,
+          0.9,
+          4,
+          boost ? 0.55 : 0.42,
+          0.28
         );
       }
 
