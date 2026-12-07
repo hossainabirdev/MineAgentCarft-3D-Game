@@ -1485,6 +1485,7 @@ export class VoxelWorld {
     let groundDoorAirCols = 0;
 
     let interiorSampleCols = 0;
+    let interiorAirCols = 0;
     let roofCoveredCols = 0;
     let totalClearHeights = 0;
     let floatingCorners = 0;
@@ -1522,6 +1523,8 @@ export class VoxelWorld {
               blk.type === 'redstone_lamp' ||
               blk.type === 'lantern' ||
               blk.type === 'glowstone' ||
+              blk.type === 'ceiling_bulb' ||
+              blk.type === 'led_panel' ||
               blk.type === 'neon_cyan' ||
               blk.type === 'neon_magenta'
             ) {
@@ -1543,15 +1546,31 @@ export class VoxelWorld {
 
         if (!isEdge) {
           interiorSampleCols++;
+          if (maxAirSpan >= 2) interiorAirCols++;
           if (colTopSolid >= Math.max(y1 + 2, y2 - 2)) {
             roofCoveredCols++;
           }
           totalClearHeights += maxAirSpan;
         } else if (y1 + 2 <= y2) {
-          const b1 = this.getBlock(x, y1 + 1, z);
-          const b2 = this.getBlock(x, y1 + 2, z);
-          const b0 = this.getBlock(x, y1, z);
-          if (!b1 && !b2 && b0) {
+          const inDx = x === x1 ? 1 : x === x2 ? -1 : 0;
+          const inDz = z === z1 ? 1 : z === z2 ? -1 : 0;
+          const hasPassableAtBase = (fy: number): boolean => {
+            if (fy + 2 > y2) return false;
+            const b1 = this.isSolidAt(x, fy + 1, z);
+            const b2 = this.isSolidAt(x, fy + 2, z);
+            const b0 = this.isSolidAt(x, fy, z);
+            if (b1 || b2 || !b0) return false;
+            // Verify at least 1 block inward is also clear at head height
+            if (inDx !== 0 || inDz !== 0) {
+              const nx = x + inDx;
+              const nz = z + inDz;
+              if (this.isSolidAt(nx, fy + 1, nz) && this.isSolidAt(nx, fy + 2, nz)) {
+                return false;
+              }
+            }
+            return true;
+          };
+          if (hasPassableAtBase(y1) || hasPassableAtBase(y1 + 1)) {
             groundDoorAirCols++;
           }
         }
@@ -1565,6 +1584,15 @@ export class VoxelWorld {
 
     const warnings: string[] = [];
     if (solidBlocks < 12) warnings.push('almost_empty_area');
+    if (
+      w >= 6 &&
+      d >= 6 &&
+      h >= 4 &&
+      interiorSampleCols >= 4 &&
+      interiorAirCols / interiorSampleCols < 0.18
+    ) {
+      warnings.push('solid_interior_no_room');
+    }
     if (w >= 6 && d >= 6 && ironDoorCount === 0 && groundDoorAirCols === 0) {
       warnings.push('no_passable_ground_doorway_detected');
     }
@@ -1579,6 +1607,390 @@ export class VoxelWorld {
     }
 
     return `Zone=(${x1},${y1},${z1})..(${x2},${y2},${z2}) [${w}x${h}x${d}] | SolidSample=${solidBlocks} Glass=${glassBlocks} Lights=${lightsCount} Switches=${switchesCount} DoorOpenings=${ironDoorCount > 0 ? `${ironDoorCount}ironDoors` : `${groundDoorAirCols}airCols`} | RoofCover=${roofCoveragePct}% AvgClearHeight=${avgClearH} | Flags=[${warnings.join(', ') || 'clean'}]`;
+  }
+
+  public ensureBuildingEntrance(
+    rx1: number,
+    ry1: number,
+    rz1: number,
+    rx2: number,
+    ry2: number,
+    rz2: number,
+    playerX: number,
+    playerZ: number,
+    undoLog?: UndoRecord[]
+  ): {
+    fixed: boolean;
+    hollowed: boolean;
+    doorX?: number;
+    doorY?: number;
+    doorZ?: number;
+  } {
+    const x1 = Math.max(WORLD_MIN_XZ, Math.min(rx1, rx2));
+    const x2 = Math.min(WORLD_MAX_XZ, Math.max(rx1, rx2));
+    const y1 = Math.max(1, Math.min(ry1, ry2));
+    const y2 = Math.min(WORLD_MAX_Y, Math.max(ry1, ry2));
+    const z1 = Math.max(WORLD_MIN_XZ, Math.min(rz1, rz2));
+    const z2 = Math.min(WORLD_MAX_XZ, Math.max(rz1, rz2));
+
+    const w = x2 - x1 + 1;
+    const h = y2 - y1 + 1;
+    const d = z2 - z1 + 1;
+    if (w < 5 || d < 5 || h < 4) {
+      return { fixed: false, hollowed: false };
+    }
+
+    // Check interior hollowness & perimeter wall density
+    let interiorCols = 0;
+    let colsWithRoomAir = 0;
+    for (let x = x1 + 1; x <= x2 - 1; x++) {
+      for (let z = z1 + 1; z <= z2 - 1; z++) {
+        interiorCols++;
+        let run = 0;
+        let maxRun = 0;
+        for (let y = y1 + 1; y <= y2 - 1; y++) {
+          if (!this.isSolidAt(x, y, z)) {
+            run++;
+            if (run > maxRun) maxRun = run;
+          } else {
+            run = 0;
+          }
+        }
+        if (maxRun >= 2) colsWithRoomAir++;
+      }
+    }
+
+    let perimeterCols = 0;
+    let perimeterWallCols = 0;
+    for (let x = x1; x <= x2; x++) {
+      for (let z = z1; z <= z2; z++) {
+        if (x !== x1 && x !== x2 && z !== z1 && z !== z2) continue;
+        perimeterCols++;
+        if (this.isSolidAt(x, y1 + 1, z) || this.isSolidAt(x, y1 + 2, z)) {
+          perimeterWallCols++;
+        }
+      }
+    }
+
+    let hollowed = false;
+    // If AI built an enclosed box without hollow:true, carve clean interior room preserving floor (y1) & roof (y2)
+    if (
+      interiorCols >= 9 &&
+      colsWithRoomAir === 0 &&
+      perimeterWallCols >= Math.ceil(perimeterCols * 0.55)
+    ) {
+      const keepSet = new Set<BlockType>([
+        'iron_door',
+        'redstone_lever',
+        'redstone_button',
+        'redstone_plate',
+        'redstone_torch',
+        'redstone_wire',
+        'redstone_repeater',
+        'redstone_lamp',
+        'ceiling_bulb',
+        'led_panel',
+        'lantern',
+        'glowstone',
+      ]);
+      let carvedInterior = 0;
+      const roofKeepY = y2 >= y1 + 3 ? y2 - 1 : y2;
+      for (let x = x1 + 1; x <= x2 - 1; x++) {
+        for (let z = z1 + 1; z <= z2 - 1; z++) {
+          for (let y = y1 + 1; y <= roofKeepY; y++) {
+            const blk = this.getBlock(x, y, z);
+            if (!blk || keepSet.has(blk.type)) continue;
+            if (this.removeBlock(x, y, z, undoLog)) {
+              carvedInterior++;
+            }
+          }
+        }
+      }
+      hollowed = carvedInterior > 0;
+    }
+
+    // Find dominant walkable interior floor Y
+    let walkFloorY = y1;
+    let bestFloorScore = -1;
+    const maxCandidateFloor = Math.min(y2 - 2, y1 + 3);
+    for (let fy = y1; fy <= maxCandidateFloor; fy++) {
+      let score = 0;
+      for (let x = x1 + 1; x <= x2 - 1; x++) {
+        for (let z = z1 + 1; z <= z2 - 1; z++) {
+          if (
+            this.isSolidAt(x, fy, z) &&
+            !this.isSolidAt(x, fy + 1, z) &&
+            !this.isSolidAt(x, fy + 2, z)
+          ) {
+            score++;
+          }
+        }
+      }
+      if (score > bestFloorScore) {
+        bestFloorScore = score;
+        walkFloorY = fy;
+      }
+    }
+
+    // No open interior room space exists at all -> do not randomly punch into solid sculptures
+    if (bestFloorScore <= 0) {
+      if (hollowed) this.syncMeshes();
+      return { fixed: hollowed, hollowed };
+    }
+
+    const isPassBlocked = (x: number, y: number, z: number): boolean => {
+      if (!inWorldBounds(x, y, z)) return true;
+      if (!this.isSolidAt(x, y, z)) return false;
+      const blk = this.getBlock(x, y, z);
+      return blk?.type !== 'iron_door';
+    };
+
+    const isWalkableAtFloor = (x: number, fy: number, z: number): boolean => {
+      if (!inWorldBounds(x, fy, z)) return false;
+      return (
+        this.isSolidAt(x, fy, z) &&
+        !isPassBlocked(x, fy + 1, z) &&
+        !isPassBlocked(x, fy + 2, z)
+      );
+    };
+
+    // Identify deep interior floor cells we want player to be able to walk into
+    const isInteriorRoomCell = (x: number, z: number): boolean =>
+      x >= x1 + 1 && x <= x2 - 1 && z >= z1 + 1 && z <= z2 - 1;
+
+    // Run 2D BFS from 2-block outer ring around structure to check if ANY interior room cell is reachable
+    const ox1 = Math.max(WORLD_MIN_XZ, x1 - 2);
+    const ox2 = Math.min(WORLD_MAX_XZ, x2 + 2);
+    const oz1 = Math.max(WORLD_MIN_XZ, z1 - 2);
+    const oz2 = Math.min(WORLD_MAX_XZ, z2 + 2);
+    const spanX = ox2 - ox1 + 1;
+    const spanZ = oz2 - oz1 + 1;
+
+    const visitedFloor = new Int16Array(spanX * spanZ).fill(-999);
+    const queueX: number[] = [];
+    const queueZ: number[] = [];
+    const queueFy: number[] = [];
+    let hasExteriorOpenApproach = false;
+
+    const trySeed = (x: number, z: number) => {
+      const idx = (x - ox1) * spanZ + (z - oz1);
+      if (visitedFloor[idx] !== -999) return;
+      for (const fy of [
+        walkFloorY,
+        walkFloorY - 1,
+        walkFloorY + 1,
+        walkFloorY - 2,
+        walkFloorY + 2,
+      ]) {
+        if (fy >= 1 && fy + 2 <= WORLD_MAX_Y && isWalkableAtFloor(x, fy, z)) {
+          visitedFloor[idx] = fy;
+          queueX.push(x);
+          queueZ.push(z);
+          queueFy.push(fy);
+          hasExteriorOpenApproach = true;
+          return;
+        }
+      }
+    };
+
+    for (let x = ox1; x <= ox2; x++) {
+      trySeed(x, oz1);
+      trySeed(x, oz2);
+    }
+    for (let z = oz1; z <= oz2; z++) {
+      trySeed(ox1, z);
+      trySeed(ox2, z);
+    }
+
+    // If completely sealed inside underground stone on the outer ring, don't carve bogus side doors
+    if (!hasExteriorOpenApproach) {
+      if (hollowed) this.syncMeshes();
+      return { fixed: hollowed, hollowed };
+    }
+
+    let head = 0;
+    let reachableInterior = false;
+    const dirs: Array<[number, number]> = [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ];
+
+    while (head < queueX.length) {
+      const cx = queueX[head];
+      const cz = queueZ[head];
+      const curFy = queueFy[head];
+      head++;
+
+      if (isInteriorRoomCell(cx, cz) && Math.abs(curFy - walkFloorY) <= 1) {
+        reachableInterior = true;
+        break;
+      }
+
+      for (const [dx, dz] of dirs) {
+        const nx = cx + dx;
+        const nz = cz + dz;
+        if (nx < ox1 || nx > ox2 || nz < oz1 || nz > oz2) continue;
+        const nIdx = (nx - ox1) * spanZ + (nz - oz1);
+        if (visitedFloor[nIdx] !== -999) continue;
+
+        for (const df of [0, -1, 1]) {
+          const nFy = curFy + df;
+          if (nFy < 1 || nFy + 2 > WORLD_MAX_Y) continue;
+          if (isWalkableAtFloor(nx, nFy, nz)) {
+            visitedFloor[nIdx] = nFy;
+            queueX.push(nx);
+            queueZ.push(nz);
+            queueFy.push(nFy);
+            break;
+          }
+        }
+      }
+    }
+
+    if (reachableInterior) {
+      if (hollowed) this.syncMeshes();
+      return { fixed: hollowed, hollowed };
+    }
+
+    // Player cannot enter! Pick the perimeter wall facing closest to the player
+    const midX = Math.floor((x1 + x2) / 2);
+    const midZ = Math.floor((z1 + z2) / 2);
+    const candidates: Array<{
+      axis: 'x' | 'z';
+      wallCoord: number;
+      inDir: number;
+      dist: number;
+    }> = [
+      { axis: 'z', wallCoord: z2, inDir: -1, dist: Math.hypot(playerX - midX, playerZ - z2) },
+      { axis: 'z', wallCoord: z1, inDir: 1, dist: Math.hypot(playerX - midX, playerZ - z1) },
+      { axis: 'x', wallCoord: x2, inDir: -1, dist: Math.hypot(playerX - x2, playerZ - midZ) },
+      { axis: 'x', wallCoord: x1, inDir: 1, dist: Math.hypot(playerX - x1, playerZ - midZ) },
+    ];
+    candidates.sort((a, b) => a.dist - b.dist);
+
+    const doorH = Math.min(3, Math.max(2, y2 - walkFloorY));
+    let carvedDoor = false;
+    let outDoorX = midX;
+    let outDoorZ = midZ;
+
+    for (const wall of candidates) {
+      // Pick best 2-block-wide center offset along this wall that has exterior open air & leads into interior air
+      const spanMin = wall.axis === 'z' ? x1 + 1 : z1 + 1;
+      const spanMax = wall.axis === 'z' ? x2 - 2 : z2 - 2;
+      const centerPos = Math.max(spanMin, Math.min(spanMax, wall.axis === 'z' ? midX : midZ));
+      const offsets = [0, -1, 1, -2, 2, -3, 3];
+      let chosenStart = -999999;
+
+      for (const off of offsets) {
+        const p = centerPos + off;
+        if (p < spanMin || p > spanMax) continue;
+
+        // Check if exterior -1 or -2 in front of wall has open air approach
+        let extClear = false;
+        for (const extStep of [-1, -2]) {
+          const ex = wall.axis === 'z' ? p : wall.wallCoord + wall.inDir * extStep;
+          const ez = wall.axis === 'z' ? wall.wallCoord + wall.inDir * extStep : p;
+          if (!this.isSolidAt(ex, walkFloorY + 1, ez) && !this.isSolidAt(ex, walkFloorY + 2, ez)) {
+            extClear = true;
+            break;
+          }
+        }
+        if (!extClear) continue;
+
+        // Check if stepping 1..4 blocks inward reaches open room air
+        let intClear = false;
+        for (let inStep = 1; inStep <= 4; inStep++) {
+          const ix = wall.axis === 'z' ? p : wall.wallCoord + wall.inDir * inStep;
+          const iz = wall.axis === 'z' ? wall.wallCoord + wall.inDir * inStep : p;
+          if (!isInteriorRoomCell(ix, iz)) break;
+          if (
+            !this.isSolidAt(ix, walkFloorY + 1, iz) &&
+            !this.isSolidAt(ix, walkFloorY + 2, iz)
+          ) {
+            intClear = true;
+            break;
+          }
+        }
+        if (intClear) {
+          chosenStart = p;
+          break;
+        }
+      }
+
+      if (chosenStart === -999999) continue;
+
+      // Determine how deep inward we must clear before reaching open interior air
+      let maxInStep = 1;
+      for (let inStep = 1; inStep <= 5; inStep++) {
+        const ix0 = wall.axis === 'z' ? chosenStart : wall.wallCoord + wall.inDir * inStep;
+        const iz0 = wall.axis === 'z' ? wall.wallCoord + wall.inDir * inStep : chosenStart;
+        const ix1 = wall.axis === 'z' ? chosenStart + 1 : ix0;
+        const iz1 = wall.axis === 'z' ? iz0 : chosenStart + 1;
+        if (!isInteriorRoomCell(ix0, iz0)) break;
+        const clear0 =
+          !this.isSolidAt(ix0, walkFloorY + 1, iz0) && !this.isSolidAt(ix0, walkFloorY + 2, iz0);
+        const clear1 =
+          !this.isSolidAt(ix1, walkFloorY + 1, iz1) && !this.isSolidAt(ix1, walkFloorY + 2, iz1);
+        maxInStep = inStep;
+        if (clear0 && clear1) break;
+      }
+
+      // Carve a clean 2-wide x 3-tall doorway + threshold floor + entry step if needed
+      const sampleFloor =
+        this.getBlock(
+          wall.axis === 'z' ? chosenStart : wall.wallCoord + wall.inDir,
+          walkFloorY,
+          wall.axis === 'z' ? wall.wallCoord + wall.inDir : chosenStart
+        )?.type ?? 'cobblestone';
+
+      for (let step = -2; step <= maxInStep; step++) {
+        for (let lane = 0; lane <= 1; lane++) {
+          const cx =
+            wall.axis === 'z' ? chosenStart + lane : wall.wallCoord + wall.inDir * step;
+          const cz =
+            wall.axis === 'z' ? wall.wallCoord + wall.inDir * step : chosenStart + lane;
+          if (!inWorldBounds(cx, walkFloorY, cz)) continue;
+
+          // Carve wall & porch obstacles from step -2..maxInStep
+          const clearTop = step >= 0 ? walkFloorY + doorH : walkFloorY + Math.min(2, doorH);
+          for (let cy = walkFloorY + 1; cy <= clearTop; cy++) {
+            const blk = this.getBlock(cx, cy, cz);
+            if (blk && blk.type !== 'redstone_lamp' && blk.type !== 'lantern') {
+              if (this.removeBlock(cx, cy, cz, undoLog)) {
+                carvedDoor = true;
+              }
+            }
+          }
+
+          // Ensure walkable floor at threshold (step 0..maxInStep) and smooth step outside (step -1)
+          if (step >= 0 && !this.isSolidAt(cx, walkFloorY, cz)) {
+            this.setBlock(cx, walkFloorY, cz, sampleFloor, true, undoLog);
+          } else if (step === -1 && !this.isSolidAt(cx, walkFloorY, cz)) {
+            const extSurf = this.getSurfaceY(cx, cz);
+            if (walkFloorY - extSurf >= 1 && walkFloorY - extSurf <= 3) {
+              this.setBlock(cx, walkFloorY - 1, cz, 'cobblestone', true, undoLog);
+            }
+          }
+        }
+      }
+
+      outDoorX = wall.axis === 'z' ? chosenStart : wall.wallCoord;
+      outDoorZ = wall.axis === 'z' ? wall.wallCoord : chosenStart;
+      break;
+    }
+
+    if (carvedDoor || hollowed) {
+      this.syncMeshes();
+    }
+    return {
+      fixed: carvedDoor || hollowed,
+      hollowed,
+      doorX: carvedDoor ? outDoorX : undefined,
+      doorY: carvedDoor ? walkFloorY + 1 : undefined,
+      doorZ: carvedDoor ? outDoorZ : undefined,
+    };
   }
 
   public getWorldAtlasSummary(playerX: number, playerZ: number): string {

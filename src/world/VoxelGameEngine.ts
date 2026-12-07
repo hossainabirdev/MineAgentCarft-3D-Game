@@ -987,6 +987,7 @@ export class VoxelGameEngine {
     };
     this.companion.onTaskReport = (report) => {
       const autoSwitchMsg = this.maybeAutoWireBombLine(report);
+      const autoDoorMsg = this.maybeEnsureBuildingEntrance(report);
       const mats = Object.entries(report.materials)
         .sort((a, b) => b[1] - a[1])
         .slice(0, 4)
@@ -995,7 +996,7 @@ export class VoxelGameEngine {
       const b = report.bounds
         ? `bounds=(${report.bounds.x1},${report.bounds.y1},${report.bounds.z1})..(${report.bounds.x2},${report.bounds.y2},${report.bounds.z2})`
         : '';
-      this.lastTaskReportSummary = `[${report.status}] "${report.label}": placed=${report.blocksPlaced}, removed=${report.blocksRemoved}, replaced=${report.blocksReplaced}${mats ? `, mats=[${mats}]` : ''}${b ? `, ${b}` : ''}${report.spawned.length ? `, spawned=[${report.spawned.join(',')}]` : ''}${report.interactions.length ? `, actions=[${report.interactions.join(',')}]` : ''}${autoSwitchMsg ? `, ${autoSwitchMsg}` : ''}`;
+      this.lastTaskReportSummary = `[${report.status}] "${report.label}": placed=${report.blocksPlaced}, removed=${report.blocksRemoved}, replaced=${report.blocksReplaced}${mats ? `, mats=[${mats}]` : ''}${b ? `, ${b}` : ''}${report.spawned.length ? `, spawned=[${report.spawned.join(',')}]` : ''}${report.interactions.length ? `, actions=[${report.interactions.join(',')}]` : ''}${autoSwitchMsg ? `, ${autoSwitchMsg}` : ''}${autoDoorMsg ? `, ${autoDoorMsg}` : ''}`;
       this.callbacks.onTaskReport?.(report);
     };
     this.companion.onMidBuildCheckpoint = (info) => {
@@ -2882,6 +2883,62 @@ export class VoxelGameEngine {
       `Remote detonator switch wired at (${swX}, ${pedY + 1}, ${swZ})`
     );
     return `autoSwitch=(${swX},${pedY + 1},${swZ})`;
+  }
+
+  private maybeEnsureBuildingEntrance(report: TaskExecutionReport): string | null {
+    if (report.status !== 'completed' || !report.bounds || report.blocksPlaced < 20) {
+      return null;
+    }
+    const { x1, y1, z1, x2, y2, z2 } = report.bounds;
+    const w = x2 - x1 + 1;
+    const h = y2 - y1 + 1;
+    const d = z2 - z1 + 1;
+    if (w < 5 || d < 5 || h < 4) return null;
+
+    const buildingRegex =
+      /\b(house|home|building|villa|mansion|palace|castle|cabin|hut|tower|fort|bunker|basement|room|shop|hall|temple|mosque|garage|bari|ghor|durg|durgo|gate|compound|wall|walls|apartment|hotel|hospital|school|office|base|shelter|cottage)\b/i;
+    const nonBuildingRegex =
+      /\b(bomb|nuke|tnt|rocket|missile|tree|forest|pond|lake|river|pool|mountain|hill|statue|bridge|pyramid|sphere|dome|crater|ship|train|car|bike|plane|jet)\b/i;
+
+    const isExplicitBuilding = buildingRegex.test(report.label);
+    if (nonBuildingRegex.test(report.label) && !isExplicitBuilding) {
+      return null;
+    }
+    if (!isExplicitBuilding && !(report.blocksPlaced >= 48 && w >= 6 && d >= 6 && h >= 4)) {
+      return null;
+    }
+
+    const res = this.world.ensureBuildingEntrance(
+      x1,
+      y1,
+      z1,
+      x2,
+      y2,
+      z2,
+      Math.round(this.playerPos.x),
+      Math.round(this.playerPos.z)
+    );
+    if (!res.fixed) return null;
+
+    this.redstone.markDirty();
+    if (res.doorX !== undefined && res.doorY !== undefined && res.doorZ !== undefined) {
+      this.spawnBlockParticles(res.doorX, res.doorY + 0.5, res.doorZ, '#38bdf8', 10);
+    }
+
+    const toast =
+      res.hollowed && res.doorX !== undefined
+        ? 'Hollowed sealed interior & opened walk-in doorway'
+        : res.hollowed
+          ? 'Hollowed sealed building interior'
+          : 'Opened clear walk-in doorway into structure';
+    this.callbacks.onFeedbackToast?.(toast);
+
+    const parts: string[] = [];
+    if (res.hollowed) parts.push('autoHollow=true');
+    if (res.doorX !== undefined && res.doorY !== undefined && res.doorZ !== undefined) {
+      parts.push(`autoDoor=(${res.doorX},${res.doorY},${res.doorZ})`);
+    }
+    return parts.join(', ') || 'autoEntrance=true';
   }
 
   private handleTechTrigger(kind: TechTriggerKind, x: number, y: number, z: number): string | null {

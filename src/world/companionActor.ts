@@ -1763,6 +1763,39 @@ export class CompanionActor {
       }
     }
 
+    // Ensure every iron_door spans at least 2 vertical blocks (passable doorway height)
+    const doorAutoAdditions: QueuedStep[] = [];
+    for (const st of newSteps) {
+      if (st.kind !== 'place' || st.type !== 'iron_door') continue;
+      const below = getVirtualEntry(st.x, st.y - 1, st.z);
+      if (below?.type === 'iron_door') continue;
+      const aboveY = st.y + 1;
+      if (aboveY > WORLD_MAX_Y) continue;
+      const above = getVirtualEntry(st.x, aboveY, st.z);
+      if (above?.type !== 'iron_door' && !this.queuedCoordSet.has(vKey(st.x, aboveY, st.z))) {
+        const resolvedFacing = st.facing ?? 'n';
+        virtualBlocks.set(vKey(st.x, aboveY, st.z), {
+          type: 'iron_door',
+          shape: 'cube',
+          facing: resolvedFacing,
+        });
+        this.queuedCoordSet.add(vKey(st.x, aboveY, st.z));
+        doorAutoAdditions.push({
+          kind: 'place',
+          x: st.x,
+          y: aboveY,
+          z: st.z,
+          type: 'iron_door',
+          shape: 'cube',
+          facing: resolvedFacing,
+        });
+        blockOpsCount++;
+      }
+    }
+    if (doorAutoAdditions.length > 0) {
+      newSteps.push(...doorAutoAdditions);
+    }
+
     const optimizedSteps = this.optimizeBuildStepsOrder(
       newSteps,
       this.group.position.x,
@@ -2636,7 +2669,12 @@ export class CompanionActor {
     return true;
   }
 
-  private tryBreachEscape(dirX: number, dirZ: number, world: VoxelWorld): boolean {
+  private tryBreachEscape(
+    dirX: number,
+    dirZ: number,
+    world: VoxelWorld,
+    allowTunnelCarve = false
+  ): boolean {
     const px = Math.round(this.group.position.x);
     const py = Math.round(this.group.position.y);
     const pz = Math.round(this.group.position.z);
@@ -2664,7 +2702,12 @@ export class CompanionActor {
       if (!existing || !BLOCK_CATALOG[existing.type].solid) return false;
       const k = `${bx},${by},${bz}`;
       if (world.removeBlock(bx, by, bz, this.activeUndoLog)) {
-        if (!this.queuedCoordSet.has(k) && existing.type !== 'leaves') {
+        if (
+          !allowTunnelCarve &&
+          existing.byAI &&
+          !this.queuedCoordSet.has(k) &&
+          existing.type !== 'leaves'
+        ) {
           this.tempBreachedBlocks.push({
             x: bx,
             y: by,
@@ -2689,7 +2732,10 @@ export class CompanionActor {
       }
       const brokeFeet = breakIfSolid(tx, py, tz);
       const brokeHead = breakIfSolid(tx, py + 1, tz);
-      if (brokeFeet || brokeHead) {
+      const brokeExtra = allowTunnelCarve
+        ? breakIfSolid(tx + ox, py, tz + oz) || breakIfSolid(tx + ox, py + 1, tz + oz)
+        : false;
+      if (brokeFeet || brokeHead || brokeExtra) {
         this.swingTimer = 0.18;
         soundEngine.playBreak();
         world.syncMeshes();
@@ -2699,6 +2745,7 @@ export class CompanionActor {
 
     // If trapped inside a sunken 1x1 hole with open sky above, place temporary scaffold under feet and climb up
     if (
+      !allowTunnelCarve &&
       py + 2 <= WORLD_MAX_Y &&
       !world.isSolidAt(px, py + 2, pz) &&
       !world.isSolidAt(px, py + 1, pz)
@@ -2720,6 +2767,12 @@ export class CompanionActor {
 
   private repairBreachedBlocks(world: VoxelWorld, playerPos: THREE.Vector3) {
     if (this.tempBreachedBlocks.length === 0) return;
+    if (
+      this.queue.length > 0 &&
+      this.hasOverheadBlock(this.group.position.x, this.group.position.y, this.group.position.z, world, 16)
+    ) {
+      return;
+    }
     let changed = false;
     for (let i = this.tempBreachedBlocks.length - 1; i >= 0; i--) {
       const b = this.tempBreachedBlocks[i];
@@ -2759,14 +2812,15 @@ export class CompanionActor {
     }
   }
 
-  private popOutOfSolidBlocks(world: VoxelWorld): boolean {
+  private popOutOfSolidBlocks(world: VoxelWorld, preferStayLevel = false): boolean {
     const px = this.group.position.x;
     const py = this.group.position.y;
     const pz = this.group.position.z;
     if (!this.collidesAt(px, py, pz, world)) return false;
 
+    const dyOrder = preferStayLevel ? [0, -1, 1, -2, 2] : [0, 1, 2, -1, 3, 4];
     for (let r = 1; r <= 6; r++) {
-      for (const dy of [0, 1, 2, -1, 3, 4]) {
+      for (const dy of dyOrder) {
         const ny = THREE.MathUtils.clamp(py + dy, 1, WORLD_MAX_Y - 2);
         for (let a = 0; a < 8; a++) {
           const ang = (a / 8) * Math.PI * 2;
@@ -2781,6 +2835,19 @@ export class CompanionActor {
       }
     }
 
+    if (preferStayLevel) {
+      const localY = Math.max(
+        1,
+        this.findFloorBelow(px, Math.min(WORLD_MAX_Y - 2, py + 2.5), pz, world)
+      );
+      if (!this.collidesAt(px, localY, pz, world)) {
+        this.group.position.set(px, localY, pz);
+        this.onBlockEffect?.(px, localY + 0.5, pz, '#38bdf8');
+        return true;
+      }
+      return false;
+    }
+
     const openTopY = Math.min(WORLD_MAX_Y - 2, this.findFloorBelow(px, WORLD_MAX_Y - 1, pz, world) + 0.5);
     if (!this.collidesAt(px, openTopY, pz, world)) {
       this.group.position.set(px, openTopY, pz);
@@ -2790,15 +2857,29 @@ export class CompanionActor {
     return false;
   }
 
-  private hasOverheadBlock(px: number, py: number, pz: number, world: VoxelWorld): boolean {
+  private hasOverheadBlock(
+    px: number,
+    py: number,
+    pz: number,
+    world: VoxelWorld,
+    maxScan = 5
+  ): boolean {
     const rx = Math.round(px);
     const rz = Math.round(pz);
     const startY = Math.round(py + 2);
-    const endY = Math.min(WORLD_MAX_Y, startY + 4);
+    const endY = Math.min(WORLD_MAX_Y, startY + maxScan);
     for (let y = startY; y <= endY; y++) {
       if (world.isSolidAt(rx, y, rz)) return true;
     }
     return false;
+  }
+
+  private isUndergroundPoint(x: number, y: number, z: number, world: VoxelWorld): boolean {
+    const rx = Math.round(x);
+    const rz = Math.round(z);
+    const ry = Math.round(y);
+    if (ry < world.getUndergroundTopY(rx, rz) - 1) return true;
+    return this.hasOverheadBlock(rx, ry, rz, world, 16);
   }
 
   private findNearestOpenAirExit(px: number, py: number, pz: number, world: VoxelWorld): { x: number; z: number } | null {
@@ -2826,6 +2907,7 @@ export class CompanionActor {
     const curX = this.group.position.x;
     const curZ = this.group.position.z;
     const baseAngle = Math.atan2(curZ - tz, curX - tx);
+    const targetUnderground = this.isUndergroundPoint(tx, ty, tz, world);
 
     let foundBest = false;
     let bestScore = Infinity;
@@ -2833,15 +2915,18 @@ export class CompanionActor {
     let bestY = 0;
     let bestZ = 0;
     let bestHover = false;
-    const radii = [3.5, 5.5, 7.2, 1.8, 9.5, 12.5];
-    const yOffsets = [0.6, 2.2, -1.2, 4.0, -3.0, 6.0];
+    const radii = targetUnderground ? [2.2, 3.8, 5.5, 7.2] : [3.5, 5.5, 7.2, 1.8, 9.5, 12.5];
+    const yOffsets = targetUnderground ? [0, -1, 1, -2, 2, -3] : [0.6, 2.2, -1.2, 4.0, -3.0, 6.0];
 
     for (const r of radii) {
       for (let i = 0; i < 12; i++) {
         const ang = baseAngle + (i / 12) * Math.PI * 2;
         const cx = THREE.MathUtils.clamp(tx + Math.cos(ang) * r, WORLD_MIN_XZ + 1, WORLD_MAX_XZ - 1);
         const cz = THREE.MathUtils.clamp(tz + Math.sin(ang) * r, WORLD_MIN_XZ + 1, WORLD_MAX_XZ - 1);
-        const floorY = this.findFloorBelow(cx, Math.min(WORLD_MAX_Y - 1, ty + 6), cz, world);
+        const scanTop = targetUnderground
+          ? Math.min(WORLD_MAX_Y - 1, Math.round(ty + 2))
+          : Math.min(WORLD_MAX_Y - 1, Math.round(ty + 6));
+        const floorY = this.findFloorBelow(cx, scanTop, cz, world);
 
         for (const dy of yOffsets) {
           const cy = THREE.MathUtils.clamp(ty + dy, 1.0, WORLD_MAX_Y - 2);
@@ -2851,12 +2936,12 @@ export class CompanionActor {
           const openSky = !this.hasOverheadBlock(cx, cy, cz, world);
           const distFromCur = Math.hypot(cx - curX, cz - curZ);
           const distFromTarget = Math.hypot(cx - tx, cz - tz);
-          // Prefer close unobstructed spots within working reach (<= 8m) and open sky/grounded
           const score =
             (distFromTarget <= 8.2 ? 0 : 120) +
             distFromTarget * 1.4 +
             distFromCur * 0.15 -
-            (openSky ? 12 : 0) -
+            (!targetUnderground && openSky ? 12 : 0) -
+            (targetUnderground && Math.abs(cy - ty) <= 2.2 ? 14 : 0) -
             (isGrounded ? 6 : 0);
 
           if (!foundBest || score < bestScore) {
@@ -2865,7 +2950,7 @@ export class CompanionActor {
             bestX = cx;
             bestY = cy;
             bestZ = cz;
-            bestHover = !isGrounded;
+            bestHover = targetUnderground ? false : !isGrounded;
           }
         }
       }
@@ -2876,7 +2961,11 @@ export class CompanionActor {
       return { x: bestX, y: bestY, z: bestZ, hover: bestHover };
     }
 
-    // Ultimate fallback: open sky directly above target
+    if (targetUnderground) {
+      return null;
+    }
+
+    // Ultimate fallback (above-ground only): open sky directly above target
     const skyY = THREE.MathUtils.clamp(
       this.findFloorBelow(tx, WORLD_MAX_Y - 1, tz, world) + 1.5,
       1.5,
@@ -2950,7 +3039,6 @@ export class CompanionActor {
           target.z - this.group.position.z
         );
         if (curDist < this.navRefDist - 1.6) {
-          // Making genuine travel progress across the map (e.g. long flight/walk to far coordinates)
           this.navRefDist = curDist;
           this.workStagnationTimer = Math.max(0, this.workStagnationTimer - 1.1);
           this.recoveryStage = 0;
@@ -2964,57 +3052,80 @@ export class CompanionActor {
     const tz = target?.z ?? this.group.position.z;
     const dx = tx - this.group.position.x;
     const dz = tz - this.group.position.z;
+    const undergroundContext =
+      this.isUndergroundPoint(tx, ty, tz, world) ||
+      this.hasOverheadBlock(
+        this.group.position.x,
+        this.group.position.y,
+        this.group.position.z,
+        world,
+        16
+      );
 
-    // Stage 1 (~3.5s): Inspect local collision / doors / replan wide A*
-    if (this.workStagnationTimer >= 3.5 && this.recoveryStage < 1) {
+    // Stage 1: Inspect collision, open doors, tunnel ahead if underground, replan A*
+    const stage1Threshold = undergroundContext ? 2.0 : 3.2;
+    if (this.workStagnationTimer >= stage1Threshold && this.recoveryStage < 1) {
       this.recoveryStage = 1;
-      this.popOutOfSolidBlocks(world);
+      this.popOutOfSolidBlocks(world, undergroundContext);
       this.tryAutoOpenDoorAhead(dx, dz, world);
+      if (undergroundContext) {
+        this.tryBreachEscape(dx, dz, world, true);
+      }
       this.wallFollowSign = this.wallFollowSign === 1 ? -1 : 1;
       this.activePath.length = 0;
       this.pathReplanCooldown = 0;
       this.moveStuckTimer = 0;
       this.emitStatus(
         true,
-        'Checking obstacle & rerouting...',
+        undergroundContext ? 'Tunneling around underground rock...' : 'Checking obstacle & rerouting...',
         this.totalBatchBlocks > 0
           ? Math.min(1, this.processedBatchBlocks / this.totalBatchBlocks)
           : 0
       );
     }
 
-    // Stage 2 (~7.5s): Engage aerial hover + exit overhead ceilings if trapped indoors
-    if (this.workStagnationTimer >= 7.5 && this.recoveryStage < 2) {
+    // Stage 2: Underground stays grounded & clears/advances; outdoors engages hover + open-sky exit
+    const stage2Threshold = undergroundContext ? 4.4 : 7.0;
+    if (this.workStagnationTimer >= stage2Threshold && this.recoveryStage < 2) {
       this.recoveryStage = 2;
-      this.popOutOfSolidBlocks(world);
-      this.builderHoverActive = true;
-      if (this.hasOverheadBlock(this.group.position.x, this.group.position.y, this.group.position.z, world)) {
-        const exit = this.findNearestOpenAirExit(this.group.position.x, this.group.position.y, this.group.position.z, world);
-        if (exit) {
-          const exitY = Math.max(
-            this.group.position.y,
-            this.findFloorBelow(exit.x, WORLD_MAX_Y - 1, exit.z, world) + 0.5
-          );
-          if (!this.collidesAt(exit.x, exitY, exit.z, world)) {
-            this.group.position.set(exit.x, exitY, exit.z);
-            this.onBlockEffect?.(exit.x, exitY + 0.4, exit.z, '#38bdf8');
+      this.popOutOfSolidBlocks(world, undergroundContext);
+      if (undergroundContext) {
+        this.builderHoverActive = false;
+        this.tryBreachEscape(dx, dz, world, true);
+        if (headStep.kind === 'place' || headStep.kind === 'remove') {
+          this.approachBlocked = true;
+        }
+      } else {
+        this.builderHoverActive = true;
+        if (this.hasOverheadBlock(this.group.position.x, this.group.position.y, this.group.position.z, world)) {
+          const exit = this.findNearestOpenAirExit(this.group.position.x, this.group.position.y, this.group.position.z, world);
+          if (exit) {
+            const exitY = Math.max(
+              this.group.position.y,
+              this.findFloorBelow(exit.x, WORLD_MAX_Y - 1, exit.z, world) + 0.5
+            );
+            if (!this.collidesAt(exit.x, exitY, exit.z, world)) {
+              this.group.position.set(exit.x, exitY, exit.z);
+              this.onBlockEffect?.(exit.x, exitY + 0.4, exit.z, '#38bdf8');
+            }
           }
         }
+        this.tryBreachEscape(dx, dz, world, false);
       }
-      this.tryBreachEscape(dx, dz, world);
       this.activePath.length = 0;
       this.moveStuckTimer = 0;
       this.emitStatus(
         true,
-        'Escaping tight spot & flying over...',
+        undergroundContext ? 'Clearing underground work pocket...' : 'Escaping tight spot & flying over...',
         this.totalBatchBlocks > 0
           ? Math.min(1, this.processedBatchBlocks / this.totalBatchBlocks)
           : 0
       );
     }
 
-    // Stage 3 (~11.5s): Find clear 3D working vantage point within reach
-    if (this.workStagnationTimer >= 11.5 && this.recoveryStage < 3) {
+    // Stage 3: Find clear working vantage point within reach
+    const stage3Threshold = undergroundContext ? 7.2 : 10.8;
+    if (this.workStagnationTimer >= stage3Threshold && this.recoveryStage < 3) {
       this.recoveryStage = 3;
       const vantage = this.findOptimalWorkVantage(tx, ty, tz, world);
       if (vantage) {
@@ -3022,8 +3133,11 @@ export class CompanionActor {
         this.builderHoverActive = vantage.hover;
         this.onBlockEffect?.(vantage.x, vantage.y + 0.5, vantage.z, '#38bdf8');
       } else {
-        this.popOutOfSolidBlocks(world);
-        this.builderHoverActive = true;
+        this.popOutOfSolidBlocks(world, undergroundContext);
+        this.builderHoverActive = !undergroundContext;
+        if (undergroundContext && (headStep.kind === 'place' || headStep.kind === 'remove')) {
+          this.approachBlocked = true;
+        }
       }
       this.moveStuckTimer = 0;
       this.verticalBlockedTimer = 0;
@@ -3037,15 +3151,16 @@ export class CompanionActor {
       );
     }
 
-    // Stage 4 (15.0s HARD GUARANTEE): Never exceed 15s without placing a block or executing task!
-    if (this.workStagnationTimer >= 15.0) {
+    // Stage 4 (<15s HARD GUARANTEE): Force immediate unblock / completion
+    const stage4Threshold = undergroundContext ? 10.5 : 14.2;
+    if (this.workStagnationTimer >= stage4Threshold) {
       const vantage = this.findOptimalWorkVantage(tx, ty, tz, world);
       if (vantage) {
         this.group.position.set(vantage.x, vantage.y, vantage.z);
         this.builderHoverActive = vantage.hover;
       } else {
-        this.popOutOfSolidBlocks(world);
-        this.builderHoverActive = true;
+        this.popOutOfSolidBlocks(world, undergroundContext);
+        this.builderHoverActive = !undergroundContext;
       }
 
       if (headStep.kind === 'place' || headStep.kind === 'remove') {
@@ -3056,7 +3171,12 @@ export class CompanionActor {
         const landY =
           headStep.y !== undefined
             ? THREE.MathUtils.clamp(headStep.y, 1, WORLD_MAX_Y - 2)
-            : this.findFloorBelow(landX, WORLD_MAX_Y - 1, landZ, world);
+            : this.findFloorBelow(
+                landX,
+                undergroundContext ? Math.min(WORLD_MAX_Y - 1, ty + 3) : WORLD_MAX_Y - 1,
+                landZ,
+                world
+              );
         if (!this.collidesAt(landX, landY, landZ, world)) {
           this.group.position.set(landX, landY, landZ);
         }
@@ -3356,14 +3476,30 @@ export class CompanionActor {
       const dx = activeHead.x - this.group.position.x;
       const dz = activeHead.z - this.group.position.z;
       const dist = Math.hypot(dx, dz);
+      const targetUnderground =
+        activeHead.y !== undefined
+          ? this.isUndergroundPoint(activeHead.x, activeHead.y, activeHead.z, world)
+          : this.hasOverheadBlock(
+              this.group.position.x,
+              this.group.position.y,
+              this.group.position.z,
+              world,
+              16
+            );
       const targetFloorY =
         activeHead.y !== undefined
           ? Math.max(0.5, activeHead.y)
-          : this.findFloorBelow(activeHead.x, WORLD_MAX_Y - 1, activeHead.z, world);
+          : this.findFloorBelow(
+              activeHead.x,
+              targetUnderground ? Math.min(WORLD_MAX_Y - 1, this.group.position.y + 4) : WORLD_MAX_Y - 1,
+              activeHead.z,
+              world
+            );
       const vertDiff = targetFloorY - this.group.position.y;
       const needsElevatedFlight =
-        (activeHead.y !== undefined && Math.abs(vertDiff) > 2.2) ||
-        this.moveStuckTimer > 0.75;
+        !targetUnderground &&
+        ((activeHead.y !== undefined && Math.abs(vertDiff) > 2.2) ||
+          this.moveStuckTimer > 0.75);
 
       if (dist < 0.9 && (activeHead.y === undefined || Math.abs(vertDiff) < 1.6)) {
         this.moveStuckTimer = 0;
@@ -3408,7 +3544,6 @@ export class CompanionActor {
         if (!flew) {
           this.moveStuckTimer += dt;
           if (this.moveStuckTimer > 3.6) {
-            // Final unstoppable fallback: clean hover-warp to walkable landing spot
             const landX = THREE.MathUtils.clamp(activeHead.x, WORLD_MIN_XZ + 1, WORLD_MAX_XZ - 1);
             const landZ = THREE.MathUtils.clamp(activeHead.z, WORLD_MIN_XZ + 1, WORLD_MAX_XZ - 1);
             const landY =
@@ -3426,7 +3561,7 @@ export class CompanionActor {
             this.queue.shift();
           }
         } else {
-          this.moveStuckTimer = 0.78; // keep hover flight active until arrival
+          this.moveStuckTimer = 0.78;
         }
         if (dist > 0.2) {
           this.group.rotation.y = lerpAngle(this.group.rotation.y, Math.atan2(dx, dz), dt * 13);
@@ -3462,12 +3597,27 @@ export class CompanionActor {
         }
         if (!moved) {
           this.moveStuckTimer += dt;
-          if (this.moveStuckTimer > 0.35 && this.breachAttempts < 4) {
-            if (this.tryBreachEscape(dx, dz, world)) {
+          const maxBreaches = targetUnderground ? 8 : 4;
+          if (this.moveStuckTimer > 0.35 && this.breachAttempts < maxBreaches) {
+            if (this.tryBreachEscape(dx, dz, world, targetUnderground)) {
               this.breachAttempts++;
               this.moveStuckTimer = 0.1;
               this.pathReplanCooldown = 0;
             }
+          }
+          if (targetUnderground && this.moveStuckTimer > 2.4) {
+            const landX = THREE.MathUtils.clamp(activeHead.x, WORLD_MIN_XZ + 1, WORLD_MAX_XZ - 1);
+            const landZ = THREE.MathUtils.clamp(activeHead.z, WORLD_MIN_XZ + 1, WORLD_MAX_XZ - 1);
+            const landY = THREE.MathUtils.clamp(targetFloorY, 1, WORLD_MAX_Y - 2);
+            if (!this.collidesAt(landX, landY, landZ, world)) {
+              this.group.position.set(landX, landY, landZ);
+            }
+            this.moveStuckTimer = 0;
+            this.breachAttempts = 0;
+            this.workStagnationTimer = 0;
+            this.recoveryStage = 0;
+            this.activePath.length = 0;
+            this.queue.shift();
           }
         } else {
           this.moveStuckTimer = 0;
@@ -3795,23 +3945,39 @@ export class CompanionActor {
         this.verticalBlockedTimer = 0;
       }
 
+      const targetUnderground = this.isUndergroundPoint(
+        activeHead.x,
+        activeHead.y,
+        activeHead.z,
+        world
+      );
+
       // Immediately escape if newly placed blocks trapped the companion capsule
-      this.popOutOfSolidBlocks(world);
+      this.popOutOfSolidBlocks(world, targetUnderground);
 
       // Determine whether this build target is elevated/sky-based so companion hovers stably instead of pillar-spamming & falling
       const floorHere = this.findFloorBelow(
         this.group.position.x,
-        this.group.position.y,
+        targetUnderground ? Math.min(WORLD_MAX_Y - 1, this.group.position.y + 2) : this.group.position.y,
         this.group.position.z,
         world
       );
-      const floorUnderTarget = this.findFloorBelow(activeHead.x, activeHead.y - 0.5, activeHead.z, world);
-      const needsHighReach = activeHead.y > this.group.position.y + 6.2;
-      const targetIsElevated = activeHead.y - floorUnderTarget > 5.5;
+      const floorUnderTarget = this.findFloorBelow(
+        activeHead.x,
+        targetUnderground ? Math.min(WORLD_MAX_Y - 1, activeHead.y + 1) : activeHead.y - 0.5,
+        activeHead.z,
+        world
+      );
+      const needsHighReach = !targetUnderground && activeHead.y > this.group.position.y + 6.2;
+      const targetIsElevated = !targetUnderground && activeHead.y - floorUnderTarget > 5.5;
       const alreadyHoveringOverGap =
-        this.builderHoverActive && this.group.position.y - floorHere > 1.8;
+        !targetUnderground &&
+        this.builderHoverActive &&
+        this.group.position.y - floorHere > 1.8;
 
-      if (needsHighReach || targetIsElevated || alreadyHoveringOverGap) {
+      if (targetUnderground) {
+        this.builderHoverActive = false;
+      } else if (needsHighReach || targetIsElevated || alreadyHoveringOverGap) {
         this.builderHoverActive = true;
       } else if (
         this.builderHoverActive &&
@@ -3835,7 +4001,6 @@ export class CompanionActor {
           );
         }
 
-        // Pick a clear working altitude right beside/above the active build layer without phasing into ceilings
         let desiredWorkY = THREE.MathUtils.clamp(activeHead.y + 0.65, 1.5, WORLD_MAX_Y - 1.5);
         if (
           this.collidesAt(
@@ -3877,7 +4042,6 @@ export class CompanionActor {
           activeHead.y > this.group.position.y + 7.8 ||
           activeHead.y < this.group.position.y - 8.2;
 
-        // Fly cleanly across gaps at working altitude without dropping to the ground
         if (flatDist > reachH && !this.approachBlocked) {
           const flySpeed =
             (activeHead.y - this.group.position.y > 9.0 ? 8.5 : 16.5) *
@@ -3905,7 +4069,6 @@ export class CompanionActor {
             this.group.rotation.y = lerpAngle(this.group.rotation.y, Math.atan2(dx, dz), dt * 13);
           }
         } else if ((outOfVertReach || vertBlocked) && !this.approachBlocked) {
-          // If blocked by an overhead roof/floor while trying to climb to target layer, fly horizontally toward open air exit!
           const flySpeed = 14.0 * this.movementSpeedMultiplier;
           if (vertBlocked && this.verticalBlockedTimer > 0.35) {
             const exit = this.findNearestOpenAirExit(
@@ -3927,7 +4090,7 @@ export class CompanionActor {
           }
         }
       } else {
-        // Grounded walking approach with A* pathfinding around walls + net-progress anti-oscillation check
+        // Grounded walking approach with A* pathfinding + underground tunneling fallback
         if (flatDist > 9.2 && !this.approachBlocked) {
           const speed = 13.8 * this.movementSpeedMultiplier;
           const stepDist = Math.min(flatDist - 4.8, speed * dt);
@@ -3944,7 +4107,6 @@ export class CompanionActor {
           this.buildApproachProbeTimer += dt;
           if (this.buildApproachProbeTimer >= 0.8) {
             if (flatDist >= this.lastBuildApproachDist - 0.4) {
-              // Oscillating or blocked horizontally — switch cleanly to hover-flight instead of walking back-and-forth!
               this.moveStuckTimer += 0.75;
               this.wallFollowSign = this.wallFollowSign === 1 ? -1 : 1;
             } else {
@@ -3956,8 +4118,8 @@ export class CompanionActor {
 
           if (!moved) {
             this.moveStuckTimer += dt;
-            if (this.moveStuckTimer > 0.4 && this.breachAttempts < 5) {
-              if (this.tryBreachEscape(dx, dz, world)) {
+            if (this.moveStuckTimer > 0.35 && this.breachAttempts < (targetUnderground ? 8 : 5)) {
+              if (this.tryBreachEscape(dx, dz, world, targetUnderground)) {
                 this.breachAttempts++;
                 this.moveStuckTimer = 0;
                 this.pathReplanCooldown = 0;
@@ -3969,8 +4131,12 @@ export class CompanionActor {
           if (this.moveStuckTimer > 1.35) {
             this.moveStuckTimer = 0;
             this.breachAttempts = 0;
-            // Lift into aerial builder mode to fly straight over blocking wall/cliff!
-            this.builderHoverActive = true;
+            if (targetUnderground) {
+              // Underground: carve pocket / execute within sector instead of trying to fly through cave roof!
+              this.approachBlocked = true;
+            } else {
+              this.builderHoverActive = true;
+            }
             isWalking = false;
           }
         }
@@ -3983,7 +4149,7 @@ export class CompanionActor {
         activeHead.y >= this.group.position.y - 8.4;
       const canBuildNow = this.builderHoverActive
         ? inHoverReach || this.approachBlocked
-        : !isWalking && flatDist <= 9.4;
+        : this.approachBlocked || (!isWalking && flatDist <= 9.4);
 
       if (canBuildNow) {
         if (flatDist > 0.18) {
