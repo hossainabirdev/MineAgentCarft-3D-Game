@@ -261,6 +261,48 @@ export type InventionMachineKind =
   | 'arcade'
   | 'elevator';
 
+export type ContraptionKind = 'ship' | 'train' | 'bridge' | 'elevator';
+export type ContraptionControlAction =
+  | 'toggle'
+  | 'extend'
+  | 'retract'
+  | 'next_floor'
+  | 'prev_floor'
+  | 'set_floor'
+  | 'move_to'
+  | 'stop'
+  | 'dock';
+
+export interface SerializedContraptionBlock {
+  lx: number;
+  ly: number;
+  lz: number;
+  type: BlockType;
+  shape: BlockShape;
+  facing: BlockFacing;
+}
+
+export interface SerializedContraption {
+  id?: string;
+  name: string;
+  kind: ContraptionKind;
+  x: number;
+  y: number;
+  z: number;
+  homeX: number;
+  homeY: number;
+  homeZ: number;
+  heading: number;
+  facing: BlockFacing;
+  progress: number;
+  targetProgress: number;
+  currentFloor: number;
+  floorHeights: number[];
+  span: number;
+  active: boolean;
+  blocks: SerializedContraptionBlock[];
+}
+
 export type CreatureSpecies =
   | 'eagle'
   | 'parrot'
@@ -456,6 +498,7 @@ export interface SerializedWorldState {
     homeZ?: number;
     ambient?: boolean;
   }>;
+  contraptions?: SerializedContraption[];
 }
 
 export interface WorldSaveSlotMeta {
@@ -694,6 +737,31 @@ export type CompanionAction =
       x?: number;
       y?: number;
       z?: number;
+      targetX?: number;
+      targetY?: number;
+      targetZ?: number;
+      description?: string;
+    }
+  | {
+      kind: 'create_contraption';
+      contraptionKind: ContraptionKind;
+      name?: string;
+      x: number;
+      y?: number;
+      z: number;
+      facing?: BlockFacing;
+      floors?: number;
+      length?: number;
+      captureExisting?: boolean;
+      description?: string;
+    }
+  | {
+      kind: 'control_contraption';
+      targetName?: string;
+      action: ContraptionControlAction;
+      floor?: number;
+      x?: number;
+      z?: number;
       description?: string;
     }
   | { kind: 'set_behavior_mode'; mode: CompanionBehaviorMode }
@@ -732,6 +800,12 @@ export interface WorldRadarSnapshot {
     x2: number;
     z2: number;
   }>;
+  contraptions?: Array<{
+    name: string;
+    kind: ContraptionKind;
+    x: number;
+    z: number;
+  }>;
   timeOfDay: 'day' | 'sunset' | 'night';
 }
 
@@ -759,12 +833,14 @@ export interface WorldContextSnapshot {
   activeBotsSummary?: string;
   activeInventionsSummary?: string;
   activeCreaturesSummary?: string;
+  activeContraptionsSummary?: string;
   activeExplosivesSummary?: string;
   companionMode?: CompanionBehaviorMode;
   activeQueueCount?: number;
   activeTaskLabel?: string;
   activeTaskBounds?: { x1: number; y1: number; z1: number; x2: number; y2: number; z2: number };
   ridingVehicle?: string | null;
+  ridingContraption?: string | null;
 }
 
 export interface ImageAttachment {

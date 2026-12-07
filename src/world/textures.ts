@@ -123,6 +123,7 @@ export interface BlockMaterialSet {
   materials: Record<BlockType, THREE.Material | THREE.Material[]>;
   poweredMaterials: Partial<Record<BlockType, THREE.Material | THREE.Material[]>>;
   previews: Record<BlockType, string>;
+  waterTimeUniform: { value: number };
   dispose: () => void;
 }
 
@@ -1081,17 +1082,20 @@ export function createBlockMaterials(maxAnisotropy: number): BlockMaterialSet {
       true
     ),
     sand: makeMat(sandCanvas, { roughness: 0.94 }, 0.04),
-    water: makeMat(
-      waterCanvas,
-      {
-        transparent: true,
-        opacity: 0.72,
-        roughness: 0.1,
-        metalness: 0.14,
-        depthWrite: false,
-      },
-      0.025
-    ),
+    water: (() => {
+      const mat = makeMat(
+        waterCanvas,
+        {
+          transparent: true,
+          opacity: 0.74,
+          roughness: 0.08,
+          metalness: 0.18,
+          depthWrite: false,
+        },
+        0.025
+      );
+      return mat;
+    })(),
     gold: makeMat(goldCanvas, { roughness: 0.22, metalness: 0.86 }, 0.05),
     diamond: makeMat(diamondCanvas, { roughness: 0.16, metalness: 0.5 }, 0.05),
     glowstone: makeMat(
@@ -1576,10 +1580,54 @@ export function createBlockMaterials(maxAnisotropy: number): BlockMaterialSet {
     previews[type] = previewSources[type].toDataURL();
   }
 
+  const waterTimeUniform = { value: 0 };
+  const waterMat = materials.water as THREE.MeshStandardMaterial;
+  waterMat.customProgramCacheKey = () => 'voxel-water-wave-v1';
+  waterMat.onBeforeCompile = (shader) => {
+    shader.uniforms.uTime = waterTimeUniform;
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+uniform float uTime;
+varying float vWaveCrest;`
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+float wCrest = 0.0;
+if (position.y > 0.2) {
+  vec4 wPosTmp = vec4(transformed, 1.0);
+  #ifdef USE_INSTANCING
+    wPosTmp = instanceMatrix * wPosTmp;
+  #endif
+  wPosTmp = modelMatrix * wPosTmp;
+  float w1 = sin(wPosTmp.x * 0.9 + uTime * 2.2) * cos(wPosTmp.z * 0.78 + uTime * 1.65);
+  float w2 = sin((wPosTmp.x + wPosTmp.z) * 1.45 - uTime * 2.8) * 0.45;
+  transformed.y += (w1 + w2) * 0.045 - 0.035;
+  wCrest = clamp((w1 + w2) * 0.5 + 0.5, 0.0, 1.0);
+}
+vWaveCrest = wCrest;`
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+varying float vWaveCrest;`
+      )
+      .replace(
+        '#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>
+float crestSpark = smoothstep(0.66, 0.98, vWaveCrest);
+totalEmissiveRadiance += vec3(0.14, 0.28, 0.42) * crestSpark;`
+      );
+  };
+
   return {
     materials,
     poweredMaterials,
     previews,
+    waterTimeUniform,
     dispose: () => {
       textures.forEach((t) => t.dispose());
       matList.forEach((m) => m.dispose());

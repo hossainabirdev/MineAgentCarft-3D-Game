@@ -1,8 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Anchor,
+  ArrowDown,
+  ArrowUp,
   Camera,
+  Crosshair,
   Eye,
   Feather,
+  Flame,
   Gauge,
   Globe,
   GripVertical,
@@ -57,6 +62,7 @@ import {
   type CompanionBehaviorMode,
   type CompanionChatRequest,
   type CompanionChatResponse,
+  type ContraptionKind,
   type GameSettings,
   type ImageAttachment,
   type InventionVehicleType,
@@ -230,6 +236,18 @@ export default function App() {
     type: Exclude<InventionVehicleType, 'none'>;
     speedKmh: number;
     altitude: number;
+    lockedTarget?: string | null;
+    flaresReady?: boolean;
+  } | null>(null);
+  const [activeContraption, setActiveContraption] = useState<{
+    id: string;
+    name: string;
+    kind: ContraptionKind;
+    floor?: number;
+    totalFloors?: number;
+    extended?: boolean;
+    speedKmh?: number;
+    piloting?: boolean;
   } | null>(null);
   const [hudLayout, setHudLayout] = useState<HudLayoutState>(() => loadHudLayout());
   const [hudDragging, setHudDragging] = useState(false);
@@ -607,6 +625,7 @@ export default function App() {
       onCompanionCarryingChange: (item) => setCompanionCarrying(item),
       onOpenDevice: (dev) => setActiveDevice(dev),
       onVehicleStateChange: (veh) => setActiveVehicle(veh),
+      onContraptionStateChange: (ctr) => setActiveContraption(ctr),
       onFeedbackToast: (msg) => pushToast(msg),
       onMidBuildCheckpoint: (info) => {
         const goalState = activeGoalRef.current;
@@ -1732,6 +1751,41 @@ export default function App() {
                 ALT {activeVehicle.altitude}m
               </span>
             )}
+            {activeVehicle.lockedTarget && (
+              <span className="flex items-center gap-1 rounded border border-rose-500/60 bg-rose-950/80 px-1.5 py-0.5 font-mono-tabular text-[10px] font-semibold text-rose-200 whitespace-nowrap">
+                <Crosshair className="h-3 w-3 text-rose-400" />
+                LOCK: {activeVehicle.lockedTarget}
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => engineRef.current?.triggerVehicleCannon()}
+              className="rounded border border-amber-400/50 bg-amber-900/60 px-2 py-0.5 text-[11px] font-medium text-amber-100 hover:bg-amber-800 cursor-pointer whitespace-nowrap"
+              title="Fire Cannon (Left-Click)"
+            >
+              Cannon
+            </button>
+            <button
+              type="button"
+              onClick={() => engineRef.current?.triggerVehicleMissile()}
+              className="rounded border border-rose-400/50 bg-rose-900/70 px-2 py-0.5 text-[11px] font-medium text-rose-100 hover:bg-rose-800 cursor-pointer whitespace-nowrap"
+              title="Launch Guided Missile (Right-Click)"
+            >
+              Missile
+            </button>
+            <button
+              type="button"
+              onClick={() => engineRef.current?.triggerVehicleFlares()}
+              className={`flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-medium cursor-pointer whitespace-nowrap ${
+                activeVehicle.flaresReady !== false
+                  ? 'border-yellow-400/60 bg-yellow-900/60 text-yellow-100 hover:bg-yellow-800'
+                  : 'border-slate-700 bg-slate-900/70 text-slate-400'
+              }`}
+              title="Deploy Decoy Flares (G)"
+            >
+              <Flame className="h-3 w-3" />
+              Flares [G]
+            </button>
             <button
               type="button"
               onClick={() => engineRef.current?.performUseAction()}
@@ -1739,6 +1793,72 @@ export default function App() {
             >
               Exit [E]
             </button>
+          </div>
+        )}
+        {activeContraption && (
+          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-teal-500/60 bg-slate-950/92 px-2.5 py-1.5 text-xs text-teal-100 backdrop-blur-md shadow-lg w-fit">
+            <Anchor className="h-3.5 w-3.5 text-teal-400 shrink-0" />
+            <span className="rounded bg-teal-900/70 px-1.5 py-0.5 font-mono-tabular text-[10px] font-bold uppercase text-teal-200">
+              {activeContraption.kind}
+            </span>
+            <span className="font-semibold text-white whitespace-nowrap">
+              {activeContraption.name}
+            </span>
+            {(activeContraption.kind === 'ship' || activeContraption.kind === 'train') && (
+              <>
+                <span className="font-mono-tabular text-emerald-300 whitespace-nowrap">
+                  {activeContraption.speedKmh ?? 0} km/h
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    activeContraption.piloting
+                      ? engineRef.current?.exitContraption()
+                      : engineRef.current?.performUseAction()
+                  }
+                  className="rounded border border-teal-400/50 bg-teal-900/70 px-2 py-0.5 text-[11px] font-medium text-teal-100 hover:bg-teal-800 cursor-pointer whitespace-nowrap"
+                >
+                  {activeContraption.piloting ? 'Dock / Exit [E]' : 'Board [E]'}
+                </button>
+              </>
+            )}
+            {activeContraption.kind === 'elevator' && (
+              <>
+                <span className="font-mono-tabular text-amber-300 whitespace-nowrap">
+                  F{activeContraption.floor ?? 1}/{activeContraption.totalFloors ?? 3}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.controlActiveContraption('next_floor')}
+                  className="flex items-center gap-0.5 rounded border border-teal-400/50 bg-teal-900/70 px-2 py-0.5 text-[11px] font-medium text-teal-100 hover:bg-teal-800 cursor-pointer whitespace-nowrap"
+                >
+                  <ArrowUp className="h-3 w-3" />
+                  Up
+                </button>
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.controlActiveContraption('prev_floor')}
+                  className="flex items-center gap-0.5 rounded border border-teal-400/50 bg-teal-900/70 px-2 py-0.5 text-[11px] font-medium text-teal-100 hover:bg-teal-800 cursor-pointer whitespace-nowrap"
+                >
+                  <ArrowDown className="h-3 w-3" />
+                  Down
+                </button>
+              </>
+            )}
+            {activeContraption.kind === 'bridge' && (
+              <>
+                <span className="font-mono-tabular text-amber-300 whitespace-nowrap">
+                  {activeContraption.extended ? 'EXTENDED' : 'RETRACTED'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.controlActiveContraption('toggle')}
+                  className="rounded border border-teal-400/50 bg-teal-900/70 px-2 py-0.5 text-[11px] font-medium text-teal-100 hover:bg-teal-800 cursor-pointer whitespace-nowrap"
+                >
+                  {activeContraption.extended ? 'Retract [E]' : 'Extend [E]'}
+                </button>
+              </>
+            )}
           </div>
         )}
         {behaviorMode === 'pilot' && (
@@ -1880,8 +2000,16 @@ export default function App() {
                 <kbd className="font-mono-tabular text-slate-100">F</kbd>
               </div>
               <div className="flex justify-between gap-2">
-                <span className="text-slate-300">Board / Exit Vehicle</span>
+                <span className="text-slate-300">Board / Use Contraption</span>
                 <kbd className="font-mono-tabular text-slate-100">E</kbd>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-300">Vehicle Cannon / Missile</span>
+                <kbd className="font-mono-tabular text-slate-100">L / R-Click</kbd>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-300">Vehicle Decoy Flares</span>
+                <kbd className="font-mono-tabular text-slate-100">G</kbd>
               </div>
             </div>
 

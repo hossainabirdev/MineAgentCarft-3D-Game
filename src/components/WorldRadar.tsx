@@ -154,6 +154,16 @@ export const WorldRadar: React.FC<WorldRadarProps> = ({
           />
         ))}
 
+        {/* Moving Contraptions (Ships, Trains, Bridges, Elevators) */}
+        {snapshot?.contraptions?.map((ctr, i) => (
+          <div
+            key={`${ctr.name}-${i}`}
+            style={{ left: `${toPercent(ctr.x)}%`, top: `${toPercent(ctr.z)}%` }}
+            title={`${ctr.name} [${ctr.kind}] (${ctr.x}, ${ctr.z})`}
+            className="pointer-events-none absolute h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-[2px] border border-teal-100/90 bg-teal-400 shadow"
+          />
+        ))}
+
         {/* Autonomous Bots */}
         {snapshot?.bots.map((bot, i) => (
           <div
@@ -205,10 +215,14 @@ export const WorldRadar: React.FC<WorldRadarProps> = ({
           Craft
         </span>
         <span className="flex items-center gap-1">
+          <span className="inline-block h-2 w-2 rounded-[2px] bg-teal-400" />
+          Hull
+        </span>
+        <span className="flex items-center gap-1">
           <span className="inline-block h-1.5 w-1.5 rounded-full bg-amber-400" />
           Bots
         </span>
-        <span className="text-slate-500">Click map TP</span>
+        <span className="text-slate-500">Click TP</span>
       </div>
 
       {/* Quick Teleport Destinations */}

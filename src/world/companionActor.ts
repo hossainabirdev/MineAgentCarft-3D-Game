@@ -41,6 +41,8 @@ type QueuedStep =
       description?: string;
     }
   | { kind: 'spawn_invention'; action: Extract<CompanionAction, { kind: 'spawn_invention' }> }
+  | { kind: 'create_contraption'; action: Extract<CompanionAction, { kind: 'create_contraption' }> }
+  | { kind: 'control_contraption'; action: Extract<CompanionAction, { kind: 'control_contraption' }> }
   | { kind: 'spawn_bot'; action: Extract<CompanionAction, { kind: 'spawn_bot' }> }
   | { kind: 'command_bots'; action: Extract<CompanionAction, { kind: 'command_bots' }> }
   | { kind: 'spawn_creature'; action: Extract<CompanionAction, { kind: 'spawn_creature' }> }
@@ -322,6 +324,12 @@ export class CompanionActor {
     z: number
   ) => void;
   public onSpawnInvention?: (action: Extract<CompanionAction, { kind: 'spawn_invention' }>) => void;
+  public onCreateContraption?: (
+    action: Extract<CompanionAction, { kind: 'create_contraption' }>
+  ) => string | void;
+  public onControlContraption?: (
+    action: Extract<CompanionAction, { kind: 'control_contraption' }>
+  ) => string | void;
   public onSpawnBot?: (action: Extract<CompanionAction, { kind: 'spawn_bot' }>) => string | void;
   public onCommandBots?: (
     action: Extract<CompanionAction, { kind: 'command_bots' }>
@@ -741,7 +749,7 @@ export class CompanionActor {
         if (step.y > maxY) maxY = step.y;
         if (step.z < minZ) minZ = step.z;
         if (step.z > maxZ) maxZ = step.z;
-      } else if (step.kind === 'spawn_invention') {
+      } else if (step.kind === 'spawn_invention' || step.kind === 'create_contraption') {
         if (step.action.x - 2 < minX) minX = step.action.x - 2;
         if (step.action.x + 2 > maxX) maxX = step.action.x + 2;
         if (step.action.z - 2 < minZ) minZ = step.action.z - 2;
@@ -1663,6 +1671,14 @@ export class CompanionActor {
           newSteps.push({ kind: 'spawn_invention', action });
           break;
         }
+        case 'create_contraption': {
+          newSteps.push({ kind: 'create_contraption', action });
+          break;
+        }
+        case 'control_contraption': {
+          newSteps.push({ kind: 'control_contraption', action });
+          break;
+        }
         case 'spawn_bot': {
           newSteps.push({ kind: 'spawn_bot', action });
           break;
@@ -1771,6 +1787,8 @@ export class CompanionActor {
             s.kind === 'pick_up' ||
             s.kind === 'drop_item' ||
             s.kind === 'spawn_invention' ||
+            s.kind === 'create_contraption' ||
+            s.kind === 'control_contraption' ||
             s.kind === 'spawn_bot' ||
             s.kind === 'command_bots' ||
             s.kind === 'spawn_creature' ||
@@ -1985,6 +2003,7 @@ export class CompanionActor {
           refZ = st.z;
         } else if (
           st.kind === 'spawn_invention' ||
+          st.kind === 'create_contraption' ||
           st.kind === 'spawn_bot' ||
           st.kind === 'spawn_creature'
         ) {
@@ -2889,7 +2908,11 @@ export class CompanionActor {
       const ty = world.getSurfaceY(coords.x, coords.z) + 0.5;
       return { x: coords.x, y: ty, z: coords.z, key: `dev:${coords.x},${coords.z}` };
     }
-    if (step.kind === 'spawn_invention' || step.kind === 'spawn_bot') {
+    if (
+      step.kind === 'spawn_invention' ||
+      step.kind === 'spawn_bot' ||
+      step.kind === 'create_contraption'
+    ) {
       const ty = world.getSurfaceY(step.action.x, step.action.z) + 0.5;
       return {
         x: step.action.x,
@@ -3568,7 +3591,11 @@ export class CompanionActor {
           this.triggerGesture('point', tx, tz);
         }
       }
-    } else if (activeHead.kind === 'spawn_invention' || activeHead.kind === 'spawn_bot') {
+    } else if (
+      activeHead.kind === 'spawn_invention' ||
+      activeHead.kind === 'spawn_bot' ||
+      activeHead.kind === 'create_contraption'
+    ) {
       const tx = activeHead.action.x;
       const tz = activeHead.action.z;
       const dx = tx - this.group.position.x;
@@ -3614,6 +3641,11 @@ export class CompanionActor {
           this.taskSpawned.push(`invention:${activeHead.action.name}`);
           this.onBlockEffect?.(tx, world.getSurfaceY(tx, tz) + 1, tz, '#38bdf8');
           this.triggerGesture('point', tx, tz);
+        } else if (activeHead.kind === 'create_contraption') {
+          const cLabel = this.onCreateContraption?.(activeHead.action);
+          this.taskSpawned.push(cLabel || `contraption:${activeHead.action.name}`);
+          this.onBlockEffect?.(tx, world.getSurfaceY(tx, tz) + 1.4, tz, '#38bdf8');
+          this.triggerGesture('celebrate', tx, tz);
         } else {
           const spawnedLabel = this.onSpawnBot?.(activeHead.action);
           this.taskSpawned.push(
@@ -3626,6 +3658,15 @@ export class CompanionActor {
         }
         soundEngine.playChime();
       }
+    } else if (activeHead.kind === 'control_contraption') {
+      this.queue.shift();
+      this.workStagnationTimer = 0;
+      this.recoveryStage = 0;
+      const res = this.onControlContraption?.(activeHead.action);
+      this.taskInteractions.push(res || `contraption:${activeHead.action.action}`);
+      this.swingTimer = 0.16;
+      this.triggerGesture('point', activeHead.action.x, activeHead.action.z);
+      soundEngine.playChime();
     } else if (activeHead.kind === 'command_bots') {
       this.queue.shift();
       this.workStagnationTimer = 0;

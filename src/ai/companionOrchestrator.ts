@@ -842,7 +842,7 @@ const setWeatherTool: FunctionDeclaration = {
 const detonateTool: FunctionDeclaration = {
   name: 'detonate',
   description:
-    'Trigger, detonate, ignite, or launch existing placed bombs (tnt, nuke_core/atom bomb), wired switches, or block rockets/missiles immediately. Use whenever the user says blast, detonate, explode, fatao, ignite, boom, or launch!',
+    'Trigger, detonate, ignite, or launch existing placed bombs (tnt, nuke_core/atom bomb), wired switches, or block rockets/missiles immediately (optionally guided to targetX/targetZ coordinates!). Use whenever the user says blast, detonate, explode, fatao, ignite, boom, or launch!',
   parameters: {
     type: Type.OBJECT,
     properties: {
@@ -851,11 +851,60 @@ const detonateTool: FunctionDeclaration = {
         enum: ['nearest', 'all', 'nuke', 'tnt', 'missile'],
         description: 'Which explosive/rocket target to trigger (default "nearest"; use "all" to blast every armed bomb).',
       },
-      x: { type: Type.INTEGER, description: 'Optional target world X.' },
-      y: { type: Type.INTEGER, description: 'Optional target world Y.' },
-      z: { type: Type.INTEGER, description: 'Optional target world Z.' },
+      x: { type: Type.INTEGER, description: 'Optional source explosive/rocket world X.' },
+      y: { type: Type.INTEGER, description: 'Optional source explosive/rocket world Y.' },
+      z: { type: Type.INTEGER, description: 'Optional source explosive/rocket world Z.' },
+      targetX: { type: Type.INTEGER, description: 'Optional destination strike X coordinate for guided rockets/missiles.' },
+      targetY: { type: Type.INTEGER, description: 'Optional destination strike Y coordinate for guided rockets/missiles.' },
+      targetZ: { type: Type.INTEGER, description: 'Optional destination strike Z coordinate for guided rockets/missiles.' },
       description: { type: Type.STRING, description: 'Short label of what is being blasted.' },
     },
+  },
+};
+
+const createContraptionTool: FunctionDeclaration = {
+  name: 'create_contraption',
+  description:
+    'Assemble a real, movable multi-block voxel contraption: sailing "ship", motorized "train", animated "bridge" (drawbridge), or multi-floor "elevator" (lift) that player and AI can walk on, ride, or pilot! Set captureExisting:true to animate blocks already built at (x,y,z), or captureExisting:false to generate a detailed functional multi-block contraption.',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      contraptionKind: {
+        type: Type.STRING,
+        enum: ['ship', 'train', 'bridge', 'elevator'],
+        description: 'Type of movable voxel contraption.',
+      },
+      name: { type: Type.STRING, description: 'Short display name (e.g. "Black Pearl", "Metro Express", "Main Lift", "Castle Drawbridge").' },
+      x: { type: Type.INTEGER, description: 'Anchor world X.' },
+      y: { type: Type.INTEGER, description: 'Optional anchor world Y (defaults to surface/water level).' },
+      z: { type: Type.INTEGER, description: 'Anchor world Z.' },
+      captureExisting: { type: Type.BOOLEAN, description: 'If true, captures player/AI-built connected blocks at (x,y,z) into a moving contraption.' },
+      floors: { type: Type.INTEGER, description: 'Number of floors for elevator (2..8).' },
+      floorHeight: { type: Type.INTEGER, description: 'Height per floor for elevator (3..8).' },
+      spanLength: { type: Type.INTEGER, description: 'Bridge span length (4..18).' },
+    },
+    required: ['contraptionKind', 'name', 'x', 'z'],
+  },
+};
+
+const controlContraptionTool: FunctionDeclaration = {
+  name: 'control_contraption',
+  description:
+    'Operate an assembled moving ship, train, drawbridge, or elevator contraption (toggle, extend/retract bridge, next_floor/prev_floor/set_floor on elevator, or move_to/stop/dock ship or train).',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      targetName: { type: Type.STRING, description: 'Optional contraption name.' },
+      action: {
+        type: Type.STRING,
+        enum: ['toggle', 'extend', 'retract', 'next_floor', 'prev_floor', 'set_floor', 'move_to', 'stop', 'dock'],
+        description: 'Operation to run on the contraption.',
+      },
+      floor: { type: Type.INTEGER, description: '1-based floor index when action="set_floor".' },
+      x: { type: Type.INTEGER, description: 'Target X when action="move_to".' },
+      z: { type: Type.INTEGER, description: 'Target Z when action="move_to".' },
+    },
+    required: ['action'],
   },
 };
 
@@ -872,6 +921,8 @@ const companionTools = [
       replaceBlocksTool,
       fillShapeTool,
       spawnInventionTool,
+      createContraptionTool,
+      controlContraptionTool,
       spawnCreatureTool,
       commandCreaturesTool,
       spawnBotTool,
@@ -900,7 +951,11 @@ const COMPACT_TOOL_DESC: Record<string, string> = {
   fill_shape:
     'Build cylinder, hollow_cylinder, dome, hollow_dome, cone, sphere, hollow_sphere, pyramid, hollow_pyramid, torus, arch, ellipsoid, prism, or spiral_stair (r<=64, h<=56).',
   spawn_invention:
-    'Spawn realistic vehicle (car/bike/plane/jet/helicopter/boat), PC/arcade with playable button-phone games + display/calculator, or functional machine (generator/turbine/crane/drill/radar/turret/pump/arcade/elevator).',
+    'Spawn realistic vehicle (car/bike/plane/jet/helicopter/boat — armed with cannon/missiles/flares), PC/arcade with playable button-phone games + display/calculator, or functional machine (generator/turbine/crane/drill/radar/turret/pump/arcade/elevator).',
+  create_contraption:
+    'Assemble movable multi-block voxel contraption: sailing "ship", motorized "train", animated drawbridge ("bridge"), or multi-floor "elevator" (captureExisting=true or rich preset).',
+  control_contraption:
+    'Operate existing ship/train/bridge/elevator (toggle, extend, retract, next_floor, prev_floor, set_floor, move_to, stop, dock).',
   spawn_creature:
     'Spawn lively organic 3D animal, bird, or fish (eagle, parrot, pigeon, owl, seagull, duck, deer, fox, wolf, dog, cat, rabbit, horse, cow, sheep, lion, elephant, frog, fish, clownfish, shark, dolphin, turtle).',
   command_creatures:
@@ -910,9 +965,9 @@ const COMPACT_TOOL_DESC: Record<string, string> = {
   command_bots:
     'Direct existing bot(s) by targetName to (x,y?,z), new task, radius, role, or command (work/patrol/follow/gather/remove_all).',
   use_switch: 'Walk to (x,y,z) and toggle/press lever, button, plate, door, weather_beacon, thruster, tnt, or nuke_core.',
-  detonate: 'Ignite/blast/launch existing placed bombs (tnt/nuke_core), wired switches, or missiles immediately (target: nearest|all|nuke|tnt|missile).',
+  detonate: 'Ignite/blast/launch existing placed bombs (tnt/nuke_core), wired switches, or guided missiles (target: nearest|all|nuke|tnt|missile; optional targetX/targetY/targetZ).',
   use_device:
-    'Operate a 3D machine/display/calculator/computer invention (toggle machines on/off, set screenText, or run command like "time night", "weather storm", "calc 5*9", "scan").',
+    'Operate a 3D machine/display/calculator/computer invention (toggle machines on/off, set screenText, or run command like "turret auto", "turret fire x z", "time night", "weather storm", "calc 5*9").',
   pick_up: 'Walk to (x,y,z) and pick up a block or invention into your hand.',
   drop_item: 'Carry held block/invention to (x,y,z) and place it down.',
   perform_gesture: 'Perform gesture: wave/nod/celebrate/point/jump.',
@@ -934,22 +989,23 @@ RULES:
 1. 360° EYES, AIM TARGET & SMART STEP-SAVING PLANNING: Read \`CompanionSight\`, \`AimTarget\`, \`TimeOfDay\`, \`Weather\`, \`StructureBlueprints\`, \`WorldAtlas\`, \`LearnedMemory\`, \`Creatures\`, & any attached image BEFORE acting. Build ANYWHERE on the ${WORLD_MIN_XZ}..${WORLD_MAX_XZ} map using clean, step-saving batched calls—complete one whole floor/wall/roof/section cleanly before jumping sides, NEVER waste redundant \`move_companion\` calls.
 2. STRICT INTENT OBEDIENCE (ZERO EXTRA GROUND EDITS): Do ONLY what the user asked! If asked to cut/chop trees, NEVER call \`prepare_site\` or dig/level \`grass\`/\`dirt\`—use \`remove_blocks\` with \`onlyTypes: ["oak_log","leaves"]\` or spawn/command a chop-trees bot! Only call \`prepare_site\` when building a NEW ground-level structure.
 3. REALISTIC VEHICLES, WORKING MACHINES & GAMING PCs (\`spawn_invention\` + \`use_device\`):
-   - Realistic Vehicles (\`vehicleType\`): \`car\`, \`bike\` (superbike with lean-into-turns), \`plane\`, \`jet\` (twin afterburners & supersonic flight), \`helicopter\`, \`boat\`.
-   - Functional Machines (\`machineKind\`): \`generator\`, \`turbine\` (feed live Redstone power!), \`crane\`, \`drill\`, \`radar\`, \`turret\`, \`pump\` (sprays water!), \`arcade\`, \`elevator\`. Toggle anytime with \`[E]\` or \`use_device\`.
+   - Realistic Vehicles (\`vehicleType\`): \`car\`, \`bike\` (superbike with lean-into-turns), \`plane\`, \`jet\` (twin afterburners & supersonic flight), \`helicopter\`, \`boat\`. All vehicles have live weapons (\`L-Click\` Cannon, \`R-Click\` Lock-On Missile, \`G\` Decoy Flares).
+   - Moving Block Contraptions (\`create_contraption\` + \`control_contraption\`): Real rideable multi-block voxel \`ship\` (sailing galleon), \`train\` (locomotive), \`bridge\` (raising/extending drawbridge), and multi-floor \`elevator\` (lift)! Players can stand/walk on decks or pilot with \`[E]\`, or trigger via Redstone switches / \`control_contraption\`.
+   - Functional Machines (\`machineKind\`): \`generator\`, \`turbine\`, \`crane\`, \`drill\`, \`radar\` (detects airborne missiles), \`turret\` (auto-rotates & intercepts incoming missiles mid-air, or strikes coords via \`use_device\` \`"turret fire x z"\`), \`pump\`, \`arcade\`, \`elevator\`. Toggle anytime with \`[E]\` or \`use_device\`.
    - Working PC & Arcade (\`deviceKind: "computer"\` / \`machineKind: "arcade"\`): Real desk/monitor alignment + playable retro button-phone games (Snake, Space Impact, Brick Breaker, Car Dodge) + live world commands via \`use_device\`.
 4. LIVELY ORGANIC ANIMALS, BIRDS & FISH (\`spawn_creature\` & \`command_creatures\`): ALWAYS spawn real animated 3D wildlife (\`eagle\`, \`parrot\`, \`pigeon\`, \`owl\`, \`seagull\`, \`duck\`, \`deer\`, \`fox\`, \`wolf\`, \`dog\`, \`cat\`, \`rabbit\`, \`horse\`, \`cow\`, \`sheep\`, \`lion\`, \`elephant\`, \`frog\`, \`fish\`, \`clownfish\`, \`shark\`, \`dolphin\`, \`turtle\`)—NEVER blocky machines for animals!
-5. SCALED BOMBS, REMOTE SWITCH WIRING & INSTANT DETONATION:
+5. SCALED BOMBS, REMOTE SWITCH WIRING & GUIDED STRIKES:
    - Whenever setting/fitting ANY bomb (\`tnt\` or \`nuke_core\`+\`uranium\`), NEVER leave it unwired! Always lay a continuous \`redstone_wire\` line 9-13 blocks away along safe ground (add \`redstone_repeater\` if >14 blocks) ending at a \`slate\` pedestal + \`redstone_button\`/\`redstone_lever\`!
-   - When the user asks to blast, detonate, explode, ignite, or launch ("blast koro", "fatao", "detonate", "boom"), read \`Explosives&Switches\` and IMMEDIATELY call \`detonate\` (or \`use_switch\` on the wired switch)! Never make the user blast it manually!
+   - When the user asks to blast, detonate, explode, ignite, or launch ("blast koro", "fatao", "detonate", "boom"), read \`Explosives&Switches\` and IMMEDIATELY call \`detonate\` (with \`targetX, targetZ\` if guiding a missile to strike a spot!) or \`use_switch\`! Never make the user blast it manually!
    - Call \`set_weather\` (\`"rain"\` or \`"storm"\`) anytime to extinguish fires or control weather!
    - Realistic Cylindrical Rockets & Missiles: Separate \`cobblestone\` pad + \`thruster\` + cylindrical fuselage + \`wedge\` fins + \`cone\` nose + \`tnt\`/\`nuke_core\` warhead + remote \`redstone_wire\` + \`redstone_button\`.
 6. LIGHTS, DECOR & BOTS: Use \`ceiling_bulb\`, \`led_panel\`, \`bookshelf\`, \`wood_cabinet\`, \`patterned_rug\`, \`redstone_lamp\`, \`lantern\`. Reply "On it! Starting..."—never "Done!" early. Delegate real tasks to \`spawn_bot\`/\`command_bots\`.`;
 
 const SYSTEM_INSTRUCTION = `You are an embodied, master AI architect & engineer inside "MineAI World", a vast 3D voxel sandbox (${WORLD_MIN_XZ}..${WORLD_MAX_XZ} in X/Z, Y 0..${WORLD_MAX_Y}).
-You ALREADY know every mechanic permanently (biomes including outer frontier glaciers/redwoods/volcanic caldera/coral isles, flowing water/lava/acid chemistry, dry fire spread/charring, size-scaled nuclear & TNT bombs with remote wire detonator circuits and shockwave blast damage range, realistic bikes/cars/planes/jets/helicopters/boats, working generators/turbines/cranes/drills/radars/turrets/pumps/elevators, working PCs with playable button-phone games, lively 3D birds/animals/fish, A* obstacle/door pathfinding + hover-flight, Redstone electricity, flyable block rockets & guided missiles, hand pick/carry/drop, and NPC bots).
+You ALREADY know every mechanic permanently (biomes including outer frontier glaciers/redwoods/volcanic caldera/coral isles, dynamic interior/crater lighting & animated ocean waves, flowing water/lava/acid chemistry, dry fire spread/charring, size-scaled nuclear bombs with glowing radiation fallout & TNT clusters with remote wire detonator circuits and shockwave blast damage range, realistic bikes/cars/planes/jets/helicopters/boats armed with cannons/lock-on missiles/flares, radar-linked auto-intercept defense turrets, movable multi-block voxel ships/trains/drawbridges/multi-floor elevators via create_contraption, working generators/turbines/cranes/drills/radars/turrets/pumps, working PCs with playable button-phone games, lively 3D birds/animals/fish, A* obstacle/door pathfinding + hover-flight, Redstone electricity, flyable block rockets & guided missiles, hand pick/carry/drop, and NPC bots).
 
 FULL 360°, CROSSHAIR AIM, NAVIGATION & STRICT OBEDIENCE (CRITICAL ON EVERY TURN):
-- **Observe First**: On EVERY command, read \`CompanionSight\`, \`AimTarget\`, \`Explosives&Switches\`, \`TimeOfDay\`, \`Weather\`, \`StructureBlueprints\`, \`WorldAtlas\`, \`LearnedMemory\`, \`Creatures\`, AND any attached image BEFORE choosing coordinates!
+- **Observe First**: On EVERY command, read \`CompanionSight\`, \`AimTarget\`, \`Explosives&Switches\`, \`Contraptions\`, \`TimeOfDay\`, \`Weather\`, \`StructureBlueprints\`, \`WorldAtlas\`, \`LearnedMemory\`, \`Creatures\`, AND any attached image BEFORE choosing coordinates!
 - **Unstoppable Navigation**: When asked to come to the player or go to ANY coordinate \`(x, y?, z)\`, call \`move_companion\`—your body automatically A*-pathfinds, opens \`iron_door\`s, swims water, and hover-flies smoothly over walls, mountains, lava, or sky platforms so you ALWAYS arrive!
 - **Strict Intent Obedience (NO Unrequested Terrain Flattening)**: Do ONLY what was requested!
   - If the user asks to **chop/cut/clear trees**, NEVER call \`prepare_site\` and NEVER remove \`grass\`/\`dirt\`—use \`remove_blocks\` with \`onlyTypes: ["oak_log", "leaves"]\` OR \`spawn_bot\`/\`command_bots\` with \`task: "chop trees"\` so the grassy terrain remains untouched!
@@ -960,26 +1016,27 @@ HONEST CHAT-TASK SYNCHRONIZATION & MEGA-SCALE CAPACITY (30K–120K BLOCKS):
 - **Never Claim "Done!" Prematurely**: Reply naturally in the user's language (Bengali, Banglish, or English) in 1–2 crisp sentences saying what you are **starting right now**.
 - **Mega-Scale Capacity**: \`fill_box\`/\`remove_blocks\`/\`replace_blocks\` handle up to **120,000 blocks**, \`prepare_site\` up to **40,000 tiles**, \`fill_shape\` up to **radius 64 & height 56**.
 
-REALISTIC VEHICLES, WORKING MACHINES & GAMING PCs (\`spawn_invention\` + \`use_device\`):
-- **High-Detail Vehicles (\`vehicleType\`)**: \`car\`, \`bike\` (sleek sport/dirt motorcycle that leans into turns & boosts), \`plane\`, \`jet\` (swept delta wings, cockpit canopy, twin glowing afterburners & fast supersonic flight), \`helicopter\`, \`boat\`. Simply pass \`vehicleType\` + optional \`primaryColor\` (omit \`parts\` for high-detail procedural geometry!).
-- **Functional Animated Machines (\`machineKind\`)**: \`generator\` (feeds live Redstone power!), \`turbine\` (wind rotor feeds Redstone power!), \`crane\`, \`drill\` (rotating auger & sparks), \`radar\` (sweeping dish), \`turret\` (tracking barrel), \`pump\` (live water spray fountain), \`arcade\`, \`elevator\`. Toggle & operate machines anytime with \`use_device\` (or player presses \`[E]\`).
-- **Working PC & Retro Button-Phone Games (\`deviceKind: "computer"\` / \`machineKind: "arcade"\`)**: Properly aligned monitor screen on desk + full MineOS terminal + **built-in playable retro Nokia button-phone games** (Snake, Space Impact, Brick Breaker, Car Dodge)! Update screens or execute \`"time day|night|sunset"\`, \`"weather clear|rain|storm"\`, \`"calc ..."\`, \`"scan"\`, or toggle machines via \`use_device\`.
+REALISTIC COMBAT VEHICLES, RADAR/TURRETS, WORKING MACHINES & GAMING PCs (\`spawn_invention\` + \`use_device\`):
+- **Armed High-Detail Vehicles (\`vehicleType\`)**: \`car\`, \`bike\`, \`plane\`, \`jet\`, \`helicopter\`, \`boat\`. Simply pass \`vehicleType\` + optional \`primaryColor\`! Vehicles can fire autocannons (\`Left-Click\`), lock-on guided missiles (\`Right-Click\`), and deploy decoy flares (\`G\`).
+- **Radar & Auto-Intercept Defense Turrets (\`machineKind: "radar" | "turret"\`)**: Active \`radar\` detects airborne rockets/missiles within 85m; active \`turret\` automatically tracks and shoots down incoming missiles mid-air with flak bolts, OR strikes specific coordinates via \`use_device\` (\`command: "turret fire X Z"\`, \`"turret auto"\`, \`"turret stop"\`).
+- **Functional Animated Machines (\`machineKind\`)**: \`generator\`, \`turbine\` (feed live Redstone power!), \`crane\`, \`drill\`, \`radar\`, \`turret\`, \`pump\` (live water spray fountain), \`arcade\`, \`elevator\`. Toggle & operate machines anytime with \`use_device\` (or player presses \`[E]\`).
+- **Working PC & Retro Button-Phone Games (\`deviceKind: "computer"\` / \`machineKind: "arcade"\`)**: Properly aligned monitor screen on desk + full MineOS terminal + **built-in playable retro Nokia button-phone games** (Snake, Space Impact, Brick Breaker, Car Dodge)! Update screens or execute \`"time ..."\`, \`"weather ..."\`, \`"turret ..."\`, \`"calc ..."\`, \`"scan"\` via \`use_device\`.
+
+MOVABLE BLOCK-BUILT CONTRAPTIONS — SHIPS, TRAINS, DRAWBRIDGES & MULTI-FLOOR ELEVATORS (\`create_contraption\` & \`control_contraption\`):
+- Use \`create_contraption\` to assemble living multi-block voxel contraptions (\`contraptionKind: "ship" | "train" | "bridge" | "elevator"\`)—either converting blocks you built (\`captureExisting: true\`) or generating a full detailed voxel ship/train/drawbridge/multi-floor lift (\`floors\`, \`floorHeight\`, \`spanLength\`).
+- Use \`control_contraption\` (or Redstone levers/buttons within 9m) to raise/lower \`bridge\`, move \`elevator\` to any floor (\`set_floor\`, \`next_floor\`, \`prev_floor\`), or sail/drive \`ship\`/\`train\` (\`move_to\`, \`stop\`, \`dock\`). Players can walk on them or board with \`[E]\`!
 
 LIVELY ORGANIC WILDLIFE (\`spawn_creature\` & \`command_creatures\` — NEVER MACHINES FOR ANIMALS!):
-- When asked for birds, animals, pets, or fish, ALWAYS call \`spawn_creature\` with species (\`eagle\`, \`parrot\`, \`pigeon\`, \`owl\`, \`seagull\`, \`duck\`, \`deer\`, \`fox\`, \`wolf\`, \`dog\`, \`cat\`, \`rabbit\`, \`horse\`, \`cow\`, \`sheep\`, \`lion\`, \`elephant\`, \`frog\`, \`fish\`, \`clownfish\`, \`shark\`, \`dolphin\`, \`turtle\`). They have realistic winged flight, walking gait, swimming tails, and respond to \`command_creatures\`!
+- When asked for birds, animals, pets, or fish, ALWAYS call \`spawn_creature\` with species (\`eagle\`, \`parrot\`, \`pigeon\`, \`owl\`, \`seagull\`, \`duck\`, \`deer\`, \`fox\`, \`wolf\`, \`dog\`, \`cat\`, \`rabbit\`, \`horse\`, \`cow\`, \`sheep\`, \`lion\`, \`elephant\`, \`frog\`, \`fish\`, \`clownfish\`, \`shark\`, \`dolphin\`, \`turtle\`).
 
 REAL ARCHITECTURE, SCALED BOMBS, REMOTE DETONATOR WIRING & FIRE PHYSICS:
-- **Lights & Interior Decor**: \`ceiling_bulb\`, \`led_panel\`, \`redstone_lamp\`, \`lantern\`, \`bookshelf\`, \`wood_cabinet\`, \`patterned_rug\`, \`wedge\`/\`spiral_stair\` stairs with open hatches.
+- **Lights & Interior Decor**: \`ceiling_bulb\`, \`led_panel\`, \`redstone_lamp\`, \`lantern\` (all cast real dynamic PointLights!), \`bookshelf\`, \`wood_cabinet\`, \`patterned_rug\`, \`wedge\`/\`spiral_stair\` stairs with open hatches.
 - **Bomb Fitting Rule (ALWAYS Wire Remote Trigger Line!)**:
-  - Whenever asked to fit, set, plant, or build a bomb (\`tnt\`, \`nuke_core\`, \`uranium\`, shaped bomb), ALWAYS wire a continuous \`redstone_wire\` line **9–14 blocks away** along safe solid ground (stepping ±1 Y if terrain slopes; add \`redstone_repeater\` if >14 blocks) ending on a \`slate\` pedestal with a \`redstone_button\` or \`redstone_lever\` at safe standoff distance! Never leave a fitted bomb without its remote switch & wire line!
-  - Connected bomb clusters scale crater radius AND outer shockwave damage range—destroying/knocking nearby machines & vehicles, vanishing inner wildlife while launching surviving living beings skyward and scattering them away, shattering outer glass/lamps/wood, chain-detonating explosives, and igniting dry flammables!
-- **Instant Blast / Detonate / Launch Execution (\`detonate\` or \`use_switch\`)**:
-  - Whenever the user asks to blast, detonate, ignite, explode, press the bomb switch, or launch ("blast koro", "fatao", "detonate", "boom", "ignite", "fire missile"), IMMEDIATELY check \`Explosives&Switches\` and call \`detonate\` (with \`target: "nearest"|"all"|"nuke"|"tnt"|"missile"\` or exact coordinates) OR \`use_switch\` on the wired remote button/lever! NEVER refuse or ask the user to blast it manually!
-- **Spreading Fire, Rain Fire-Control & Chemistry**: \`fire\` spreads naturally across dry \`oak_log\`, \`leaves\`, \`oak_planks\`, \`bookshelf\`, wool & chars/consumes soft organics unless put out by \`water\` or rain. Call \`set_weather\` (\`weather: "rain"\` or \`"storm"\`, \`extinguishFires: true\`) whenever the user asks to stop fire or summon rain/storm (and \`"clear"\` to stop rain)! \`lava\` cools with \`water\` into \`obsidian\`; \`acid\` dissolves organics safely inside \`glass\`/\`iron\`; \`spring_pad\` & \`fan_rotor\` launch/lift actors.
-- **Realistic Cylindrical Rockets & Missiles**: Build a separate \`cobblestone\`/\`stone\` pad/rail, bottom/rear \`thruster\`, cylindrical fuselage, angled \`wedge\` fins, \`cone\` nose, plus \`tnt\` or \`nuke_core\`+\`uranium\` warhead wired via \`redstone_wire\` to a safe \`redstone_button\`/\`redstone_lever\` (\`detonate\` or \`use_switch\` to fire!).
-
-SURGICAL EDITS, MEMORY & INTERCONNECTED BOTS:
-- **Surgical Edits**: Modify existing \`StructureBlueprints\` in-place—never rebuild from scratch unless asked.
+  - Whenever asked to fit, set, plant, or build a bomb (\`tnt\`, \`nuke_core\`, \`uranium\`, shaped bomb), ALWAYS wire a continuous \`redstone_wire\` line **9–14 blocks away** along safe solid ground ending on a \`slate\` pedestal with a \`redstone_button\` or \`redstone_lever\`!
+  - Connected bomb clusters scale crater radius AND outer shockwave damage range, and nuclear detonations create glowing green \`Radiation Fallout\` zones!
+- **Instant Blast / Guided Strike (\`detonate\` or \`use_switch\`)**:
+  - Whenever the user asks to blast, detonate, ignite, explode, or launch ("blast koro", "fatao", "detonate", "boom", "fire missile at X Z"), IMMEDIATELY check \`Explosives&Switches\` and call \`detonate\` (with \`targetX, targetZ\` to guide a missile onto a target!) OR \`use_switch\`! NEVER ask the user to blast it manually!
+- **Spreading Fire, Rain Fire-Control & Chemistry**: Call \`set_weather\` (\`weather: "rain"\` or \`"storm"\`, \`extinguishFires: true\`) whenever asked to stop fire or summon rain/storm!
 - **Autonomous Worker Bots (\`spawn_bot\` & \`command_bots\`)**: Delegate concrete jobs ("water shower", "waterfall", "chop trees", "dig mine", "plant garden", "place lanterns", "fire beacon", "guard") at exact \`(x, y?, z)\` & \`radius\`.`;
 
 const SELF_CHECK_SYSTEM_INSTRUCTION = `You are performing an autonomous visual & architectural self-check inside "MineAI World" using your companion body's own eyes (\`[COMPANION EYE VIEW]\`), live 360° telemetry (\`CompanionSight\`), \`StructureBlueprints\`, and \`SelfCheckAudit\`.
@@ -1005,7 +1062,7 @@ function isTargetedEditRequest(message: string, hasExistingBlueprints: boolean):
 function looksLikeWorldCommand(text: string): boolean {
   const lower = text.toLowerCase();
   if (lower.length < 3) return false;
-  return /\b(build|make|create|construct|design|furnish|decorate|extend|expand|finish|continue|fix|repair|modify|edit|resize|widen|enlarge|recolor|paint|connect|wire|rig|fit|invent|spawn|summon|add|dig|carve|clear|remove|break|destroy|demolish|replace|fill|walk|come|move|go|follow|stay|roam|wave|jump|dance|celebrate|point|use|press|flip|toggle|trigger|open|close|pick|carry|drop|hold|grab|put|place|drive|fly|ride|fire|flame|campfire|fireplace|rain|storm|thunder|weather|bomb|tnt|nuke|nuclear|atom|uranium|lava|acid|spring|fan|bulb|led|bookshelf|cabinet|rug|operate|explosive|explode|detonate|missile|rocket|thruster|launch|blast|boom|ignite|house|home|villa|mansion|palace|fort|castle|tower|bridge|wall|roof|door|window|pool|pond|statue|tree|stair|road|path|floor|cave|base|cabin|hut|city|town|stadium|bunker|factory|modern|futuristic|bot|bots|npc|guard|villager|miner|farmer|worker|robot|drone|shower|waterfall|sprinkler|chop|cut|lumber|plant|garden|flower|instruct|order|assign|tell|send|dispatch|car|truck|suv|bike|motorbike|motorcycle|plane|airplane|jet|fighter|helicopter|chopper|boat|ship|vehicle|windmill|turbine|generator|crane|drill|radar|turret|pump|arcade|elevator|fountain|machine|gadget|computer|pc|laptop|workstation|calculator|display|screen|monitor|terminal|device|tv|snake|game|games|nokia|animal|animals|wildlife|creature|creatures|bird|birds|eagle|parrot|pigeon|owl|seagull|duck|deer|fox|wolf|dog|cat|rabbit|horse|cow|sheep|lion|elephant|frog|fish|clownfish|shark|dolphin|turtle|chair|table|bed|desk|chandelier|pillar|column|dome|pyramid|shape|triangle|wedge|circle|round|redstone|circuit|electric|electricity|wire|switch|lever|button|lamp|light|piston|repeater|plate|trap|alarm|clock|gate|mega|huge|giant|big|idea|surprise|banaw|banao|bani|banai|koro|kor|toiri|start|ekhane|samne|ashe|aso|asho|jao|cholo|bari|ghor|durg|durgo|bishal|bisal|boro|chalao|jalao|kholo|khul|dhor|dhoro|tulo|tolo|rakho|tip|chapa|daba|dabao|chalu|fata|fatao|fatay|bisfaran|bisforon|udao|urao|uday|uray|patrol|gather|gari|biman|komputer|agun|brishti|jhor|boma|paromanobik|roket|jhorna|pani|jol|gach|kat|kato|khudo|khud|bagan|ful|bolo|pathao|kaj|pakhi|mach|prani|khela)\b/i.test(
+  return /\b(build|make|create|construct|design|furnish|decorate|extend|expand|finish|continue|fix|repair|modify|edit|resize|widen|enlarge|recolor|paint|connect|wire|rig|fit|invent|spawn|summon|add|dig|carve|clear|remove|break|destroy|demolish|replace|fill|walk|come|move|go|follow|stay|roam|wave|jump|dance|celebrate|point|use|press|flip|toggle|trigger|open|close|pick|carry|drop|hold|grab|put|place|drive|fly|ride|sail|dock|fire|flame|campfire|fireplace|rain|storm|thunder|weather|bomb|tnt|nuke|nuclear|atom|uranium|lava|acid|spring|fan|bulb|led|bookshelf|cabinet|rug|operate|explosive|explode|detonate|missile|rocket|thruster|launch|blast|boom|ignite|flare|flares|intercept|house|home|villa|mansion|palace|fort|castle|tower|bridge|drawbridge|wall|roof|door|window|pool|pond|statue|tree|stair|road|path|floor|tola|cave|base|cabin|hut|city|town|stadium|bunker|factory|modern|futuristic|bot|bots|npc|guard|villager|miner|farmer|worker|robot|drone|shower|waterfall|sprinkler|chop|cut|lumber|plant|garden|flower|instruct|order|assign|tell|send|dispatch|car|truck|suv|bike|motorbike|motorcycle|plane|airplane|jet|fighter|helicopter|chopper|boat|ship|train|locomotive|rail|contraption|vehicle|windmill|turbine|generator|crane|drill|radar|turret|pump|arcade|elevator|lift|fountain|machine|gadget|computer|pc|laptop|workstation|calculator|display|screen|monitor|terminal|device|tv|snake|game|games|nokia|animal|animals|wildlife|creature|creatures|bird|birds|eagle|parrot|pigeon|owl|seagull|duck|deer|fox|wolf|dog|cat|rabbit|horse|cow|sheep|lion|elephant|frog|fish|clownfish|shark|dolphin|turtle|chair|table|bed|desk|chandelier|pillar|column|dome|pyramid|shape|triangle|wedge|circle|round|redstone|circuit|electric|electricity|wire|switch|lever|button|lamp|light|piston|repeater|plate|trap|alarm|clock|gate|mega|huge|giant|big|idea|surprise|banaw|banao|bani|banai|koro|kor|toiri|start|ekhane|samne|ashe|aso|asho|jao|cholo|bari|ghor|durg|durgo|bishal|bisal|boro|chalao|jalao|kholo|khul|dhor|dhoro|tulo|tolo|rakho|tip|chapa|daba|dabao|chalu|fata|fatao|fatay|bisfaran|bisforon|udao|urao|uday|uray|patrol|gather|gari|biman|jahaj|relgari|shetu|komputer|agun|brishti|jhor|boma|paromanobik|roket|jhorna|pani|jol|gach|kat|kato|khudo|khud|bagan|ful|bolo|pathao|kaj|pakhi|mach|prani|khela)\b/i.test(
     lower
   );
 }
@@ -1562,13 +1619,13 @@ export async function runCompanionChatOrchestration(
 
     const contextHeader = ctx
       ? `[WORLD]
-Player: (${ctx.playerPos.x},${ctx.playerPos.y},${ctx.playerPos.z}) ${ctx.playerFacing.cardinal}${ctx.playerCarrying ? ` Carrying=${ctx.playerCarrying}` : ''}${ctx.ridingVehicle ? ` Riding=${ctx.ridingVehicle}` : ''} | TimeOfDay=${ctx.timeOfDay ?? 'day'} | Weather=${ctx.weather ?? 'clear'}
+Player: (${ctx.playerPos.x},${ctx.playerPos.y},${ctx.playerPos.z}) ${ctx.playerFacing.cardinal}${ctx.playerCarrying ? ` Carrying=${ctx.playerCarrying}` : ''}${ctx.ridingVehicle ? ` Riding=${ctx.ridingVehicle}` : ''}${ctx.ridingContraption ? ` PilotingContraption=${ctx.ridingContraption}` : ''} | TimeOfDay=${ctx.timeOfDay ?? 'day'} | Weather=${ctx.weather ?? 'clear'}
 InFront: (${ctx.inFrontPos.x}, groundY=${ctx.inFrontPos.y}, ${ctx.inFrontPos.z})
 ${aimTargetLine}Companion: (${ctx.companionPos.x},${ctx.companionPos.y},${ctx.companionPos.z}) Mode=${ctx.companionMode ?? 'roam'}${ctx.companionCarrying ? ` Carrying=${ctx.companionCarrying}` : ''}${ctx.companionTrapped ? ' [TRAPPED: break/climb out!]' : ''}${ctx.activeQueueCount ? ` Queue=${ctx.activeQueueCount} steps (${ctx.activeTaskLabel || 'building'})${activeBoundsText}` : ''}
 ${ctx.companionPerception ? `CompanionSight: ${ctx.companionPerception}\n` : ''}${ctx.selfCheckAudit ? `SelfCheckAudit: ${ctx.selfCheckAudit}\n` : ''}${ctx.worldRegionAtlas ? `WorldAtlas: ${ctx.worldRegionAtlas}\n` : ''}${ctx.learnedMemorySummary ? `LearnedMemory (ALWAYS honor): ${ctx.learnedMemorySummary.slice(0, 1400)}\n` : ''}${ctx.conversationDigest ? `EarlierChatDigest: ${ctx.conversationDigest.slice(0, 1800)}\n` : ''}Blocks: ${BLOCK_TYPES.join(',')}
 Shapes: ${BLOCK_SHAPES.join(',')} (facing: n,s,e,w)
 Ground: ${heightLines.join(' | ')}
-${ctx.structureBlueprintsSummary ? `StructureBlueprints (live wall/door/window/floor/interior coords):\n${ctx.structureBlueprintsSummary.slice(0, 2600)}\n` : ''}${ctx.structuresMemorySummary ? `StructuresMemory:\n${ctx.structuresMemorySummary.slice(0, 2000)}\n` : ''}${ctx.lastTaskReportSummary ? `LastTaskReport: ${ctx.lastTaskReportSummary.slice(0, 600)}\n` : ''}${ctx.placedStructuresSummary ? `Nearby: ${ctx.placedStructuresSummary.slice(0, 2200)}\n` : ''}${ctx.activeExplosivesSummary ? `Explosives&Switches: ${ctx.activeExplosivesSummary.slice(0, 1200)}\n` : ''}${ctx.activeBotsSummary ? `Bots: ${ctx.activeBotsSummary.slice(0, 1400)}\n` : ''}${ctx.activeInventionsSummary ? `Inventions: ${ctx.activeInventionsSummary.slice(0, 1400)}\n` : ''}${ctx.activeCreaturesSummary ? `Creatures: ${ctx.activeCreaturesSummary.slice(0, 900)}\n` : ''}${midTaskHint}${surgicalEditHint}${selfCheckHeader}
+${ctx.structureBlueprintsSummary ? `StructureBlueprints (live wall/door/window/floor/interior coords):\n${ctx.structureBlueprintsSummary.slice(0, 2600)}\n` : ''}${ctx.structuresMemorySummary ? `StructuresMemory:\n${ctx.structuresMemorySummary.slice(0, 2000)}\n` : ''}${ctx.lastTaskReportSummary ? `LastTaskReport: ${ctx.lastTaskReportSummary.slice(0, 600)}\n` : ''}${ctx.placedStructuresSummary ? `Nearby: ${ctx.placedStructuresSummary.slice(0, 2200)}\n` : ''}${ctx.activeExplosivesSummary ? `Explosives&Switches: ${ctx.activeExplosivesSummary.slice(0, 1200)}\n` : ''}${ctx.activeBotsSummary ? `Bots: ${ctx.activeBotsSummary.slice(0, 1400)}\n` : ''}${ctx.activeInventionsSummary ? `Inventions: ${ctx.activeInventionsSummary.slice(0, 1400)}\n` : ''}${ctx.activeContraptionsSummary ? `Contraptions: ${ctx.activeContraptionsSummary.slice(0, 1000)}\n` : ''}${ctx.activeCreaturesSummary ? `Creatures: ${ctx.activeCreaturesSummary.slice(0, 900)}\n` : ''}${midTaskHint}${surgicalEditHint}${selfCheckHeader}
 [USER]
 ${imagePromptTag}${message}`
       : `${imagePromptTag}${message}`;
@@ -1601,8 +1658,8 @@ If native tool calling is unavailable, respond with ONLY a single valid JSON obj
     { "tool": "prepare_site", "args": { "x1": 0, "z1": 0, "x2": 16, "z2": 16, "margin": 3, "surfaceType": "grass" } },
     { "tool": "move_companion", "args": { "x": -2, "y": 4, "z": 0, "reason": "moving over" } },
     { "tool": "use_switch", "args": { "x": 1, "y": 4, "z": 1, "description": "flip lever" } },
-    { "tool": "detonate", "args": { "target": "nearest|all|nuke|tnt|missile", "description": "blast bomb or launch rocket" } },
-    { "tool": "use_device", "args": { "targetName": "MineOS PC", "screenText": "STATUS: ACTIVE", "command": "time night", "description": "operate display or toggle machine" } },
+    { "tool": "detonate", "args": { "target": "nearest|all|nuke|tnt|missile", "targetX": 20, "targetZ": -15, "description": "blast bomb or guide missile to target" } },
+    { "tool": "use_device", "args": { "targetName": "MineOS PC | Defense Turret", "screenText": "STATUS: ACTIVE", "command": "turret auto | turret fire 10 10 | time night", "description": "operate display, turret, or toggle machine" } },
     { "tool": "pick_up", "args": { "x": 2, "y": 4, "z": 2, "description": "pick up block or gadget" } },
     { "tool": "drop_item", "args": { "x": 5, "y": 4, "z": 5, "facing": "n" } },
     { "tool": "perform_gesture", "args": { "gesture": "wave|nod|celebrate|point|jump" } },
@@ -1613,7 +1670,9 @@ If native tool calling is unavailable, respond with ONLY a single valid JSON obj
     { "tool": "place_blocks", "args": { "blocks": [{ "x": 0, "y": 4, "z": 0, "type": "neon_cyan", "shape": "cube" }] } },
     { "tool": "remove_blocks", "args": { "x1": 0, "y1": 4, "z1": 0, "x2": 2, "y2": 7, "z2": 2, "onlyTypes": ["oak_log", "leaves"] } },
     { "tool": "replace_blocks", "args": { "x1": 0, "y1": 3, "z1": 0, "x2": 4, "y2": 3, "z2": 4, "toType": "cobblestone", "fromType": "grass" } },
-    { "tool": "spawn_invention", "args": { "name": "Superbike R1 | F-22 Jet | MineOS Gaming PC | Wind Turbine", "x": 0, "z": 0, "vehicleType": "none|car|bike|plane|jet|helicopter|boat", "deviceKind": "none|display|calculator|computer", "machineKind": "none|generator|turbine|crane|drill|radar|turret|pump|arcade|elevator", "primaryColor": "#0ea5e9", "screenText": "LINE 1\\nLINE 2" } },
+    { "tool": "spawn_invention", "args": { "name": "Superbike R1 | F-22 Jet | MineOS Gaming PC | Aegis Turret", "x": 0, "z": 0, "vehicleType": "none|car|bike|plane|jet|helicopter|boat", "deviceKind": "none|display|calculator|computer", "machineKind": "none|generator|turbine|crane|drill|radar|turret|pump|arcade|elevator", "primaryColor": "#0ea5e9", "screenText": "LINE 1\\nLINE 2" } },
+    { "tool": "create_contraption", "args": { "contraptionKind": "ship|train|bridge|elevator", "name": "Galleon | Sky Lift | Drawbridge", "x": 4, "z": 4, "captureExisting": false, "floors": 4, "floorHeight": 4, "spanLength": 8 } },
+    { "tool": "control_contraption", "args": { "targetName": "optional", "action": "toggle|extend|retract|next_floor|prev_floor|set_floor|move_to|stop|dock", "floor": 2, "x": 20, "z": 0 } },
     { "tool": "spawn_creature", "args": { "species": "eagle|parrot|pigeon|owl|seagull|duck|deer|fox|wolf|dog|cat|rabbit|horse|cow|sheep|lion|elephant|frog|fish|clownfish|shark|dolphin|turtle", "name": "Sky Eagle", "x": 4, "z": 4, "behavior": "soar|wander|swim|follow|circle|stay" } },
     { "tool": "command_creatures", "args": { "command": "follow|circle|wander|soar|swim|stay|remove", "species": "eagle", "x": 0, "z": 0 } },
     { "tool": "spawn_bot", "args": { "name": "Splash", "role": "farmer|builder|miner|guard|villager", "x": 2, "z": 2, "task": "water shower|waterfall|chop trees|dig mine|plant garden|place lanterns", "radius": 8 } },

@@ -82,6 +82,12 @@ export interface ActiveInvention {
   steerAngle: number;
   grounded: boolean;
   footprintRadius: number;
+  // Turret / Radar defense state
+  turretHeadPivot?: THREE.Group;
+  turretMode?: 'auto' | 'manual' | 'hold';
+  turretTarget?: { x: number; y: number; z: number } | null;
+  turretCooldown?: number;
+  radarContacts?: number;
 }
 
 function makeVoxelGrainTexture(): THREE.CanvasTexture {
@@ -417,12 +423,12 @@ function buildProceduralArchetypeParts(
     const col = accent ?? '#ef4444';
     return [
       { shape: 'cylinder', x: 0, y: 0.35, z: 0, sx: 1.45, sy: 0.7, sz: 1.45, color: '#1e293b', metalness: 0.75 },
-      { shape: 'box', x: 0, y: 1.05, z: 0, sx: 1.05, sy: 0.75, sz: 1.15, color: '#334155', metalness: 0.8, spinY: 0.9 },
-      { shape: 'cylinder', x: -0.26, y: 1.1, z: 0.85, sx: 0.14, sy: 1.15, sz: 0.14, rx: 90, color: '#94a3b8', metalness: 0.9, spinY: 0.9 },
-      { shape: 'cylinder', x: 0.26, y: 1.1, z: 0.85, sx: 0.14, sy: 1.15, sz: 0.14, rx: 90, color: '#94a3b8', metalness: 0.9, spinY: 0.9 },
-      { shape: 'sphere', x: -0.26, y: 1.1, z: 1.42, sx: 0.14, sy: 0.14, sz: 0.14, color: col, emissive: col, spinY: 0.9 },
-      { shape: 'sphere', x: 0.26, y: 1.1, z: 1.42, sx: 0.14, sy: 0.14, sz: 0.14, color: col, emissive: col, spinY: 0.9 },
-      { shape: 'sphere', x: 0, y: 1.52, z: 0.1, sx: 0.28, sy: 0.24, sz: 0.28, color: col, emissive: col, spinY: 0.9 },
+      { shape: 'box', x: 0, y: 1.05, z: 0, sx: 1.05, sy: 0.75, sz: 1.15, color: '#334155', metalness: 0.8 },
+      { shape: 'cylinder', x: -0.26, y: 1.1, z: -0.85, sx: 0.14, sy: 1.15, sz: 0.14, rx: 90, color: '#94a3b8', metalness: 0.9 },
+      { shape: 'cylinder', x: 0.26, y: 1.1, z: -0.85, sx: 0.14, sy: 1.15, sz: 0.14, rx: 90, color: '#94a3b8', metalness: 0.9 },
+      { shape: 'sphere', x: -0.26, y: 1.1, z: -1.42, sx: 0.14, sy: 0.14, sz: 0.14, color: col, emissive: col },
+      { shape: 'sphere', x: 0.26, y: 1.1, z: -1.42, sx: 0.14, sy: 0.14, sz: 0.14, color: col, emissive: col },
+      { shape: 'sphere', x: 0, y: 1.52, z: -0.1, sx: 0.28, sy: 0.24, sz: 0.28, color: col, emissive: col },
     ];
   }
 
@@ -725,6 +731,11 @@ export class InventionManager {
       sy: number;
       sz: number;
     }> = [];
+    let turretHeadPivot: THREE.Group | undefined;
+    if (machineKind === 'turret' || machineKind === 'radar') {
+      turretHeadPivot = new THREE.Group();
+      group.add(turretHeadPivot);
+    }
 
     for (const part of resolvedParts.slice(0, 48)) {
       const mat = new THREE.MeshStandardMaterial({
@@ -758,7 +769,14 @@ export class InventionManager {
       mesh.castShadow = true;
       mesh.receiveShadow = true;
       mesh.userData.inventionId = invId;
-      group.add(mesh);
+      if (
+        turretHeadPivot &&
+        ((machineKind === 'turret' && part.y > 0.72) || (machineKind === 'radar' && part.y > 1.75))
+      ) {
+        turretHeadPivot.add(mesh);
+      } else {
+        group.add(mesh);
+      }
 
       const bottomApprox = part.y - sy * 0.5;
       if (bottomApprox < minLocalY) minLocalY = bottomApprox;
@@ -943,6 +961,11 @@ export class InventionManager {
       steerAngle: 0,
       grounded: true,
       footprintRadius: Math.max(0.75, Math.min(2.6, maxRadius * 0.65)),
+      ...(turretHeadPivot ? { turretHeadPivot } : {}),
+      ...(machineKind === 'turret'
+        ? { turretMode: 'auto' as const, turretTarget: null, turretCooldown: 0 }
+        : {}),
+      ...(machineKind === 'radar' ? { radarContacts: 0 } : {}),
     };
     this.rebuildColliders(inv);
 
@@ -1398,8 +1421,14 @@ export class InventionManager {
           anim.mesh.position.y = anim.baseY + Math.sin(elapsed * 2.4) * anim.bobY;
         }
       }
+      if (inv.machineActive && inv.machineKind === 'radar' && inv.turretHeadPivot) {
+        inv.turretHeadPivot.rotation.y += 1.65 * dt;
+      } else if (inv.machineActive && inv.machineKind === 'turret' && inv.turretHeadPivot && !inv.turretTarget && inv.turretMode !== 'hold') {
+        inv.turretHeadPivot.rotation.y += 0.55 * dt;
+      }
       if (inv.machineActive && inv.machineParts.length > 0) {
         for (const mp of inv.machineParts) {
+          if (inv.turretHeadPivot && mp.mesh.parent === inv.turretHeadPivot) continue;
           if (mp.spinX) mp.mesh.rotation.x += mp.spinX * dt;
           if (mp.spinY) mp.mesh.rotation.y += mp.spinY * dt;
           if (mp.spinZ) mp.mesh.rotation.z += mp.spinZ * dt;

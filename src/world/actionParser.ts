@@ -12,6 +12,8 @@ import {
   type BotRole,
   type CompanionAction,
   type CompanionBehaviorMode,
+  type ContraptionControlAction,
+  type ContraptionKind,
   type CreatureBehavior,
   type CreatureSpecies,
   type GeometricShape,
@@ -602,6 +604,110 @@ export function parseFunctionCallToActions(
       };
     }
 
+    case 'create_contraption':
+    case 'build_contraption':
+    case 'assemble_contraption':
+    case 'make_ship':
+    case 'make_train':
+    case 'make_elevator':
+    case 'make_bridge': {
+      const rawKind =
+        typeof args.contraptionKind === 'string'
+          ? args.contraptionKind.toLowerCase()
+          : typeof args.type === 'string'
+          ? args.type.toLowerCase()
+          : name.replace('make_', '');
+      let contraptionKind: ContraptionKind = 'ship';
+      if (/train|locomotive|rail|relgari/.test(rawKind)) contraptionKind = 'train';
+      else if (/bridge|drawbridge|shetu|gate/.test(rawKind)) contraptionKind = 'bridge';
+      else if (/elev|lift/.test(rawKind)) contraptionKind = 'elevator';
+      else contraptionKind = 'ship';
+      const defaultNames: Record<ContraptionKind, string> = {
+        ship: 'Galleon',
+        train: 'Express Train',
+        bridge: 'Drawbridge',
+        elevator: 'Sky Lift',
+      };
+      const cName =
+        typeof args.name === 'string' && args.name.trim()
+          ? args.name.trim().slice(0, 32)
+          : defaultNames[contraptionKind];
+      const x = clampInt(args.x, WORLD_MIN_XZ + 4, WORLD_MAX_XZ - 4, 0);
+      const y =
+        args.y !== undefined ? clampInt(args.y, 1, WORLD_MAX_Y - 2, WORLD_BASE_SURFACE_Y) : undefined;
+      const z = clampInt(args.z, WORLD_MIN_XZ + 4, WORLD_MAX_XZ - 4, 0);
+      const captureExisting = args.captureExisting !== undefined ? Boolean(args.captureExisting) : undefined;
+      const floors = args.floors !== undefined ? clampInt(args.floors, 2, 8, 4) : undefined;
+      const rawLength = args.length ?? args.spanLength;
+      const length = rawLength !== undefined ? clampInt(rawLength, 4, 18, 9) : undefined;
+      return {
+        actions: [
+          {
+            kind: 'create_contraption',
+            contraptionKind,
+            name: cName,
+            x,
+            y,
+            z,
+            captureExisting,
+            floors,
+            length,
+          },
+        ],
+        summary: `Assembled ${contraptionKind} contraption "${cName}" at (${x}, ${z})`,
+      };
+    }
+
+    case 'control_contraption':
+    case 'use_contraption':
+    case 'operate_contraption':
+    case 'move_elevator':
+    case 'move_bridge':
+    case 'sail_ship':
+    case 'drive_train': {
+      const targetName =
+        typeof args.targetName === 'string' && args.targetName.trim()
+          ? args.targetName.trim().slice(0, 36)
+          : undefined;
+      const rawAct =
+        typeof args.action === 'string'
+          ? args.action.toLowerCase().trim()
+          : name === 'move_elevator'
+          ? 'next_floor'
+          : name === 'sail_ship' || name === 'drive_train'
+          ? 'move_to'
+          : 'toggle';
+      const validActs: ContraptionControlAction[] = [
+        'toggle',
+        'extend',
+        'retract',
+        'next_floor',
+        'prev_floor',
+        'set_floor',
+        'move_to',
+        'stop',
+        'dock',
+      ];
+      let action: ContraptionControlAction = validActs.includes(rawAct as ContraptionControlAction)
+        ? (rawAct as ContraptionControlAction)
+        : 'toggle';
+      if (rawAct === 'open' || rawAct === 'lower') action = 'extend';
+      else if (rawAct === 'close' || rawAct === 'raise') action = 'retract';
+      else if (rawAct === 'up') action = 'next_floor';
+      else if (rawAct === 'down') action = 'prev_floor';
+      else if (args.floor !== undefined && action === 'toggle') action = 'set_floor';
+      else if (args.x !== undefined && args.z !== undefined && action === 'toggle') action = 'move_to';
+      const floor = args.floor !== undefined ? clampInt(args.floor, 1, 12, 1) : undefined;
+      const x =
+        args.x !== undefined ? clampInt(args.x, WORLD_MIN_XZ, WORLD_MAX_XZ, 0) : undefined;
+      const z =
+        args.z !== undefined ? clampInt(args.z, WORLD_MIN_XZ, WORLD_MAX_XZ, 0) : undefined;
+      return {
+        actions: [{ kind: 'control_contraption', targetName, action, floor, x, z }],
+        summary: `Controlled contraption${targetName ? ` "${targetName}"` : ''}: ${action}${floor ? ` F${floor}` : ''}`,
+      };
+    }
+
     case 'spawn_creature': {
       const species = sanitizeCreatureSpecies(args.species ?? args.name);
       const nameStr =
@@ -838,10 +944,22 @@ export function parseFunctionCallToActions(
       const y = args.y !== undefined ? clampInt(args.y, 1, WORLD_MAX_Y, WORLD_BASE_SURFACE_Y + 1) : undefined;
       const z =
         args.z !== undefined ? clampInt(args.z, WORLD_MIN_XZ, WORLD_MAX_XZ, 0) : undefined;
+      const targetX =
+        args.targetX !== undefined
+          ? clampInt(args.targetX, WORLD_MIN_XZ, WORLD_MAX_XZ, 0)
+          : undefined;
+      const targetY =
+        args.targetY !== undefined
+          ? clampInt(args.targetY, 1, WORLD_MAX_Y, WORLD_BASE_SURFACE_Y + 1)
+          : undefined;
+      const targetZ =
+        args.targetZ !== undefined
+          ? clampInt(args.targetZ, WORLD_MIN_XZ, WORLD_MAX_XZ, 0)
+          : undefined;
       const description = typeof args.description === 'string' ? args.description : undefined;
       return {
-        actions: [{ kind: 'detonate', target, x, y, z, description }],
-        summary: `Triggered detonation (${target}${x !== undefined && z !== undefined ? ` @ ${x},${z}` : ''})`,
+        actions: [{ kind: 'detonate', target, x, y, z, targetX, targetY, targetZ, description }],
+        summary: `Triggered detonation (${target}${x !== undefined && z !== undefined ? ` @ ${x},${z}` : ''}${targetX !== undefined && targetZ !== undefined ? ` -> ${targetX},${targetZ}` : ''})`,
       };
     }
 
