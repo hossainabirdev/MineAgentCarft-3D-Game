@@ -357,6 +357,12 @@ export class VoxelGameEngine {
   private companionEyeCanvas: HTMLCanvasElement | null = null;
   private companionEyeBuffer: Uint8Array | null = null;
   private readonly isSoftwareGl: boolean;
+  private readonly isLowPowerGpu: boolean;
+  private basePixelRatio = 1;
+  private currentPixelRatio = 1;
+  private avgFrameMs = 16.6;
+  private perfCheckAccum = 0;
+  private resizeObserver: ResizeObserver | null = null;
   private readonly materialSet: BlockMaterialSet;
   public readonly world: VoxelWorld;
   public readonly companion: CompanionActor;
@@ -511,33 +517,73 @@ export class VoxelGameEngine {
     this.container = container;
     this.callbacks = callbacks;
 
-    this.isSoftwareGl = (() => {
+    const gpuInfo = (() => {
       try {
-        const probe = document.createElement('canvas').getContext('webgl2');
-        if (!probe) return true;
+        const probeCanvas = document.createElement('canvas');
+        const probe =
+          probeCanvas.getContext('webgl2') || probeCanvas.getContext('webgl');
+        if (!probe) return { software: true, lowPower: true };
         const ext = probe.getExtension('WEBGL_debug_renderer_info');
         const param = ext ? ext.UNMASKED_RENDERER_WEBGL : probe.RENDERER;
-        const gpu = String(probe.getParameter(param));
+        const gpu = String(probe.getParameter(param) ?? '');
         probe.getExtension('WEBGL_lose_context')?.loseContext();
-        return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+        const software = /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+        const lowPower =
+          software ||
+          /Intel\(R\)\s*(?:UHD|HD|Iris)|AMD Radeon\(TM\)\s*Graphics|Vega|Mali|Adreno|Apple\s*GPU/i.test(
+            gpu
+          );
+        return { software, lowPower };
       } catch {
-        return true;
+        return { software: true, lowPower: true };
       }
     })();
+    this.isSoftwareGl = gpuInfo.software;
+    this.isLowPowerGpu = gpuInfo.lowPower;
 
     const width = Math.max(1, container.clientWidth);
     const height = Math.max(1, container.clientHeight);
 
-    this.renderer = new THREE.WebGLRenderer({
-      antialias: !this.isSoftwareGl,
-      powerPreference: 'high-performance',
-    });
+    const createSafeRenderer = (): THREE.WebGLRenderer => {
+      const attempts: THREE.WebGLRendererParameters[] = [
+        {
+          antialias: !this.isSoftwareGl && !this.isLowPowerGpu,
+          powerPreference: this.isLowPowerGpu ? 'default' : 'high-performance',
+        },
+        {
+          antialias: false,
+          powerPreference: 'default',
+        },
+        {
+          antialias: false,
+          failIfMajorPerformanceCaveat: false,
+        },
+      ];
+      let lastErr: unknown = null;
+      for (const opts of attempts) {
+        try {
+          return new THREE.WebGLRenderer(opts);
+        } catch (err) {
+          lastErr = err;
+        }
+      }
+      throw lastErr instanceof Error
+        ? lastErr
+        : new Error('WebGL could not be initialized on this display.');
+    };
+
+    this.renderer = createSafeRenderer();
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
-    this.renderer.setPixelRatio(
-      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 1.5)
-    );
+    const rawDpr = window.devicePixelRatio || 1;
+    this.basePixelRatio = this.isSoftwareGl
+      ? 1
+      : this.isLowPowerGpu
+        ? Math.min(rawDpr, 1.0)
+        : Math.min(rawDpr, 1.25);
+    this.currentPixelRatio = this.basePixelRatio;
+    this.renderer.setPixelRatio(this.currentPixelRatio);
     this.renderer.setSize(width, height);
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -562,11 +608,15 @@ export class VoxelGameEngine {
       format: THREE.RGBAFormat,
     });
 
-    const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
-    const roomEnv = new RoomEnvironment();
-    this.scene.environment = pmremGenerator.fromScene(roomEnv, 0.04).texture;
-    roomEnv.dispose();
-    pmremGenerator.dispose();
+    try {
+      const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
+      const roomEnv = new RoomEnvironment();
+      this.scene.environment = pmremGenerator.fromScene(roomEnv, 0.04).texture;
+      roomEnv.dispose();
+      pmremGenerator.dispose();
+    } catch {
+      // Non-fatal fallback if PMREM texture generation is unsupported on driver
+    }
 
     // Lighting rig
     this.hemiLight = new THREE.HemisphereLight('#d6f0ff', '#544634', 0.85);
@@ -577,8 +627,9 @@ export class VoxelGameEngine {
     this.sunLight.target.position.set(0, WORLD_BASE_SURFACE_Y, 0);
     this.scene.add(this.sunLight.target);
     this.sunLight.castShadow = !this.isSoftwareGl;
-    this.sunLight.shadow.mapSize.width = this.isSoftwareGl ? 1024 : 2048;
-    this.sunLight.shadow.mapSize.height = this.isSoftwareGl ? 1024 : 2048;
+    const shadowRes = this.isSoftwareGl || this.isLowPowerGpu ? 1024 : 1536;
+    this.sunLight.shadow.mapSize.width = shadowRes;
+    this.sunLight.shadow.mapSize.height = shadowRes;
     this.sunLight.shadow.camera.near = 2;
     this.sunLight.shadow.camera.far = 280;
     const d = 88;
@@ -603,8 +654,8 @@ export class VoxelGameEngine {
     this.blastLight = new THREE.PointLight('#ff9800', 0, 56, 1.35);
     this.scene.add(this.blastLight);
 
-    // Pre-allocated pool of 6 dynamic PointLights for emissive bulbs, lanterns, fires, & radiation zones
-    const poolCount = this.isSoftwareGl ? 3 : 6;
+    // Pre-allocated pool of dynamic PointLights for emissive bulbs, lanterns, fires, & radiation zones
+    const poolCount = this.isSoftwareGl || this.isLowPowerGpu ? 3 : 5;
     for (let i = 0; i < poolCount; i++) {
       const pl = new THREE.PointLight('#ffd28a', 0, 15, 1.6);
       this.scene.add(pl);
@@ -707,7 +758,7 @@ export class VoxelGameEngine {
     horizonMat.customProgramCacheKey = () => 'horizon_water_waves_v1';
     this.horizonMesh = new THREE.Mesh(horizonGeo, horizonMat);
     this.horizonMesh.position.y = WORLD_WATER_Y - 0.05;
-    this.horizonMesh.receiveShadow = true;
+    this.horizonMesh.receiveShadow = false;
     this.scene.add(this.horizonMesh);
 
     this.inventions = new InventionManager(this.scene);
@@ -1070,11 +1121,11 @@ export class VoxelGameEngine {
     this.placeGhostBox.visible = false;
     this.scene.add(this.placeGhostBox);
 
-    if (!this.isSoftwareGl) {
-      this.renderer.compile(this.scene, this.camera);
-    }
-
     this.bindEvents();
+    if (typeof ResizeObserver !== 'undefined') {
+      this.resizeObserver = new ResizeObserver(() => this.onResize());
+      this.resizeObserver.observe(container);
+    }
     this.initBackgroundWorker();
     this.syncCamera(0.016, false);
     this.tick();
@@ -1857,11 +1908,11 @@ export class VoxelGameEngine {
   private updateDynamicLights(dt: number) {
     if (this.dynamicLights.length === 0) return;
     this.dynamicLightScanAccum += dt;
-    if (this.dynamicLightScanAccum >= 0.22) {
+    if (this.dynamicLightScanAccum >= 0.28) {
       this.dynamicLightScanAccum = 0;
-      const px = Math.round(this.playerPos.x);
-      const py = Math.round(this.playerPos.y);
-      const pz = Math.round(this.playerPos.z);
+      const px = this.playerPos.x;
+      const py = this.playerPos.y;
+      const pz = this.playerPos.z;
 
       const candidates: Array<{
         x: number;
@@ -1873,88 +1924,82 @@ export class VoxelGameEngine {
         distSq: number;
       }> = [];
 
-      const rx = 15;
-      const ry = 8;
-      for (let x = px - rx; x <= px + rx; x += 2) {
-        if (x < WORLD_MIN_XZ || x > WORLD_MAX_XZ) continue;
-        for (let z = pz - rx; z <= pz + rx; z += 2) {
-          if (z < WORLD_MIN_XZ || z > WORLD_MAX_XZ) continue;
-          for (let y = Math.max(1, py - ry); y <= Math.min(WORLD_MAX_Y, py + ry); y++) {
-            const b = this.world.getBlock(x, y, z);
-            if (!b) continue;
-            let color = '';
-            let intensity = 0;
-            let distance = 14;
-            switch (b.type) {
-              case 'ceiling_bulb':
-                color = '#fff3c4';
-                intensity = this.timeOfDay === 'night' ? 8.5 : 4.2;
-                distance = 16;
-                break;
-              case 'led_panel':
-                color = '#e0f2fe';
-                intensity = this.timeOfDay === 'night' ? 7.8 : 3.8;
-                distance = 15;
-                break;
-              case 'redstone_lamp':
-                if (b.powered) {
-                  color = '#fde047';
-                  intensity = 8.2;
-                  distance = 16;
-                }
-                break;
-              case 'lantern':
-                color = '#ffb74d';
-                intensity = this.timeOfDay === 'night' ? 7.2 : 3.4;
-                distance = 14;
-                break;
-              case 'glowstone':
-                color = '#fef08a';
-                intensity = 6.5;
-                distance = 14;
-                break;
-              case 'neon_cyan':
-                color = '#22d3ee';
-                intensity = this.timeOfDay === 'night' ? 7.2 : 3.2;
-                distance = 13;
-                break;
-              case 'neon_magenta':
-                color = '#e879f9';
-                intensity = this.timeOfDay === 'night' ? 7.2 : 3.2;
-                distance = 13;
-                break;
-              case 'fire':
-                color = '#fb923c';
-                intensity = 6.2;
-                distance = 12;
-                break;
-              case 'lava':
-                color = '#f97316';
-                intensity = 6.8;
-                distance = 13;
-                break;
-              case 'uranium':
-              case 'nuke_core':
-                color = '#a3e635';
-                intensity = 6.4;
-                distance = 13;
-                break;
+      const maxDistSq = 22 * 22;
+      for (const b of this.world.getLightSourceEntries()) {
+        const dx = b.x - px;
+        const dy = b.y - py;
+        const dz = b.z - pz;
+        const distSq = dx * dx + dy * dy + dz * dz;
+        if (distSq > maxDistSq) continue;
+
+        let color = '';
+        let intensity = 0;
+        let distance = 14;
+        switch (b.type) {
+          case 'ceiling_bulb':
+            color = '#fff3c4';
+            intensity = this.timeOfDay === 'night' ? 8.5 : 4.2;
+            distance = 16;
+            break;
+          case 'led_panel':
+            color = '#e0f2fe';
+            intensity = this.timeOfDay === 'night' ? 7.8 : 3.8;
+            distance = 15;
+            break;
+          case 'redstone_lamp':
+            if (b.powered) {
+              color = '#fde047';
+              intensity = 8.2;
+              distance = 16;
             }
-            if (intensity <= 0) continue;
-            const dx = x - this.playerPos.x;
-            const dy = y - this.playerPos.y;
-            const dz = z - this.playerPos.z;
-            candidates.push({
-              x,
-              y: y + 0.2,
-              z,
-              color,
-              intensity,
-              distance,
-              distSq: dx * dx + dy * dy + dz * dz,
-            });
-          }
+            break;
+          case 'lantern':
+            color = '#ffb74d';
+            intensity = this.timeOfDay === 'night' ? 7.2 : 3.4;
+            distance = 14;
+            break;
+          case 'glowstone':
+            color = '#fef08a';
+            intensity = 6.5;
+            distance = 14;
+            break;
+          case 'neon_cyan':
+            color = '#22d3ee';
+            intensity = this.timeOfDay === 'night' ? 7.2 : 3.2;
+            distance = 13;
+            break;
+          case 'neon_magenta':
+            color = '#e879f9';
+            intensity = this.timeOfDay === 'night' ? 7.2 : 3.2;
+            distance = 13;
+            break;
+          case 'fire':
+            color = '#fb923c';
+            intensity = 6.2;
+            distance = 12;
+            break;
+          case 'lava':
+            color = '#f97316';
+            intensity = 6.8;
+            distance = 13;
+            break;
+          case 'uranium':
+          case 'nuke_core':
+            color = '#a3e635';
+            intensity = 6.4;
+            distance = 13;
+            break;
         }
+        if (intensity <= 0) continue;
+        candidates.push({
+          x: b.x,
+          y: b.y + 0.2,
+          z: b.z,
+          color,
+          intensity,
+          distance,
+          distSq,
+        });
       }
 
       for (const rz of this.activeRadiationZones) {
@@ -6081,8 +6126,9 @@ export class VoxelGameEngine {
   };
 
   private onResize = () => {
-    const w = Math.max(1, this.container.clientWidth);
-    const h = Math.max(1, this.container.clientHeight);
+    const w = this.container.clientWidth;
+    const h = this.container.clientHeight;
+    if (w <= 0 || h <= 0) return;
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
@@ -7508,9 +7554,34 @@ export class VoxelGameEngine {
     const dt = Math.min(delta, 0.05);
     this.totalSimElapsed += dt;
 
-    this.stepSimulation(dt, this.totalSimElapsed, !document.hidden);
+    if (!document.hidden && delta > 0 && delta < 0.25) {
+      this.avgFrameMs = this.avgFrameMs * 0.9 + delta * 1000 * 0.1;
+      this.perfCheckAccum += dt;
+      if (this.perfCheckAccum >= 1.8) {
+        this.perfCheckAccum = 0;
+        if (this.avgFrameMs > 34 && this.currentPixelRatio > 0.78) {
+          this.currentPixelRatio = Math.max(0.75, +(this.currentPixelRatio - 0.15).toFixed(2));
+          this.renderer.setPixelRatio(this.currentPixelRatio);
+        } else if (
+          this.avgFrameMs < 15 &&
+          this.currentPixelRatio < this.basePixelRatio - 0.05
+        ) {
+          this.currentPixelRatio = Math.min(
+            this.basePixelRatio,
+            +(this.currentPixelRatio + 0.1).toFixed(2)
+          );
+          this.renderer.setPixelRatio(this.currentPixelRatio);
+        }
+      }
+    }
 
-    if (this.isSoftwareGl) {
+    try {
+      this.stepSimulation(dt, this.totalSimElapsed, !document.hidden);
+    } catch (err) {
+      console.error('Frame step error:', err);
+    }
+
+    if (this.isSoftwareGl && typeof navigator !== 'undefined' && navigator.webdriver) {
       this.afterDraw(this.tick);
     } else {
       this.frameId = requestAnimationFrame(this.tick);
@@ -7521,6 +7592,10 @@ export class VoxelGameEngine {
     this.disposed = true;
     cancelAnimationFrame(this.frameId);
     clearTimeout(this.frameId);
+    if (this.resizeObserver) {
+      this.resizeObserver.disconnect();
+      this.resizeObserver = null;
+    }
     if (this.bgFallbackTimer) {
       window.clearInterval(this.bgFallbackTimer);
       this.bgFallbackTimer = 0;

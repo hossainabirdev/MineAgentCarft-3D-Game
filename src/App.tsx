@@ -602,114 +602,123 @@ export default function App() {
     const container = canvasMountRef.current;
     if (!container) return;
 
-    const engine = new VoxelGameEngine(container, {
-      onCoordsChange: (next) => setCoords(next),
-      onCompanionStatus: (status) => setCompanionStatus(status),
-      onBehaviorModeChange: (mode) => setBehaviorMode(mode),
-      onPointerLockChange: (locked) => setPointerLocked(locked),
-      onFlyModeChange: (flying) => setFlyMode(flying),
-      onCameraModeChange: (mode) => setCameraMode(mode),
-      onBlockSelectChange: (block, shape) => {
-        setSelectedBlock(block);
-        if (shape) setSelectedShape(shape);
-      },
-      onShapeChange: (shape, facing) => {
-        setSelectedShape(shape);
-        setSelectedFacing(facing);
-      },
-      onToolModeChange: (mode) => setToolMode(mode),
-      onTimeOfDayChange: (tod) => setTimeOfDay(tod),
-      onWeatherChange: (wx) => setWeatherMode(wx),
-      onTargetHintChange: (hint) => setTargetHint(hint),
-      onPlayerCarryingChange: (item) => setPlayerCarrying(item),
-      onCompanionCarryingChange: (item) => setCompanionCarrying(item),
-      onOpenDevice: (dev) => setActiveDevice(dev),
-      onVehicleStateChange: (veh) => setActiveVehicle(veh),
-      onContraptionStateChange: (ctr) => setActiveContraption(ctr),
-      onFeedbackToast: (msg) => pushToast(msg),
-      onMidBuildCheckpoint: (info) => {
-        const goalState = activeGoalRef.current;
-        if (!settingsRef.current.autoSelfCheck || !goalState || goalState.midChecked) return;
-        goalState.midChecked = true;
-        void runCompanionSelfCheck('mid_build', info);
-      },
-      onTaskReport: (report) => {
-        if (settingsRef.current.autoReportTasks) {
-          const hasVisibleAction =
-            report.blocksPlaced > 0 ||
-            report.blocksRemoved > 0 ||
-            report.blocksReplaced > 0 ||
-            report.spawned.length > 0 ||
-            report.interactions.length > 0 ||
-            report.status === 'interrupted';
-          if (hasVisibleAction) {
-            const reportMsg: ChatMessage = {
-              id: `report-${report.id}`,
-              role: 'assistant',
-              text: formatTaskReportText(report),
-              model: 'World Report',
-              timestamp: formatNow(),
-            };
-            setMessages((prev) => [...prev, reportMsg]);
-            if (chatMinimizedRef.current) {
-              setUnreadCount((c) => c + 1);
+    let engine: VoxelGameEngine | null = null;
+    try {
+      engine = new VoxelGameEngine(container, {
+        onCoordsChange: (next) => setCoords(next),
+        onCompanionStatus: (status) => setCompanionStatus(status),
+        onBehaviorModeChange: (mode) => setBehaviorMode(mode),
+        onPointerLockChange: (locked) => setPointerLocked(locked),
+        onFlyModeChange: (flying) => setFlyMode(flying),
+        onCameraModeChange: (mode) => setCameraMode(mode),
+        onBlockSelectChange: (block, shape) => {
+          setSelectedBlock(block);
+          if (shape) setSelectedShape(shape);
+        },
+        onShapeChange: (shape, facing) => {
+          setSelectedShape(shape);
+          setSelectedFacing(facing);
+        },
+        onToolModeChange: (mode) => setToolMode(mode),
+        onTimeOfDayChange: (tod) => setTimeOfDay(tod),
+        onWeatherChange: (wx) => setWeatherMode(wx),
+        onTargetHintChange: (hint) => setTargetHint(hint),
+        onPlayerCarryingChange: (item) => setPlayerCarrying(item),
+        onCompanionCarryingChange: (item) => setCompanionCarrying(item),
+        onOpenDevice: (dev) => setActiveDevice(dev),
+        onVehicleStateChange: (veh) => setActiveVehicle(veh),
+        onContraptionStateChange: (ctr) => setActiveContraption(ctr),
+        onFeedbackToast: (msg) => pushToast(msg),
+        onMidBuildCheckpoint: (info) => {
+          const goalState = activeGoalRef.current;
+          if (!settingsRef.current.autoSelfCheck || !goalState || goalState.midChecked) return;
+          goalState.midChecked = true;
+          void runCompanionSelfCheck('mid_build', info);
+        },
+        onTaskReport: (report) => {
+          if (settingsRef.current.autoReportTasks) {
+            const hasVisibleAction =
+              report.blocksPlaced > 0 ||
+              report.blocksRemoved > 0 ||
+              report.blocksReplaced > 0 ||
+              report.spawned.length > 0 ||
+              report.interactions.length > 0 ||
+              report.status === 'interrupted';
+            if (hasVisibleAction) {
+              const reportMsg: ChatMessage = {
+                id: `report-${report.id}`,
+                role: 'assistant',
+                text: formatTaskReportText(report),
+                model: 'World Report',
+                timestamp: formatNow(),
+              };
+              setMessages((prev) => [...prev, reportMsg]);
+              if (chatMinimizedRef.current) {
+                setUnreadCount((c) => c + 1);
+              }
             }
           }
-        }
 
-        const significantWorkDone =
-          report.blocksPlaced >= 6 ||
-          report.blocksRemoved >= 6 ||
-          report.blocksReplaced >= 6 ||
-          report.spawned.length > 0;
-        if (report.status === 'completed' && significantWorkDone && !suppressNextFinalSelfCheckRef.current) {
-          companionVoice.speakTaskFinished('completed', report.label);
-        }
-
-        if (
-          report.status === 'completed' &&
-          settingsRef.current.autoSelfCheck &&
-          (report.blocksPlaced >= 120 || report.blocksRemoved + report.blocksReplaced >= 25)
-        ) {
-          if (suppressNextFinalSelfCheckRef.current) {
-            suppressNextFinalSelfCheckRef.current = false;
-            return;
+          const significantWorkDone =
+            report.blocksPlaced >= 6 ||
+            report.blocksRemoved >= 6 ||
+            report.blocksReplaced >= 6 ||
+            report.spawned.length > 0;
+          if (report.status === 'completed' && significantWorkDone && !suppressNextFinalSelfCheckRef.current) {
+            companionVoice.speakTaskFinished('completed', report.label);
           }
-          const goalState = activeGoalRef.current;
-          if (goalState && !goalState.finalChecked) {
-            goalState.finalChecked = true;
-            void runCompanionSelfCheck('final', {
-              label: report.label,
-              bounds: report.bounds,
-            });
-          }
-        }
-      },
-      onLearnMemory: (fact, category) => {
-        const nextMem = addLearnedFact(fact, category ?? 'preference');
-        setLearnedMemoryCount(nextMem.learnedFacts.length);
-        pushToast(`Learned: ${fact.slice(0, 64)}`);
-      },
-      onWebglError: (msg) => setWebglError(msg),
-    });
 
-    engineRef.current = engine;
-    engine.setCompanionLabelElement(companionLabelRef.current);
-    engine.applySettings(settingsRef.current);
-    companionVoice.syncSettings({
-      enabled: settingsRef.current.voiceEnabled ?? true,
-      volume: settingsRef.current.voiceVolume ?? 0.9,
-      language: settingsRef.current.voiceLanguage ?? 'auto',
-      voiceName: settingsRef.current.voiceName ?? '',
-      soundEnabled: settingsRef.current.soundEnabled,
-    });
-    setPreviews(engine.getBlockPreviews());
+          if (
+            report.status === 'completed' &&
+            settingsRef.current.autoSelfCheck &&
+            (report.blocksPlaced >= 120 || report.blocksRemoved + report.blocksReplaced >= 25)
+          ) {
+            if (suppressNextFinalSelfCheckRef.current) {
+              suppressNextFinalSelfCheckRef.current = false;
+              return;
+            }
+            const goalState = activeGoalRef.current;
+            if (goalState && !goalState.finalChecked) {
+              goalState.finalChecked = true;
+              void runCompanionSelfCheck('final', {
+                label: report.label,
+                bounds: report.bounds,
+              });
+            }
+          }
+        },
+        onLearnMemory: (fact, category) => {
+          const nextMem = addLearnedFact(fact, category ?? 'preference');
+          setLearnedMemoryCount(nextMem.learnedFacts.length);
+          pushToast(`Learned: ${fact.slice(0, 64)}`);
+        },
+        onWebglError: (msg) => setWebglError(msg),
+      });
+
+      engineRef.current = engine;
+      engine.setCompanionLabelElement(companionLabelRef.current);
+      engine.applySettings(settingsRef.current);
+      companionVoice.syncSettings({
+        enabled: settingsRef.current.voiceEnabled ?? true,
+        volume: settingsRef.current.voiceVolume ?? 0.9,
+        language: settingsRef.current.voiceLanguage ?? 'auto',
+        voiceName: settingsRef.current.voiceName ?? '',
+        soundEnabled: settingsRef.current.soundEnabled,
+      });
+      setPreviews(engine.getBlockPreviews());
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Could not start 3D WebGL graphics. Please enable hardware acceleration or reload.';
+      setWebglError(msg);
+    }
 
     return () => {
       companionVoice.stop();
       if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
       if (selfCheckAbortRef.current) selfCheckAbortRef.current.abort();
-      engine.dispose();
+      engine?.dispose();
       engineRef.current = null;
     };
   }, [pushToast, runCompanionSelfCheck]);
@@ -1493,14 +1502,21 @@ export default function App() {
         aria-label="3D Voxel World"
       />
 
-      {/* Fallback if WebGL context drops */}
+      {/* Fallback if WebGL context drops or fails on startup */}
       {webglError && (
-        <div className="absolute inset-0 z-50 flex items-center justify-center bg-slate-950/90 p-6">
-          <div className="max-w-md rounded-xl border border-slate-800 bg-slate-900 p-6 text-center">
+        <div className="absolute inset-0 z-50 flex items-center justify-center bg-slate-950/95 p-6">
+          <div className="max-w-md rounded-2xl border border-slate-800 bg-slate-900 p-6 text-center shadow-2xl">
             <h2 className="font-display text-lg font-bold text-slate-100">
-              Graphics Context Paused
+              3D Graphics Context Paused
             </h2>
             <p className="mt-2 text-sm text-slate-300">{webglError}</p>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="mt-4 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500 cursor-pointer"
+            >
+              Reload 3D Display
+            </button>
           </div>
         </div>
       )}

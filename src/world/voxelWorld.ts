@@ -289,6 +289,7 @@ export class VoxelWorld {
   private readonly undergroundTopY = new Uint8Array(GRID_SPAN_XZ * GRID_SPAN_XZ);
   private readonly carvedUnderground = new Set<number>();
   private readonly redstoneKeys = new Set<number>();
+  private readonly lightSourceKeys = new Set<number>();
   private readonly dirtyBuckets = new Set<string>();
   private readonly materialSet: BlockMaterialSet;
 
@@ -412,6 +413,7 @@ export class VoxelWorld {
       getMaxInstances(type, shape)
     );
     mesh.count = 0;
+    mesh.visible = false;
     const meta = BLOCK_CATALOG[type];
     mesh.castShadow = !meta.transparent;
     mesh.receiveShadow = true;
@@ -446,6 +448,7 @@ export class VoxelWorld {
       : this.materialSet.materials[type];
     const grown = new THREE.InstancedMesh(this.shapeGeos[shape], mat, nextCapacity);
     grown.count = 0;
+    grown.visible = false;
     const meta = BLOCK_CATALOG[type];
     grown.castShadow = !meta.transparent;
     grown.receiveShadow = true;
@@ -575,6 +578,29 @@ export class VoxelWorld {
   public getRedstoneEntries(): VoxelEntry[] {
     const out: VoxelEntry[] = [];
     for (const idx of this.redstoneKeys) {
+      const e = this.blocks.get(idx);
+      if (e) out.push(e);
+    }
+    return out;
+  }
+
+  private static readonly LIGHT_SOURCE_TYPES = new Set<BlockType>([
+    'ceiling_bulb',
+    'led_panel',
+    'redstone_lamp',
+    'lantern',
+    'glowstone',
+    'neon_cyan',
+    'neon_magenta',
+    'fire',
+    'lava',
+    'uranium',
+    'nuke_core',
+  ]);
+
+  public getLightSourceEntries(): VoxelEntry[] {
+    const out: VoxelEntry[] = [];
+    for (const idx of this.lightSourceKeys) {
       const e = this.blocks.get(idx);
       if (e) out.push(e);
     }
@@ -757,6 +783,11 @@ export class VoxelWorld {
     } else {
       this.redstoneKeys.delete(idx);
     }
+    if (VoxelWorld.LIGHT_SOURCE_TYPES.has(type)) {
+      this.lightSourceKeys.add(idx);
+    } else {
+      this.lightSourceKeys.delete(idx);
+    }
     this.ensureMesh(type, shape, defaultPowered);
     const newBucket = this.bucketKey(type, shape, defaultPowered);
     this.getBucketMap(newBucket).set(idx, entry);
@@ -833,6 +864,7 @@ export class VoxelWorld {
       this.modifiedKeys.add(idx);
     }
     this.redstoneKeys.delete(idx);
+    this.lightSourceKeys.delete(idx);
     if (prevOpaque === 1) {
       this.markNeighborBucketsDirty(x, y, z);
     }
@@ -1088,6 +1120,7 @@ export class VoxelWorld {
 
       this.dummyScale.set(1, 1, 1);
       mesh.count = count;
+      mesh.visible = count > 0;
       mesh.instanceMatrix.needsUpdate = true;
       this.instanceToKey.set(bKey, keys);
       if (count > 0) {
@@ -2239,6 +2272,7 @@ export class VoxelWorld {
     this.undergroundTopY.fill(0);
     this.carvedUnderground.clear();
     this.redstoneKeys.clear();
+    this.lightSourceKeys.clear();
     this.modifiedKeys.clear();
     this.floraEntries.length = 0;
     this.undoStack.length = 0;
