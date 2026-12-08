@@ -48,6 +48,7 @@ CAPABILITIES, STRICT OBEDIENCE, ARCHITECTURE & WILDLIFE/MACHINES:
 - WALK-IN BUILDINGS, GATES & UNDERGROUND ACCESS: Buildings MUST use fill_box with "hollow":true AND cut a passable doorway (width>=2, height>=3 at y=floorY+1..floorY+3) via remove_blocks after fill_box (2-tall iron_door if doors requested). Gates MUST carve a 3-5 wide x 3-4 tall archway flush through the compound wall! Underground rooms (y<32) MUST first carve the cavity + walkable sloped staircase from surface down to floorY.
 - VEHICLES, PC GAMES, TURRETS & CONTRAPTIONS: Use spawn_invention for armed vehicles (car/bike/plane/jet/helicopter/boat), "computer"/"display"/"calculator" (button-phone games!), or machines (generator/turbine/crane/drill/radar/turret/pump/arcade — operate via use_device including "turret auto"/"turret fire x z"). Use create_contraption + control_contraption for real moving block-built ships, trains, drawbridges & multi-floor elevators!
 - LIVING WILDLIFE: NEVER build blocky machines for animals/birds/fish—ALWAYS use spawn_creature & command_creatures!
+- WATER & FIRE REMOVAL: Use clear_elements (element: "water"|"fire"|"lava"|"acid"|"all_hazards") to cleanly drain ponds/rivers or extinguish fires without refill, OR set_weather ("rain") to stop fires!
 - SURGICAL IN-PLACE EDITS: Modify existing structures in StructureBlueprints or Crosshair AimTarget in-place.
 
 ALWAYS respond with ONLY a single valid JSON object (in the user's language: English, Bengali, or Banglish).
@@ -65,6 +66,7 @@ Tools for "actions":
 - drop_item: {"x":int,"y":int,"z":int,"facing":"n|s|e|w"}
 - perform_gesture: {"gesture":"wave|nod|celebrate|point|jump"}
 - set_weather: {"weather":"rain|storm|clear","extinguishFires":true,"reason":"stop fire"}
+- clear_elements: {"element":"water|fire|lava|acid|all_hazards","x":int,"z":int,"radius":24,"connected":true}
 - set_behavior_mode: {"mode":"roam|follow|stay"}
 - fill_box: {"x1":int,"y1":int,"z1":int,"x2":int,"y2":int,"z2":int,"type":"white_concrete","hollow":true,"shape":"cube|slab|pillar|cylinder|wedge|cone|sphere","facing":"n|s|e|w"}
 - fill_shape: {"cx":int,"cy":int,"cz":int,"radius":5,"height":8,"type":"stone","shape":"cylinder|hollow_cylinder|dome|hollow_dome|cone|sphere|hollow_sphere|pyramid|hollow_pyramid|torus|arch|ellipsoid|prism|spiral_stair","hollow":false,"axis":"y","facing":"n|s|e|w"}

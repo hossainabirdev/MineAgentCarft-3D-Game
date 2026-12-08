@@ -73,6 +73,9 @@ interface CreatureEntity {
   cruiseAlt: number;
   leapTimer: number;
   leapVy: number;
+  fatalBlastTimer?: number;
+  fatalOnImpact?: boolean;
+  blastAge?: number;
   ambient: boolean;
   rig: CreatureRig;
   geometries: THREE.BufferGeometry[];
@@ -269,6 +272,9 @@ export class CreatureManager {
       cruiseAlt: habitat === 'sky' ? Math.max(opts.y, 18) : opts.y,
       leapTimer: 4 + Math.random() * 7,
       leapVy: 0,
+      fatalBlastTimer: undefined,
+      fatalOnImpact: false,
+      blastAge: 0,
       ambient: Boolean(opts.ambient),
       rig,
       geometries,
@@ -922,10 +928,19 @@ export class CreatureManager {
     world: VoxelWorld,
     playerPos: THREE.Vector3,
     companionPos: THREE.Vector3,
-    env?: CreatureEnvironmentContext
+    env?: CreatureEnvironmentContext,
+    onCreatureVanish?: (
+      x: number,
+      y: number,
+      z: number,
+      color: string,
+      habitat: HabitatKind,
+      trailOnly?: boolean
+    ) => void
   ) {
     const step = Math.min(dt, 0.05);
-    for (const c of this.creatures) {
+    for (let i = this.creatures.length - 1; i >= 0; i--) {
+      const c = this.creatures[i];
       if (c.panicTimer > 0) {
         c.panicTimer = Math.max(0, c.panicTimer - step);
       }
@@ -933,23 +948,23 @@ export class CreatureManager {
       // React to nearby armed bombs/nukes and radioactive fallout zones
       if (env) {
         for (const fuse of env.activeFuses) {
-          const detectR = fuse.isNuclear ? 34 : 20;
+          const detectR = fuse.isNuclear ? 42 : 22;
           const dx = c.position.x - fuse.x;
           const dz = c.position.z - fuse.z;
           const dSq = dx * dx + dz * dz;
           if (dSq < detectR * detectR && dSq > 0.01) {
-            c.panicTimer = Math.max(c.panicTimer, 3.2);
+            c.panicTimer = Math.max(c.panicTimer, fuse.isNuclear ? 5.2 : 3.2);
             c.targetYaw = Math.atan2(dx, dz);
             break;
           }
         }
         for (const rz of env.radiationZones) {
-          const avoidR = rz.radius + 6;
+          const avoidR = rz.radius + 8;
           const dx = c.position.x - rz.x;
           const dz = c.position.z - rz.z;
           const dSq = dx * dx + dz * dz;
           if (dSq < avoidR * avoidR && dSq > 0.01) {
-            c.panicTimer = Math.max(c.panicTimer, 2.6);
+            c.panicTimer = Math.max(c.panicTimer, 3.2);
             c.targetYaw = Math.atan2(dx, dz);
             break;
           }
@@ -961,8 +976,17 @@ export class CreatureManager {
       c.decisionTimer -= step;
 
       // 3D Shockwave ballistic launch & tumble arc
-      const inBlastFlight = c.blastVel.lengthSq() > 0.05;
+      const inBlastFlight = c.blastVel.lengthSq() > 0.05 || c.fatalBlastTimer !== undefined;
+      let impactedDuringBlast = false;
       if (inBlastFlight) {
+        c.blastAge = (c.blastAge ?? 0) + step;
+        if (c.fatalBlastTimer !== undefined) {
+          c.fatalBlastTimer -= step;
+          if (onCreatureVanish && Math.random() < step * 18) {
+            onCreatureVanish(c.position.x, c.position.y + 0.3, c.position.z, c.colorHex, c.habitat, true);
+          }
+        }
+
         c.position.x = THREE.MathUtils.clamp(
           c.position.x + c.blastVel.x * step,
           WORLD_MIN_XZ + 3,
@@ -984,9 +1008,10 @@ export class CreatureManager {
 
         if (c.habitat === 'sky') {
           const groundBelow = world.getSurfaceY(Math.round(c.position.x), Math.round(c.position.z));
-          const minAirY = groundBelow + 2.5;
+          const minAirY = groundBelow + 1.2;
           if (c.position.y <= minAirY) {
             c.position.y = minAirY;
+            impactedDuringBlast = true;
             c.blastVel.y = Math.max(2.5, Math.abs(c.blastVel.y) * 0.35);
           }
           if (c.blastVel.y < -2.0) {
@@ -995,6 +1020,7 @@ export class CreatureManager {
         } else if (c.habitat === 'water') {
           if (c.position.y <= WORLD_WATER_Y - 0.3 && c.blastVel.y <= 0) {
             c.position.y = WORLD_WATER_Y - 0.3;
+            impactedDuringBlast = true;
             c.blastVel.y = 0;
             c.blastVel.x *= 0.45;
             c.blastVel.z *= 0.45;
@@ -1003,6 +1029,7 @@ export class CreatureManager {
           const surfY = world.getSurfaceY(Math.round(c.position.x), Math.round(c.position.z)) + 1.0;
           if (c.position.y <= surfY && c.blastVel.y <= 0) {
             c.position.y = surfY;
+            impactedDuringBlast = true;
             if (c.blastVel.y < -6.5) {
               c.blastVel.y = Math.abs(c.blastVel.y) * 0.28;
               c.blastVel.x *= 0.55;
@@ -1013,6 +1040,19 @@ export class CreatureManager {
               c.blastVel.z *= 0.5;
             }
           }
+        }
+
+        // Fatal blast impact or timer expiration -> die/vanish in a particle puff after visible fling
+        if (
+          c.fatalBlastTimer !== undefined &&
+          (c.fatalBlastTimer <= 0 || (c.fatalOnImpact && (c.blastAge ?? 0) > 0.22 && impactedDuringBlast))
+        ) {
+          if (onCreatureVanish) {
+            onCreatureVanish(c.position.x, c.position.y + 0.35, c.position.z, c.colorHex, c.habitat, false);
+          }
+          const [dead] = this.creatures.splice(i, 1);
+          this.disposeEntity(dead);
+          continue;
         }
 
         if (c.blastVel.lengthSq() < 0.25) {
@@ -1491,13 +1531,18 @@ export class CreatureManager {
     cx: number,
     cy: number,
     cz: number,
-    vanishRadius: number,
-    shockRadius: number
+    vaporizeRadius: number,
+    lethalFlingRadius: number,
+    shockRadius: number,
+    fleeRadius = shockRadius,
+    nuclear = false
   ): CreatureBlastResult {
     const vanished: CreatureBlastResult['vanished'] = [];
     const launched: CreatureBlastResult['launched'] = [];
-    const vanishSq = vanishRadius * vanishRadius;
+    const vaporizeSq = vaporizeRadius * vaporizeRadius;
+    const lethalSq = lethalFlingRadius * lethalFlingRadius;
     const shockSq = shockRadius * shockRadius;
+    const fleeSq = Math.max(shockRadius, fleeRadius) * Math.max(shockRadius, fleeRadius);
 
     for (let i = this.creatures.length - 1; i >= 0; i--) {
       const c = this.creatures[i];
@@ -1505,9 +1550,9 @@ export class CreatureManager {
       const dy = c.position.y - cy;
       const dz = c.position.z - cz;
       const distSq = dx * dx + dy * dy + dz * dz;
-      if (distSq > shockSq) continue;
+      if (distSq > fleeSq) continue;
 
-      if (distSq <= vanishSq) {
+      if (distSq <= vaporizeSq) {
         vanished.push({
           x: c.position.x,
           y: c.position.y,
@@ -1517,13 +1562,53 @@ export class CreatureManager {
         });
         const [dead] = this.creatures.splice(i, 1);
         this.disposeEntity(dead);
-      } else {
-        const dist = Math.sqrt(distSq) || 1;
-        const normX = dx / dist;
-        const normZ = dz / dist;
+        continue;
+      }
+
+      const dist = Math.sqrt(distSq) || 1;
+      const hLen = Math.hypot(dx, dz) || 1;
+      const normX = dx / hLen;
+      const normZ = dz / hLen;
+
+      if (distSq <= lethalSq) {
         const intensity = THREE.MathUtils.clamp(
-          1 - (dist - vanishRadius) / Math.max(1, shockRadius - vanishRadius),
-          0.18,
+          1 - (dist - vaporizeRadius) / Math.max(1, lethalFlingRadius - vaporizeRadius),
+          0.35,
+          1.0
+        );
+        const weightFactor =
+          c.species === 'elephant' || c.species === 'cow' || c.species === 'shark'
+            ? 0.85
+            : c.habitat === 'sky' || c.species === 'rabbit' || c.species === 'frog'
+              ? 1.28
+              : 1.05;
+
+        const horizLaunch = (nuclear ? 19 : 11) + intensity * (nuclear ? 22 : 12);
+        const upLaunch = (nuclear ? 14 : 9) + intensity * (nuclear ? 16 : 9);
+
+        c.blastVel.set(
+          normX * horizLaunch * weightFactor + (Math.random() - 0.5) * 3.5,
+          upLaunch * weightFactor,
+          normZ * horizLaunch * weightFactor + (Math.random() - 0.5) * 3.5
+        );
+        c.tumbleSpin = (Math.random() > 0.5 ? 1 : -1) * (8.5 + intensity * 10.5);
+        c.fatalBlastTimer = (nuclear ? 0.65 : 0.48) + Math.random() * 0.65;
+        c.fatalOnImpact = true;
+        c.blastAge = 0;
+        c.panicTimer = 8;
+        c.targetYaw = Math.atan2(normX, normZ);
+
+        launched.push({
+          x: c.position.x,
+          y: c.position.y,
+          z: c.position.z,
+          color: c.colorHex,
+          habitat: c.habitat,
+        });
+      } else if (distSq <= shockSq) {
+        const intensity = THREE.MathUtils.clamp(
+          1 - (dist - lethalFlingRadius) / Math.max(1, shockRadius - lethalFlingRadius),
+          0.22,
           1.0
         );
         const weightFactor =
@@ -1533,23 +1618,25 @@ export class CreatureManager {
               ? 1.22
               : 1.0;
 
-        const horizLaunch = (6.5 + intensity * 16.5) * weightFactor;
-        const upLaunch = (6.2 + intensity * 13.5) * weightFactor;
+        const horizLaunch = (7.0 + intensity * (nuclear ? 19.0 : 14.5)) * weightFactor;
+        const upLaunch = (6.5 + intensity * (nuclear ? 15.0 : 11.5)) * weightFactor;
 
         c.blastVel.set(
           normX * horizLaunch + (Math.random() - 0.5) * 2.5,
           upLaunch,
           normZ * horizLaunch + (Math.random() - 0.5) * 2.5
         );
-        c.tumbleSpin = (Math.random() > 0.5 ? 1 : -1) * (4.5 + intensity * 7.5);
-        c.panicTimer = 6.0 + Math.random() * 3.5;
+        c.tumbleSpin = (Math.random() > 0.5 ? 1 : -1) * (4.8 + intensity * 7.5);
+        c.fatalBlastTimer = undefined;
+        c.fatalOnImpact = false;
+        c.panicTimer = nuclear ? 11.0 + Math.random() * 5.0 : 6.5 + Math.random() * 3.5;
         c.targetYaw = Math.atan2(normX, normZ);
-        c.decisionTimer = 0.3;
+        c.decisionTimer = 0.25;
 
-        // Shift home slightly outward for ambient wild creatures so they scatter visibly before settling
         if (c.ambient) {
-          c.home.x = THREE.MathUtils.clamp(c.position.x + normX * 26, WORLD_MIN_XZ + 10, WORLD_MAX_XZ - 10);
-          c.home.z = THREE.MathUtils.clamp(c.position.z + normZ * 26, WORLD_MIN_XZ + 10, WORLD_MAX_XZ - 10);
+          const shift = nuclear ? 38 : 26;
+          c.home.x = THREE.MathUtils.clamp(c.position.x + normX * shift, WORLD_MIN_XZ + 10, WORLD_MAX_XZ - 10);
+          c.home.z = THREE.MathUtils.clamp(c.position.z + normZ * shift, WORLD_MIN_XZ + 10, WORLD_MAX_XZ - 10);
         }
 
         launched.push({
@@ -1559,6 +1646,19 @@ export class CreatureManager {
           color: c.colorHex,
           habitat: c.habitat,
         });
+      } else {
+        // Wide-area panic flee: animals farther out bolt rapidly away from the blast
+        c.panicTimer = Math.max(
+          c.panicTimer,
+          nuclear ? 10.0 + Math.random() * 5.0 : 5.5 + Math.random() * 3.0
+        );
+        c.targetYaw = Math.atan2(normX, normZ);
+        c.decisionTimer = 0.2;
+        if (c.ambient) {
+          const shift = nuclear ? 44 : 28;
+          c.home.x = THREE.MathUtils.clamp(c.position.x + normX * shift, WORLD_MIN_XZ + 10, WORLD_MAX_XZ - 10);
+          c.home.z = THREE.MathUtils.clamp(c.position.z + normZ * shift, WORLD_MIN_XZ + 10, WORLD_MAX_XZ - 10);
+        }
       }
     }
 

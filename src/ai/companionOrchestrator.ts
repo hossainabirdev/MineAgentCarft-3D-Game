@@ -318,7 +318,11 @@ const removeBlocksTool: FunctionDeclaration = {
           enum: blockTypeEnum,
         },
         description:
-          'Optional whitelist of block types to remove (e.g. ["oak_log","leaves"] for chopping trees without damaging ground).',
+          'Optional whitelist of block types to remove (e.g. ["oak_log","leaves"] for chopping trees without damaging ground, or ["water","fire"] for atomic box clear).',
+      },
+      instant: {
+        type: Type.BOOLEAN,
+        description: 'Set true to clear fluids/fire instantaneously in 1 step without refill.',
       },
       description: {
         type: Type.STRING,
@@ -839,6 +843,29 @@ const setWeatherTool: FunctionDeclaration = {
   },
 };
 
+const clearElementsTool: FunctionDeclaration = {
+  name: 'clear_elements',
+  description:
+    'Completely drain/remove water (ponds, lakes, rivers, floods), extinguish open fire, or clear lava/acid/all_hazards cleanly in 1 atomic pass with temporary fluid-refill shielding! Prefer this whenever asked to remove water, drain a pond/river/ocean area, or clear fires/hazards.',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      element: {
+        type: Type.STRING,
+        enum: ['water', 'fire', 'lava', 'acid', 'all_hazards'],
+        description: 'Which element to drain/extinguish completely ("all_hazards" clears water, fire, lava, and acid).',
+      },
+      x: { type: Type.INTEGER, description: 'Optional center world X (defaults near companion).' },
+      y: { type: Type.INTEGER, description: 'Optional center world Y.' },
+      z: { type: Type.INTEGER, description: 'Optional center world Z.' },
+      radius: { type: Type.INTEGER, description: 'Horizontal search/clear radius 4..64 (default 20 for fluids, 36 for fire).' },
+      connected: { type: Type.BOOLEAN, description: 'If true (default), flood-fills connected water/fluid bodies completely within reach.' },
+      description: { type: Type.STRING, description: 'Short label of what is being drained/extinguished.' },
+    },
+    required: ['element'],
+  },
+};
+
 const detonateTool: FunctionDeclaration = {
   name: 'detonate',
   description:
@@ -934,6 +961,7 @@ const companionTools = [
       dropItemTool,
       gestureTool,
       setWeatherTool,
+      clearElementsTool,
       setBehaviorModeTool,
     ],
   },
@@ -972,6 +1000,7 @@ const COMPACT_TOOL_DESC: Record<string, string> = {
   drop_item: 'Carry held block/invention to (x,y,z) and place it down.',
   perform_gesture: 'Perform gesture: wave/nod/celebrate/point/jump.',
   set_weather: 'Change world weather ("rain"|"storm"|"clear") immediately—call with "rain" to extinguish spreading fires!',
+  clear_elements: 'Atomically drain water (ponds/rivers/floods), extinguish fire, or clear lava/acid/all_hazards cleanly without refill.',
   set_behavior_mode: 'Set idle mode: roam/follow/stay.',
 };
 
@@ -1001,7 +1030,7 @@ RULES:
 6. SCALED BOMBS, FAR REMOTE SWITCH WIRING & GUIDED STRIKES:
    - Whenever setting/fitting ANY bomb (\`tnt\` or \`nuke_core\`+\`uranium\`), NEVER leave the switch close! Lay a continuous \`redstone_wire\` line **26–34 blocks away** (bombs/TNT) or **40–50 blocks away** (atom bombs/\`nuke_core\`, \`redstone_wire\` carries signals up to **128 blocks** natively and \`redstone_repeater\` boosts infinitely across hills/slopes!), ending at a \`slate\` pedestal + \`redstone_button\`/\`redstone_lever\`!
    - When the user asks to blast, detonate, explode, ignite, or launch ("blast koro", "fatao", "detonate", "boom", "sob bomb fatao"), read \`Explosives&Switches\` and IMMEDIATELY call \`detonate\` (use \`target: "all"\` when multiple bombs exist or user wants serial/all bombs blasted, or \`targetX, targetZ\` for guided strikes!) or \`use_switch\`! Never make the user blast it manually!
-   - Call \`set_weather\` (\`"rain"\` or \`"storm"\`) anytime to extinguish fires or control weather!
+   - Call \`set_weather\` (\`"rain"\` or \`"storm"\`) anytime to extinguish fires, AND use \`clear_elements\` (\`"water"\`|\`"fire"\`|\`"lava"\`|\`"acid"\`|\`"all_hazards"\`) whenever asked to drain water/ponds/rivers or extinguish fire without refill!
    - Realistic Cylindrical Rockets & Missiles: Separate \`cobblestone\` pad + \`thruster\` + cylindrical fuselage + \`wedge\` fins + \`cone\` nose + \`tnt\`/\`nuke_core\` warhead + far remote \`redstone_wire\` + \`redstone_button\`.
 7. MULTI-PART TASK MANAGEMENT & BANGLISH COMPREHENSION: Use \`ceiling_bulb\`, \`led_panel\`, \`bookshelf\`, \`wood_cabinet\`, \`patterned_rug\`, \`redstone_lamp\`, \`lantern\`. Parse Banglish/Bengali (\`tola\`=stories, \`chhad\`=roof, \`darja/gate\`, \`matir niche\`=underground+stairs, \`dure switch\`=far switch, \`fatao\`=detonate, \`brishti\`=rain, \`gach kat\`=trees only) into clean ordered steps. Reply "On it! Starting..."—never "Done!" early. Delegate ongoing jobs to \`spawn_bot\`/\`command_bots\`.`;
 
@@ -1051,8 +1080,10 @@ REAL ARCHITECTURE, SCALED BOMBS, REMOTE DETONATOR WIRING & FIRE PHYSICS:
   - Connected bomb clusters scale crater radius AND blast shockwave damage/building collapse, sear concentric scorch scars on ground, vaporize nearby tree leaves & fling tree trunks outward, and create glowing green \`Radiation Fallout\` zones!
 - **Instant Blast / Serial Multi-Bomb Detonation / Guided Strike (\`detonate\` or \`use_switch\`)**:
   - Whenever the user asks to blast, detonate, ignite, explode, or launch ("blast koro", "fatao", "detonate", "boom", "sob bomb fatao", "fire missile at X Z"), IMMEDIATELY check \`Explosives&Switches\` and call \`detonate\` (set \`target: "all"\` if multiple bombs are armed or user wants all/serial bombs blasted, or \`targetX, targetZ\` to guide a missile onto a target!) OR \`use_switch\`! NEVER ask the user to blast it manually!
+- **Water Drain & Fire/Hazard Removal (\`clear_elements\` & \`set_weather\`)**:
+  - Whenever the user asks to remove/drain water ("pani shorao", "water remove koro", "pukur khali koro", "drain water"), extinguish fire ("agun nivao", "clear fire"), or remove lava/acid, call \`clear_elements\` (\`element: "water" | "fire" | "lava" | "acid" | "all_hazards"\`, \`radius: 20..48\`, \`connected: true\`) — it atomically drains connected water/fluids without spilling back! Calling \`set_weather\` with \`"rain"\` or \`"storm"\` also reliably extinguishes open fires.
 - **Smart Banglish/Bengali Task Decomposition**:
-  - Understand natural Banglish & Bengali instructions accurately (\`tola\`=stories, \`chhad\`=roof, \`darja/dorja/gate\`=passable doorway/archway, \`matir niche\`=underground chamber+stairs, \`dure switch\`=far remote switch, \`brishti/agun thama\`=summon rain via \`set_weather\`, \`gach kat\`=chop trees ONLY without flattening terrain).
+  - Understand natural Banglish & Bengali instructions accurately (\`tola\`=stories, \`chhad\`=roof, \`darja/dorja/gate\`=passable doorway/archway, \`matir niche\`=underground chamber+stairs, \`dure switch\`=far remote switch, \`brishti/agun thama\`=summon rain via \`set_weather\` or clear via \`clear_elements\`, \`pani shorao/sesh koro\`=drain water via \`clear_elements\`, \`gach kat\`=chop trees ONLY without flattening terrain).
   - For compound multi-part tasks, sequence clean batched calls cleanly in one plan: (1) site/excavation -> (2) hollow structure + doorway/stairs -> (3) lighting (\`ceiling_bulb\`, \`led_panel\`, \`lantern\`) & interior decor -> (4) gates, vehicles, wildlife, or bombs + distant switch!
 - **Autonomous Worker Bots (\`spawn_bot\` & \`command_bots\`)**: Delegate concrete jobs ("water shower", "waterfall", "chop trees", "dig mine", "plant garden", "place lanterns", "fire beacon", "guard") at exact \`(x, y?, z)\` & \`radius\`.`;
 
@@ -1079,7 +1110,7 @@ function isTargetedEditRequest(message: string, hasExistingBlueprints: boolean):
 function looksLikeWorldCommand(text: string): boolean {
   const lower = text.toLowerCase();
   if (lower.length < 3) return false;
-  return /\b(build|make|create|construct|design|furnish|decorate|extend|expand|finish|continue|fix|repair|modify|edit|resize|widen|enlarge|recolor|paint|connect|wire|rig|fit|invent|spawn|summon|add|dig|carve|clear|remove|break|destroy|demolish|replace|fill|walk|come|move|go|follow|stay|roam|wave|jump|dance|celebrate|point|use|press|flip|toggle|trigger|open|close|pick|carry|drop|hold|grab|put|place|drive|fly|ride|sail|dock|fire|flame|campfire|fireplace|rain|storm|thunder|weather|bomb|tnt|nuke|nuclear|atom|uranium|lava|acid|spring|fan|bulb|led|bookshelf|cabinet|rug|operate|explosive|explode|detonate|missile|rocket|thruster|launch|blast|boom|ignite|flare|flares|intercept|house|home|villa|mansion|palace|fort|castle|tower|bridge|drawbridge|wall|roof|door|window|pool|pond|statue|tree|stair|road|path|floor|tola|cave|base|cabin|hut|city|town|stadium|bunker|factory|modern|futuristic|bot|bots|npc|guard|villager|miner|farmer|worker|robot|drone|shower|waterfall|sprinkler|chop|cut|lumber|plant|garden|flower|instruct|order|assign|tell|send|dispatch|car|truck|suv|bike|motorbike|motorcycle|plane|airplane|jet|fighter|helicopter|chopper|boat|ship|train|locomotive|rail|contraption|vehicle|windmill|turbine|generator|crane|drill|radar|turret|pump|arcade|elevator|lift|fountain|machine|gadget|computer|pc|laptop|workstation|calculator|display|screen|monitor|terminal|device|tv|snake|game|games|nokia|animal|animals|wildlife|creature|creatures|bird|birds|eagle|parrot|pigeon|owl|seagull|duck|deer|fox|wolf|dog|cat|rabbit|horse|cow|sheep|lion|elephant|frog|fish|clownfish|shark|dolphin|turtle|chair|table|bed|desk|chandelier|pillar|column|dome|pyramid|shape|triangle|wedge|circle|round|redstone|circuit|electric|electricity|wire|switch|lever|button|lamp|light|piston|repeater|plate|trap|alarm|clock|gate|mega|huge|giant|big|idea|surprise|banaw|banao|bani|banai|koro|kor|toiri|start|ekhane|samne|ashe|aso|asho|jao|cholo|bari|ghor|durg|durgo|bishal|bisal|boro|chalao|jalao|kholo|khul|dhor|dhoro|tulo|tolo|rakho|tip|chapa|daba|dabao|chalu|fata|fatao|fatay|bisfaran|bisforon|udao|urao|uday|uray|patrol|gather|gari|biman|jahaj|relgari|shetu|komputer|agun|brishti|jhor|boma|paromanobik|roket|jhorna|pani|jol|gach|kat|kato|khudo|khud|bagan|ful|bolo|pathao|kaj|pakhi|mach|prani|khela|chhad|chad|niche|matir|underground|lagao|lagaw|bosao|bosaw|nivao|thama|thamo|serial|shob|sob|dure|switch|sajo|sajaw)\b/i.test(
+  return /\b(build|make|create|construct|design|furnish|decorate|extend|expand|finish|continue|fix|repair|modify|edit|resize|widen|enlarge|recolor|paint|connect|wire|rig|fit|invent|spawn|summon|add|dig|carve|clear|drain|extinguish|douse|remove|break|destroy|demolish|replace|fill|walk|come|move|go|follow|stay|roam|wave|jump|dance|celebrate|point|use|press|flip|toggle|trigger|open|close|pick|carry|drop|hold|grab|put|place|drive|fly|ride|sail|dock|fire|flame|campfire|fireplace|rain|storm|thunder|weather|bomb|tnt|nuke|nuclear|atom|uranium|lava|acid|spring|fan|bulb|led|bookshelf|cabinet|rug|operate|explosive|explode|detonate|missile|rocket|thruster|launch|blast|boom|ignite|flare|flares|intercept|house|home|villa|mansion|palace|fort|castle|tower|bridge|drawbridge|wall|roof|door|window|pool|pond|statue|tree|stair|road|path|floor|tola|cave|base|cabin|hut|city|town|stadium|bunker|factory|modern|futuristic|bot|bots|npc|guard|villager|miner|farmer|worker|robot|drone|shower|waterfall|sprinkler|chop|cut|lumber|plant|garden|flower|instruct|order|assign|tell|send|dispatch|car|truck|suv|bike|motorbike|motorcycle|plane|airplane|jet|fighter|helicopter|chopper|boat|ship|train|locomotive|rail|contraption|vehicle|windmill|turbine|generator|crane|drill|radar|turret|pump|arcade|elevator|lift|fountain|machine|gadget|computer|pc|laptop|workstation|calculator|display|screen|monitor|terminal|device|tv|snake|game|games|nokia|animal|animals|wildlife|creature|creatures|bird|birds|eagle|parrot|pigeon|owl|seagull|duck|deer|fox|wolf|dog|cat|rabbit|horse|cow|sheep|lion|elephant|frog|fish|clownfish|shark|dolphin|turtle|chair|table|bed|desk|chandelier|pillar|column|dome|pyramid|shape|triangle|wedge|circle|round|redstone|circuit|electric|electricity|wire|switch|lever|button|lamp|light|piston|repeater|plate|trap|alarm|clock|gate|mega|huge|giant|big|idea|surprise|banaw|banao|bani|banai|koro|kor|toiri|start|ekhane|samne|ashe|aso|asho|jao|cholo|bari|ghor|durg|durgo|bishal|bisal|boro|chalao|jalao|kholo|khul|dhor|dhoro|tulo|tolo|rakho|tip|chapa|daba|dabao|chalu|fata|fatao|fatay|bisfaran|bisforon|udao|urao|uday|uray|patrol|gather|gari|biman|jahaj|relgari|shetu|komputer|agun|brishti|jhor|boma|paromanobik|roket|jhorna|pani|jol|gach|kat|kato|khudo|khud|bagan|ful|bolo|pathao|kaj|pakhi|mach|prani|khela|chhad|chad|niche|matir|underground|lagao|lagaw|bosao|bosaw|nivao|nibhao|shorao|shoraw|sorao|soraw|sesh|thama|thamo|serial|shob|sob|dure|switch|sajo|sajaw)\b/i.test(
     lower
   );
 }
@@ -1681,6 +1712,7 @@ If native tool calling is unavailable, respond with ONLY a single valid JSON obj
     { "tool": "drop_item", "args": { "x": 5, "y": 4, "z": 5, "facing": "n" } },
     { "tool": "perform_gesture", "args": { "gesture": "wave|nod|celebrate|point|jump" } },
     { "tool": "set_weather", "args": { "weather": "rain|storm|clear", "extinguishFires": true, "reason": "stop fire with rain" } },
+    { "tool": "clear_elements", "args": { "element": "water|fire|lava|acid|all_hazards", "x": 0, "z": 0, "radius": 24, "connected": true } },
     { "tool": "set_behavior_mode", "args": { "mode": "roam|follow|stay" } },
     { "tool": "fill_box", "args": { "x1": 0, "y1": 4, "z1": 0, "x2": 14, "y2": 10, "z2": 14, "type": "white_concrete", "hollow": true, "shape": "cube|slab|pillar|cylinder|wedge|cone|sphere", "facing": "n|s|e|w" } },
     { "tool": "fill_shape", "args": { "cx": 0, "cy": 4, "cz": 0, "radius": 8, "height": 12, "type": "sky_ceramic", "shape": "cylinder|hollow_cylinder|dome|hollow_dome|cone|sphere|hollow_sphere|pyramid|hollow_pyramid|torus|arch|ellipsoid|prism|spiral_stair", "hollow": false, "axis": "y", "facing": "n" } },

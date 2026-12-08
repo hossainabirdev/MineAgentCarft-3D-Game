@@ -48,6 +48,18 @@ type QueuedStep =
   | { kind: 'spawn_creature'; action: Extract<CompanionAction, { kind: 'spawn_creature' }> }
   | { kind: 'command_creatures'; action: Extract<CompanionAction, { kind: 'command_creatures' }> }
   | { kind: 'set_weather'; weather: WeatherMode; extinguishFires?: boolean; reason?: string }
+  | { kind: 'clear_elements'; action: Extract<CompanionAction, { kind: 'clear_elements' }> }
+  | {
+      kind: 'clear_fluid_box';
+      x1: number;
+      y1: number;
+      z1: number;
+      x2: number;
+      y2: number;
+      z2: number;
+      onlyTypes?: BlockType[];
+      description?: string;
+    }
   | { kind: 'detonate'; action: Extract<CompanionAction, { kind: 'detonate' }> }
   | { kind: 'gesture'; gesture: GestureType; targetX?: number; targetZ?: number }
   | { kind: 'look_at_player' };
@@ -307,6 +319,18 @@ export class CompanionActor {
     extinguishFires?: boolean,
     reason?: string
   ) => string | void;
+  public onClearElements?: (
+    action: Extract<CompanionAction, { kind: 'clear_elements' }>
+  ) => string | void;
+  public onClearFluidBox?: (
+    x1: number,
+    y1: number,
+    z1: number,
+    x2: number,
+    y2: number,
+    z2: number,
+    onlyTypes?: Set<BlockType>
+  ) => { removed: number; lastX?: number; lastY?: number; lastZ?: number } | void;
   public onDetonate?: (
     action: Extract<CompanionAction, { kind: 'detonate' }>
   ) => { summary: string; dangerX?: number; dangerZ?: number } | string | void;
@@ -1456,7 +1480,26 @@ export class CompanionActor {
           break;
         }
         case 'remove_blocks': {
-          const { x1, y1, z1, x2, y2, z2, onlyTypes } = action;
+          const { x1, y1, z1, x2, y2, z2, onlyTypes, instant } = action;
+          const isFluidOrFireOnly =
+            Boolean(onlyTypes && onlyTypes.length > 0) &&
+            onlyTypes!.every(
+              (t) => t === 'water' || t === 'fire' || t === 'lava' || t === 'acid'
+            );
+          if (isFluidOrFireOnly || instant) {
+            newSteps.push({
+              kind: 'clear_fluid_box',
+              x1,
+              y1,
+              z1,
+              x2,
+              y2,
+              z2,
+              onlyTypes,
+              description: action.description,
+            });
+            break;
+          }
           const allowedSet =
             onlyTypes && onlyTypes.length > 0 ? new Set<BlockType>(onlyTypes) : null;
           for (let y = y2; y >= y1; y--) {
@@ -1702,6 +1745,10 @@ export class CompanionActor {
             extinguishFires: action.extinguishFires,
             reason: action.reason,
           });
+          break;
+        }
+        case 'clear_elements': {
+          newSteps.push({ kind: 'clear_elements', action });
           break;
         }
         case 'detonate': {
@@ -3894,6 +3941,56 @@ export class CompanionActor {
         this.group.position.y + 2.2,
         this.group.position.z,
         activeHead.weather === 'clear' ? '#facc15' : '#38bdf8'
+      );
+      soundEngine.playChime();
+    } else if (activeHead.kind === 'clear_elements') {
+      this.queue.shift();
+      this.workStagnationTimer = 0;
+      this.recoveryStage = 0;
+      const res = this.onClearElements?.(activeHead.action);
+      this.taskInteractions.push(res || `cleared:${activeHead.action.element}`);
+      this.swingTimer = 0.2;
+      this.triggerGesture(
+        'point',
+        activeHead.action.x ?? this.group.position.x,
+        activeHead.action.z ?? this.group.position.z
+      );
+      this.onBlockEffect?.(
+        activeHead.action.x ?? this.group.position.x,
+        activeHead.action.y ?? this.group.position.y + 1,
+        activeHead.action.z ?? this.group.position.z,
+        activeHead.action.element === 'fire' ? '#cbd5e1' : '#38bdf8'
+      );
+      soundEngine.playChime();
+    } else if (activeHead.kind === 'clear_fluid_box') {
+      this.queue.shift();
+      this.workStagnationTimer = 0;
+      this.recoveryStage = 0;
+      const typeSet =
+        activeHead.onlyTypes && activeHead.onlyTypes.length > 0
+          ? new Set<BlockType>(activeHead.onlyTypes)
+          : undefined;
+      const res = this.onClearFluidBox?.(
+        activeHead.x1,
+        activeHead.y1,
+        activeHead.z1,
+        activeHead.x2,
+        activeHead.y2,
+        activeHead.z2,
+        typeSet
+      );
+      if (res && typeof res === 'object') {
+        this.taskRemovedCount += res.removed;
+        this.taskInteractions.push(`cleared_box:${res.removed}`);
+        if (res.lastX !== undefined && res.lastY !== undefined && res.lastZ !== undefined) {
+          this.onBlockEffect?.(res.lastX, res.lastY, res.lastZ, '#e0f2fe');
+        }
+      }
+      this.swingTimer = 0.2;
+      this.triggerGesture(
+        'point',
+        (activeHead.x1 + activeHead.x2) * 0.5,
+        (activeHead.z1 + activeHead.z2) * 0.5
       );
       soundEngine.playChime();
     } else if (activeHead.kind === 'detonate') {

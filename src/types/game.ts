@@ -732,6 +732,16 @@ export type CompanionAction =
       reason?: string;
     }
   | {
+      kind: 'clear_elements';
+      element: 'water' | 'fire' | 'lava' | 'acid' | 'all_hazards';
+      x?: number;
+      y?: number;
+      z?: number;
+      radius?: number;
+      connected?: boolean;
+      description?: string;
+    }
+  | {
       kind: 'detonate';
       target?: 'nearest' | 'all' | 'nuke' | 'tnt' | 'missile';
       x?: number;

@@ -917,6 +917,50 @@ export function parseFunctionCallToActions(
       };
     }
 
+    case 'clear_elements':
+    case 'drain_water':
+    case 'remove_water':
+    case 'clear_water':
+    case 'clear_fire':
+    case 'extinguish': {
+      const rawEl =
+        typeof args.element === 'string'
+          ? args.element.toLowerCase().trim()
+          : name === 'clear_fire' || name === 'extinguish'
+            ? 'fire'
+            : 'water';
+      let element: 'water' | 'fire' | 'lava' | 'acid' | 'all_hazards' = 'water';
+      if (/all|hazard|both/.test(rawEl)) element = 'all_hazards';
+      else if (/fire|flame|agun/.test(rawEl)) element = 'fire';
+      else if (/lava|magma/.test(rawEl)) element = 'lava';
+      else if (/acid/.test(rawEl)) element = 'acid';
+      const x =
+        args.x !== undefined ? clampInt(args.x, WORLD_MIN_XZ, WORLD_MAX_XZ, 0) : undefined;
+      const y =
+        args.y !== undefined ? clampInt(args.y, 1, WORLD_MAX_Y, WORLD_BASE_SURFACE_Y + 1) : undefined;
+      const z =
+        args.z !== undefined ? clampInt(args.z, WORLD_MIN_XZ, WORLD_MAX_XZ, 0) : undefined;
+      const radius =
+        args.radius !== undefined ? clampInt(args.radius, 4, 64, 24) : undefined;
+      const connected = args.connected !== undefined ? Boolean(args.connected) : true;
+      const description = typeof args.description === 'string' ? args.description : undefined;
+      return {
+        actions: [
+          {
+            kind: 'clear_elements',
+            element,
+            ...(x !== undefined ? { x } : {}),
+            ...(y !== undefined ? { y } : {}),
+            ...(z !== undefined ? { z } : {}),
+            ...(radius !== undefined ? { radius } : {}),
+            connected,
+            ...(description ? { description } : {}),
+          },
+        ],
+        summary: `Cleared ${element}${radius ? ` (radius ${radius})` : ''}`,
+      };
+    }
+
     case 'detonate':
     case 'detonate_bomb':
     case 'blast':

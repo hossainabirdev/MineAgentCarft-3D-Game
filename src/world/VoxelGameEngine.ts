@@ -162,6 +162,7 @@ interface ActiveFallingBlock {
   color: string;
   baseScale: number;
   vanishing: boolean;
+  isWater?: boolean;
 }
 
 interface ActiveSmokePlume {
@@ -171,6 +172,24 @@ interface ActiveSmokePlume {
   timer: number;
   emitAccum: number;
   radius: number;
+}
+
+interface ActiveWaterGeyser {
+  x: number;
+  y: number;
+  z: number;
+  age: number;
+  duration: number;
+  radius: number;
+  nuclear: boolean;
+  emitAccum: number;
+}
+
+interface FluidDrainZone {
+  x: number;
+  z: number;
+  rSq: number;
+  expiresAt: number;
 }
 
 const MAX_PARTICLES = 750;
@@ -504,8 +523,11 @@ export class VoxelGameEngine {
   private readonly activeMushroomClouds: ActiveMushroomCloud[] = [];
   private readonly activeFallingBlocks: ActiveFallingBlock[] = [];
   private readonly activeSmokePlumes: ActiveSmokePlume[] = [];
+  private readonly activeWaterGeysers: ActiveWaterGeyser[] = [];
   private readonly activeProjectiles: ActiveProjectile[] = [];
   private readonly activeRadiationZones: RadiationZone[] = [];
+  private readonly fluidDrainZones: FluidDrainZone[] = [];
+  private fluidSimTime = 0;
 
   // Input state
   private readonly keys = new Set<string>();
@@ -1044,19 +1066,14 @@ export class VoxelGameEngine {
       return `bots:${act.command}(${affected}${act.targetName ? `:${act.targetName}` : ''}${act.task ? `:${act.task}` : ''})`;
     };
     this.companion.onSetWeather = (weather, extinguishFires = weather !== 'clear', reason) => {
-      this.setWeatherMode(weather);
+      const dousedBefore = this.setWeatherMode(weather);
       if (weather !== 'clear' && extinguishFires !== false) {
-        let doused = this.extinguishOpenFiresAround(
+        let doused = dousedBefore;
+        doused += this.extinguishOpenFiresAround(
           Math.round(this.companion.group.position.x),
           Math.round(this.companion.group.position.y),
           Math.round(this.companion.group.position.z),
-          48
-        );
-        doused += this.extinguishOpenFiresAround(
-          Math.round(this.playerPos.x),
-          Math.round(this.playerPos.y),
-          Math.round(this.playerPos.z),
-          48
+          64
         );
         if (doused > 0) {
           this.world.syncMeshes();
@@ -1069,6 +1086,12 @@ export class VoxelGameEngine {
         }
       }
       return `weather:${weather}${reason ? ` (${reason})` : ''}`;
+    };
+    this.companion.onClearElements = (act) => {
+      return this.clearElementsByAI(act);
+    };
+    this.companion.onClearFluidBox = (x1, y1, z1, x2, y2, z2, onlyTypes) => {
+      return this.clearFluidBoxInstant(x1, y1, z1, x2, y2, z2, onlyTypes);
     };
     this.companion.onDetonate = (act) => {
       return this.detonateByAI(act);
@@ -1806,12 +1829,33 @@ export class VoxelGameEngine {
     this.callbacks.onTimeOfDayChange?.(tod);
   }
 
-  public setWeatherMode(mode: WeatherMode, silent = false) {
+  public setWeatherMode(mode: WeatherMode, silent = false): number {
     this.weatherMode = mode;
     this.rainLines.visible = mode !== 'clear';
     this.lightningFlash = 0;
     this.lightningTimer = mode === 'storm' ? 3.5 + Math.random() * 5.5 : 8;
     this.applyEnvironmentMood();
+
+    let doused = 0;
+    if (mode === 'rain' || mode === 'storm') {
+      doused += this.extinguishOpenFiresAround(
+        Math.round(this.playerPos.x),
+        Math.round(this.playerPos.y),
+        Math.round(this.playerPos.z),
+        64
+      );
+      doused += this.extinguishOpenFiresAround(
+        Math.round(this.companion.group.position.x),
+        Math.round(this.companion.group.position.y),
+        Math.round(this.companion.group.position.z),
+        52
+      );
+      if (doused > 0) {
+        this.world.syncMeshes();
+        soundEngine.playSplash();
+      }
+    }
+
     this.redstone.markDirty();
     this.callbacks.onWeatherChange?.(mode);
     if (!silent) {
@@ -1824,10 +1868,15 @@ export class VoxelGameEngine {
         mode === 'clear'
           ? 'Weather: Clear Sky'
           : mode === 'rain'
-          ? 'Weather: Rain Started'
-          : 'Weather: Thunderstorm'
+            ? doused > 0
+              ? `Weather: Rain Started (Extinguished ${doused} fires)`
+              : 'Weather: Rain Started'
+            : doused > 0
+              ? `Weather: Thunderstorm (Extinguished ${doused} fires)`
+              : 'Weather: Thunderstorm'
       );
     }
+    return doused;
   }
 
   public cycleWeatherMode(): WeatherMode {
@@ -1841,15 +1890,15 @@ export class VoxelGameEngine {
     cx: number,
     cy: number,
     cz: number,
-    radius = 48
+    radius = 64
   ): number {
     let doused = 0;
     const xMin = Math.max(WORLD_MIN_XZ, cx - radius);
     const xMax = Math.min(WORLD_MAX_XZ, cx + radius);
     const zMin = Math.max(WORLD_MIN_XZ, cz - radius);
     const zMax = Math.min(WORLD_MAX_XZ, cz + radius);
-    const yMin = Math.max(1, cy - 12);
-    const yMax = Math.min(WORLD_MAX_Y, cy + 28);
+    const yMin = Math.max(1, cy - 16);
+    const yMax = Math.min(WORLD_MAX_Y, cy + 32);
 
     for (let x = xMin; x <= xMax; x++) {
       for (let z = zMin; z <= zMax; z++) {
@@ -1859,7 +1908,8 @@ export class VoxelGameEngine {
           let sheltered = false;
           for (let sy = y + 1; sy <= Math.min(WORLD_MAX_Y, y + 14); sy++) {
             const sb = this.world.getBlock(x, sy, z);
-            if (sb && BLOCK_CATALOG[sb.type].solid) {
+            // Rain drops filter through tree leaves, only solid roofs block rain
+            if (sb && sb.type !== 'leaves' && BLOCK_CATALOG[sb.type].solid) {
               sheltered = true;
               break;
             }
@@ -1874,6 +1924,253 @@ export class VoxelGameEngine {
       }
     }
     return doused;
+  }
+
+  private clearDrainZoneAt(x: number, z: number) {
+    for (let i = this.fluidDrainZones.length - 1; i >= 0; i--) {
+      const dz = this.fluidDrainZones[i];
+      const dx = x - dz.x;
+      const ddz = z - dz.z;
+      if (dx * dx + ddz * ddz <= dz.rSq) {
+        this.fluidDrainZones.splice(i, 1);
+      }
+    }
+  }
+
+  private isInsideFluidDrainZone(x: number, z: number): boolean {
+    for (let i = this.fluidDrainZones.length - 1; i >= 0; i--) {
+      const dz = this.fluidDrainZones[i];
+      if (this.fluidSimTime >= dz.expiresAt) {
+        this.fluidDrainZones.splice(i, 1);
+        continue;
+      }
+      const dx = x - dz.x;
+      const ddz = z - dz.z;
+      if (dx * dx + ddz * ddz <= dz.rSq) return true;
+    }
+    return false;
+  }
+
+  private clearFluidBoxInstant(
+    x1: number,
+    y1: number,
+    z1: number,
+    x2: number,
+    y2: number,
+    z2: number,
+    onlyTypes?: Set<BlockType>
+  ): { removed: number; lastX?: number; lastY?: number; lastZ?: number } {
+    const minX = Math.max(WORLD_MIN_XZ, Math.min(x1, x2));
+    const maxX = Math.min(WORLD_MAX_XZ, Math.max(x1, x2));
+    const minY = Math.max(1, Math.min(y1, y2));
+    const maxY = Math.min(WORLD_MAX_Y, Math.max(y1, y2));
+    const minZ = Math.max(WORLD_MIN_XZ, Math.min(z1, z2));
+    const maxZ = Math.min(WORLD_MAX_XZ, Math.max(z1, z2));
+
+    let removed = 0;
+    let removedFluid = false;
+    let lastX: number | undefined;
+    let lastY: number | undefined;
+    let lastZ: number | undefined;
+
+    for (let x = minX; x <= maxX; x++) {
+      for (let z = minZ; z <= maxZ; z++) {
+        for (let y = minY; y <= maxY; y++) {
+          const blk = this.world.getBlock(x, y, z);
+          if (!blk) continue;
+          if (onlyTypes && !onlyTypes.has(blk.type)) continue;
+          if (blk.type === 'water' || blk.type === 'lava' || blk.type === 'acid') {
+            removedFluid = true;
+          }
+          this.fluidFlowDist.delete(`${x},${y},${z}`);
+          this.world.removeBlock(x, y, z);
+          removed++;
+          lastX = x;
+          lastY = y;
+          lastZ = z;
+          if (removed % 14 === 0) {
+            this.spawnBlockParticles(x, y + 0.35, z, '#e0f2fe', 2, 1.8, 1.4, 1.8, 6, 0.7, 0.35);
+          }
+        }
+      }
+    }
+
+    if (removed > 0) {
+      if (removedFluid) {
+        const cx = (minX + maxX) * 0.5;
+        const cz = (minZ + maxZ) * 0.5;
+        const rad = Math.max(4, Math.hypot(maxX - minX, maxZ - minZ) * 0.5 + 2.5);
+        this.fluidDrainZones.push({
+          x: cx,
+          z: cz,
+          rSq: rad * rad,
+          expiresAt: this.fluidSimTime + 20,
+        });
+      }
+      this.world.syncMeshes();
+      this.redstone.markDirty();
+      soundEngine.playSplash();
+    }
+
+    return { removed, lastX, lastY, lastZ };
+  }
+
+  private clearElementsByAI(
+    act: Extract<CompanionAction, { kind: 'clear_elements' }>
+  ): string {
+    const targetSet = new Set<BlockType>(
+      act.element === 'all_hazards'
+        ? ['water', 'fire', 'lava', 'acid']
+        : [act.element]
+    );
+    const hasFluid =
+      targetSet.has('water') || targetSet.has('lava') || targetSet.has('acid');
+    const baseRadius = Math.max(
+      4,
+      Math.min(64, act.radius ?? (act.element === 'fire' ? 36 : 20))
+    );
+    const cx = Math.round(act.x ?? this.companion.group.position.x);
+    const cy = Math.round(act.y ?? this.companion.group.position.y);
+    const cz = Math.round(act.z ?? this.companion.group.position.z);
+
+    // Collect seed positions in the area (expanded search if AI stands slightly away from the pool/fire)
+    const seeds: Array<[number, number, number]> = [];
+    const scanR = Math.min(36, Math.max(baseRadius, 24));
+    const xMin = Math.max(WORLD_MIN_XZ, cx - scanR);
+    const xMax = Math.min(WORLD_MAX_XZ, cx + scanR);
+    const zMin = Math.max(WORLD_MIN_XZ, cz - scanR);
+    const zMax = Math.min(WORLD_MAX_XZ, cz + scanR);
+    const yMin = Math.max(1, cy - 14);
+    const yMax = Math.min(WORLD_MAX_Y, cy + 28);
+
+    for (let x = xMin; x <= xMax; x++) {
+      for (let z = zMin; z <= zMax; z++) {
+        for (let y = yMin; y <= yMax; y++) {
+          const b = this.world.getBlock(x, y, z);
+          if (b && targetSet.has(b.type)) {
+            seeds.push([x, y, z]);
+          }
+        }
+      }
+    }
+
+    if (seeds.length === 0) {
+      return `No ${act.element} blocks found nearby to clear`;
+    }
+
+    const removedSet = new Set<string>();
+    let removed = 0;
+    let minRx = cx;
+    let maxRx = cx;
+    let minRz = cz;
+    let maxRz = cz;
+
+    const removeOne = (bx: number, by: number, bz: number, bType: BlockType) => {
+      const k = `${bx},${by},${bz}`;
+      if (removedSet.has(k)) return false;
+      removedSet.add(k);
+      this.fluidFlowDist.delete(k);
+      this.world.removeBlock(bx, by, bz);
+      removed++;
+      if (bx < minRx) minRx = bx;
+      if (bx > maxRx) maxRx = bx;
+      if (bz < minRz) minRz = bz;
+      if (bz > maxRz) maxRz = bz;
+      if (removed % 18 === 0) {
+        const pCol =
+          bType === 'fire'
+            ? '#cbd5e1'
+            : bType === 'lava'
+              ? '#fb923c'
+              : bType === 'acid'
+                ? '#bef264'
+                : '#e0f2fe';
+        this.spawnBlockParticles(bx, by + 0.4, bz, pCol, 2, 2.0, 1.5, 2.0, 6, 0.75, 0.35);
+      }
+      return true;
+    };
+
+    if (act.connected !== false && hasFluid) {
+      // Connected flood-fill drains entire bounded lakes/ponds/rivers up to 40,000 blocks cleanly
+      const maxReach = Math.min(64, baseRadius + 24);
+      const maxBlocks = 40000;
+      const queue: Array<[number, number, number]> = [];
+      const visited = new Set<string>();
+      for (const s of seeds) {
+        const sk = `${s[0]},${s[1]},${s[2]}`;
+        if (!visited.has(sk)) {
+          visited.add(sk);
+          queue.push(s);
+        }
+      }
+      const dirs6: Array<[number, number, number]> = [
+        [1, 0, 0],
+        [-1, 0, 0],
+        [0, 1, 0],
+        [0, -1, 0],
+        [0, 0, 1],
+        [0, 0, -1],
+      ];
+      let head = 0;
+      while (head < queue.length && removed < maxBlocks) {
+        const [bx, by, bz] = queue[head++];
+        const blk = this.world.getBlock(bx, by, bz);
+        if (!blk || !targetSet.has(blk.type)) continue;
+        removeOne(bx, by, bz, blk.type);
+
+        for (const [dx, dy, dz] of dirs6) {
+          const nx = bx + dx;
+          const ny = by + dy;
+          const nz = bz + dz;
+          if (
+            nx < WORLD_MIN_XZ ||
+            nx > WORLD_MAX_XZ ||
+            nz < WORLD_MIN_XZ ||
+            nz > WORLD_MAX_XZ ||
+            ny < 1 ||
+            ny > WORLD_MAX_Y
+          ) {
+            continue;
+          }
+          if (Math.hypot(nx - cx, nz - cz) > maxReach) continue;
+          const nk = `${nx},${ny},${nz}`;
+          if (visited.has(nk)) continue;
+          visited.add(nk);
+          const nb = this.world.getBlock(nx, ny, nz);
+          if (nb && targetSet.has(nb.type)) {
+            queue.push([nx, ny, nz]);
+          }
+        }
+      }
+    } else {
+      for (const [sx, sy, sz] of seeds) {
+        const b = this.world.getBlock(sx, sy, sz);
+        if (b && targetSet.has(b.type)) {
+          removeOne(sx, sy, sz, b.type);
+        }
+      }
+    }
+
+    if (removed > 0) {
+      if (hasFluid) {
+        const zoneCx = (minRx + maxRx) * 0.5;
+        const zoneCz = (minRz + maxRz) * 0.5;
+        const zoneR = Math.max(6, Math.hypot(maxRx - minRx, maxRz - minRz) * 0.5 + 3.5);
+        this.fluidDrainZones.push({
+          x: zoneCx,
+          z: zoneCz,
+          rSq: zoneR * zoneR,
+          expiresAt: this.fluidSimTime + 22,
+        });
+      }
+      this.world.syncMeshes();
+      this.redstone.markDirty();
+      soundEngine.playSplash();
+      const label = act.element === 'all_hazards' ? 'water/fire/hazards' : act.element;
+      this.callbacks.onFeedbackToast?.(`AI cleared ${removed} ${label} blocks`);
+    }
+
+    return `cleared:${act.element}(${removed} blocks)`;
   }
 
   private applyEnvironmentMood() {
@@ -3275,7 +3572,9 @@ export class VoxelGameEngine {
     }
     this.activeFallingBlocks.length = 0;
     this.activeSmokePlumes.length = 0;
+    this.activeWaterGeysers.length = 0;
     this.activeMushroomClouds.length = 0;
+    this.fluidDrainZones.length = 0;
     for (const pr of this.activeProjectiles) {
       this.scene.remove(pr.mesh);
       pr.mesh.geometry.dispose();
@@ -3483,7 +3782,8 @@ export class VoxelGameEngine {
     vz: number,
     baseScale = 0.78,
     bouncesLeft = 1,
-    maxAge = 3.2
+    maxAge = 3.2,
+    isWater = false
   ) {
     if (this.activeFallingBlocks.length >= MAX_FALLING_BLOCKS) return;
     const geo = this.createCraftVoxelGeometry(entry.shape);
@@ -3511,9 +3811,10 @@ export class VoxelGameEngine {
       age: 0,
       maxAge,
       bouncesLeft,
-      color: BLOCK_CATALOG[entry.type].color,
+      color: isWater ? '#e0f2fe' : BLOCK_CATALOG[entry.type].color,
       baseScale,
       vanishing: false,
+      isWater,
     });
   }
 
@@ -3761,15 +4062,22 @@ export class VoxelGameEngine {
       }
     }
 
-    // Blast damage, vanish & shockwave launch + panic flee on nearby wildlife creatures
-    const vanishRange = nuclear ? effRadius * 1.32 : effRadius * 1.12;
+    // Blast damage, vaporize, violent fatal fling then vanish/die, shockwave launch & wide panic flee on wildlife
+    const vaporizeRange = effRadius * 0.45;
+    const lethalFlingRange = nuclear ? effRadius * 1.48 : effRadius * 1.1;
     const creatureShockRange = Math.max(damageRange * 1.55, effRadius * 3.4);
+    const creatureFleeRange = nuclear
+      ? Math.max(95, effRadius * 6.5)
+      : Math.max(52, effRadius * 4.2);
     const blastRes = this.creatures.applyBlastWave(
       cx,
       cy,
       cz,
-      vanishRange,
-      creatureShockRange
+      vaporizeRange,
+      lethalFlingRange,
+      creatureShockRange,
+      creatureFleeRange,
+      nuclear
     );
     for (const v of blastRes.vanished) {
       this.spawnBlockParticles(v.x, v.y + 0.45, v.z, v.color, 14, 7.5, 2.5, 5.5, 11, 1.1, 0.55);
@@ -3950,6 +4258,9 @@ export class VoxelGameEngine {
     const scorchCandidates: Array<{ x: number; y: number; z: number; dist: number }> = [];
     const fireIgniteCandidates: Array<[number, number, number]> = [];
 
+    const waterEntries: VoxelEntry[] = [];
+    let maxWaterSurfaceY = WORLD_WATER_Y;
+
     for (let dx = -scarCeil; dx <= scarCeil; dx++) {
       for (let dz = -scarCeil; dz <= scarCeil; dz++) {
         const horizDistSq = dx * dx + dz * dz;
@@ -3963,6 +4274,11 @@ export class VoxelGameEngine {
           const bz = Math.round(cz + dz);
           const blk = this.world.getBlock(bx, by, bz);
           if (!blk) continue;
+
+          if (blk.type === 'water' && distSq <= outerSq) {
+            waterEntries.push({ ...blk });
+            if (blk.y > maxWaterSurfaceY) maxWaterSurfaceY = blk.y;
+          }
 
           // Extended overhead canopy sweep only targets elevated tree logs/leaves & fragile building crowns above blast
           if (distSq > outerSq) {
@@ -4045,6 +4361,11 @@ export class VoxelGameEngine {
               flingLogs.push({ ...blk });
               this.world.removeBlock(bx, by, bz);
               removedCoords.push([bx, by, bz]);
+            } else if (blk.type === 'water') {
+              if (Math.random() < 0.65) {
+                this.world.removeBlock(bx, by, bz);
+                removedCoords.push([bx, by, bz]);
+              }
             } else if (
               FRAGILE_BLAST_TYPES.has(blk.type) ||
               (OUTER_WOOD_DAMAGE_TYPES.has(blk.type) && Math.random() < (nuclear ? 0.88 : 0.58)) ||
@@ -4067,7 +4388,7 @@ export class VoxelGameEngine {
           }
 
           // Inner crater core
-          if (distSq > rSq * 0.78 && !FRAGILE_BLAST_TYPES.has(blk.type) && blk.type !== 'leaves' && Math.random() < 0.2) {
+          if (distSq > rSq * 0.78 && !FRAGILE_BLAST_TYPES.has(blk.type) && blk.type !== 'leaves' && blk.type !== 'water' && Math.random() < 0.2) {
             if (blk.type === 'grass' || blk.type === 'dirt' || nuclear) {
               scorchCandidates.push({ x: bx, y: by, z: bz, dist: Math.sqrt(distSq) });
             }
@@ -4090,6 +4411,104 @@ export class VoxelGameEngine {
             removedCoords.push([bx, by, bz]);
           }
         }
+      }
+    }
+
+    const isWaterBlast = waterEntries.length >= 4;
+
+    // Realistic pond/ocean/river hydro blast geyser, foam shockwave ring & 3D water splashes
+    if (isWaterBlast) {
+      soundEngine.playSplash();
+      const surfY = Math.max(cy + 0.35, maxWaterSurfaceY + 0.45);
+      const sprayMat = new THREE.MeshBasicMaterial({
+        color: '#e0f2fe',
+        transparent: true,
+        opacity: 0.9,
+        depthWrite: false,
+      });
+      const sprayOrb = new THREE.Mesh(new THREE.SphereGeometry(1, 14, 10), sprayMat);
+      sprayOrb.position.set(cx, surfY, cz);
+
+      const foamMat = new THREE.MeshBasicMaterial({
+        color: '#38bdf8',
+        transparent: true,
+        opacity: 0.88,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const foamRing = new THREE.Mesh(new THREE.RingGeometry(0.65, 1.0, 36), foamMat);
+      foamRing.position.set(cx, surfY + 0.15, cz);
+      foamRing.rotation.x = -Math.PI / 2;
+      this.scene.add(sprayOrb);
+      this.scene.add(foamRing);
+      this.activeBlasts.push({
+        fireball: sprayOrb,
+        fireballMat: sprayMat,
+        shockRing: foamRing,
+        shockRingMat: foamMat,
+        age: 0,
+        duration: nuclear ? 1.85 : 1.15,
+        maxRadius: outerRadius * 1.85,
+      });
+
+      this.activeWaterGeysers.push({
+        x: cx,
+        y: surfY,
+        z: cz,
+        age: 0,
+        duration: nuclear ? 3.2 : 1.85,
+        radius: effRadius,
+        nuclear,
+        emitAccum: 0,
+      });
+
+      this.spawnBlockParticles(
+        cx,
+        Math.max(1.2, cy + 0.3),
+        cz,
+        '#bae6fd',
+        nuclear ? 38 : 24,
+        outerRadius * 1.4,
+        3.5,
+        nuclear ? 14 : 9,
+        10,
+        1.15,
+        0.75
+      );
+      this.spawnBlockParticles(
+        cx,
+        surfY,
+        cz,
+        '#ffffff',
+        nuclear ? 34 : 22,
+        effRadius * 0.9,
+        8.5,
+        nuclear ? 18 : 11,
+        14,
+        1.25,
+        0.85
+      );
+
+      // Fling 3D physical water splash blocks spiraling high above the pond/ocean
+      const maxSplashBlocks = Math.min(nuclear ? 42 : 28, waterEntries.length);
+      const waterStride = Math.max(1, Math.ceil(waterEntries.length / Math.max(1, maxSplashBlocks)));
+      for (let i = 0; i < waterEntries.length; i += waterStride) {
+        const wBlk = waterEntries[i];
+        const dx = wBlk.x - cx + (Math.random() - 0.5) * 1.2;
+        const dz = wBlk.z - cz + (Math.random() - 0.5) * 1.2;
+        const len = Math.hypot(dx, dz) || 1;
+        const outSpd = (3.5 + Math.random() * 8.5) * Math.min(2.0, powerScale);
+        const upSpd = (10.5 + Math.random() * (nuclear ? 16 : 9.5)) * Math.min(1.85, powerScale);
+        this.spawnFallingDebris(
+          wBlk,
+          (dx / len) * outSpd,
+          upSpd,
+          (dz / len) * outSpd,
+          0.55 + Math.random() * 0.3,
+          0,
+          2.6,
+          true
+        );
       }
     }
 
@@ -4139,8 +4558,8 @@ export class VoxelGameEngine {
       }
     }
 
-    // Ignite outer flammable trees/wood in clear weather
-    if (this.weatherMode === 'clear') {
+    // Ignite outer flammable trees/wood in clear weather (suppressed on open-water blasts)
+    if (this.weatherMode === 'clear' && !isWaterBlast) {
       let ignitedCount = 0;
       const maxOuterFires = nuclear ? 28 : 12;
       for (const [fx, fy, fz] of fireIgniteCandidates) {
@@ -4161,9 +4580,15 @@ export class VoxelGameEngine {
         if (!below || !BLOCK_CATALOG[below.type].solid) continue;
         if (horiz <= poolR && ry <= cy) {
           if (Math.random() < 0.68) {
-            this.world.setBlock(rx, ry, rz, Math.random() < 0.22 ? 'uranium' : 'lava', false);
+            this.world.setBlock(
+              rx,
+              ry,
+              rz,
+              isWaterBlast ? 'obsidian' : Math.random() < 0.22 ? 'uranium' : 'lava',
+              false
+            );
           }
-        } else if (Math.random() < 0.16 && !this.world.getBlock(rx, ry, rz)) {
+        } else if (!isWaterBlast && Math.random() < 0.16 && !this.world.getBlock(rx, ry, rz)) {
           this.world.setBlock(rx, ry, rz, Math.random() < 0.4 ? 'obsidian' : 'fire', true);
         }
       }
@@ -4212,7 +4637,7 @@ export class VoxelGameEngine {
     }
 
     // Leave scattered fire patches on dry craters in clear weather
-    if (this.weatherMode === 'clear') {
+    if (this.weatherMode === 'clear' && !isWaterBlast) {
       let firesPlaced = 0;
       const maxFires = nuclear ? 18 : Math.min(12, Math.round(5 * powerScale));
       for (const [fx, fy, fz] of removedCoords) {
@@ -4233,6 +4658,18 @@ export class VoxelGameEngine {
       this.fluidFlowDist.delete(`${rx},${ry},${rz}`);
       this.enqueueFluidNeighbors(rx, ry, rz);
       if (this.fluidQueue.length >= 1650) break;
+    }
+    if (isWaterBlast) {
+      // Trigger realistic water rim surge back into the underwater crater
+      const rimR = Math.ceil(effRadius + 1);
+      for (let a = 0; a < 24 && this.fluidQueue.length < 1800; a++) {
+        const ang = (a / 24) * Math.PI * 2;
+        const rx = Math.round(cx + Math.cos(ang) * rimR);
+        const rz = Math.round(cz + Math.sin(ang) * rimR);
+        for (let wy = Math.max(1, maxWaterSurfaceY - 2); wy <= maxWaterSurfaceY + 1; wy++) {
+          this.enqueueFluidNeighbors(rx, wy, rz);
+        }
+      }
     }
 
     // Check & collapse any unsupported floating building sections created by the blast!
@@ -4582,10 +5019,11 @@ export class VoxelGameEngine {
       ];
 
       for (const center of scanCenters) {
-        const yMin = Math.max(1, center.cy - 6);
-        const yMax = Math.min(WORLD_MAX_Y, center.cy + 14);
-        for (let x = center.cx - 16; x <= center.cx + 16; x++) {
-          for (let z = center.cz - 16; z <= center.cz + 16; z++) {
+        const scanR = center.allowSpread ? 26 : 18;
+        const yMin = Math.max(1, center.cy - 8);
+        const yMax = Math.min(WORLD_MAX_Y, center.cy + 18);
+        for (let x = center.cx - scanR; x <= center.cx + scanR; x++) {
+          for (let z = center.cz - scanR; z <= center.cz + scanR; z++) {
             for (let y = yMin; y <= yMax; y++) {
               const b = this.world.getBlock(x, y, z);
               if (!b || b.type !== 'fire') continue;
@@ -4603,12 +5041,12 @@ export class VoxelGameEngine {
                 let sheltered = false;
                 for (let sy = y + 1; sy <= Math.min(WORLD_MAX_Y, y + 14); sy++) {
                   const sb = this.world.getBlock(x, sy, z);
-                  if (sb && BLOCK_CATALOG[sb.type].solid) {
+                  if (sb && sb.type !== 'leaves' && BLOCK_CATALOG[sb.type].solid) {
                     sheltered = true;
                     break;
                   }
                 }
-                if (!sheltered && Math.random() < (this.weatherMode === 'storm' ? 0.72 : 0.42)) {
+                if (!sheltered && Math.random() < (this.weatherMode === 'storm' ? 0.96 : 0.85)) {
                   rainedOut = true;
                 }
               }
@@ -4619,7 +5057,7 @@ export class VoxelGameEngine {
                 extinguished = true;
                 continue;
               }
-              if (!center.allowSpread) continue;
+              if (!center.allowSpread || this.weatherMode !== 'clear') continue;
 
             if (Math.random() < 0.42) {
               this.spawnBlockParticles(x, y + 0.35, z, Math.random() > 0.35 ? '#f97316' : '#fde047', 1);
@@ -5020,6 +5458,35 @@ export class VoxelGameEngine {
       }
     }
 
+    // 7c. Towering pond/ocean/river hydro blast water geysers
+    for (let i = this.activeWaterGeysers.length - 1; i >= 0; i--) {
+      const wg = this.activeWaterGeysers[i];
+      wg.age += dt;
+      wg.emitAccum += dt;
+      if (wg.emitAccum >= 0.055) {
+        wg.emitAccum = 0;
+        const progress = Math.min(1, wg.age / wg.duration);
+        const peakH = (wg.nuclear ? 28 : 13) * Math.sin(progress * Math.PI);
+        const colW = Math.max(1.8, wg.radius * 0.48 * (1 - progress * 0.45));
+        this.spawnBlockParticles(
+          wg.x + (Math.random() - 0.5) * colW,
+          wg.y + Math.max(0.5, peakH * (0.4 + Math.random() * 0.6)),
+          wg.z + (Math.random() - 0.5) * colW,
+          Math.random() < 0.55 ? '#e0f2fe' : '#38bdf8',
+          wg.nuclear ? 5 : 3,
+          colW * 1.4,
+          4.5,
+          6.5,
+          12,
+          1.25,
+          0.7
+        );
+      }
+      if (wg.age >= wg.duration) {
+        this.activeWaterGeysers.splice(i, 1);
+      }
+    }
+
     // 8. Flying blast debris & collapsing building blocks (crash, bounce, dust & vanish)
     for (let i = this.activeFallingBlocks.length - 1; i >= 0; i--) {
       const fb = this.activeFallingBlocks[i];
@@ -5035,10 +5502,29 @@ export class VoxelGameEngine {
       const gx = Math.round(fb.mesh.position.x);
       const gy = Math.floor(fb.mesh.position.y - 0.35 * fb.baseScale);
       const gz = Math.round(fb.mesh.position.z);
-      const hitSolid = fb.mesh.position.y <= 0.8 || this.world.isSolidAt(gx, gy, gz);
+      const hitBlock = this.world.getBlock(gx, gy, gz);
+      const hitSurface =
+        fb.mesh.position.y <= 0.8 ||
+        (hitBlock !== undefined && (BLOCK_CATALOG[hitBlock.type].solid || (fb.isWater && hitBlock.type === 'water')));
 
-      if (hitSolid && fb.vy < 0) {
-        if (fb.bouncesLeft > 0) {
+      if (hitSurface && fb.vy < 0) {
+        if (fb.isWater) {
+          this.spawnBlockParticles(
+            fb.mesh.position.x,
+            Math.max(1.1, fb.mesh.position.y),
+            fb.mesh.position.z,
+            Math.random() < 0.55 ? '#e0f2fe' : '#38bdf8',
+            7,
+            4.8,
+            2.2,
+            3.6,
+            12,
+            0.95,
+            0.42
+          );
+          fb.vanishing = true;
+          fb.maxAge = Math.min(fb.maxAge, fb.age + 0.08);
+        } else if (fb.bouncesLeft > 0) {
           fb.bouncesLeft--;
           fb.mesh.position.y = Math.max(1.2, gy + 1.0 - 0.1);
           fb.vy = Math.abs(fb.vy) * 0.28 + 1.2;
@@ -5254,6 +5740,7 @@ export class VoxelGameEngine {
   }
 
   private stepFluidAndChemistry(dt: number) {
+    this.fluidSimTime += dt;
     // 1. Ambient chemistry sparks & acid/lava reactions around player
     this.chemistryAccum += dt;
     let worldChanged = false;
@@ -5446,9 +5933,13 @@ export class VoxelGameEngine {
           continue;
         }
 
-        // Downward gravity flow
+        // Downward gravity flow (skip pouring back into recently AI-drained basins)
         let belowBlock = cell.y > 1 ? this.world.getBlock(cell.x, cell.y - 1, cell.z) : undefined;
-        if (cell.y > 1 && (!belowBlock || belowBlock.type === 'fire')) {
+        if (
+          cell.y > 1 &&
+          (!belowBlock || belowBlock.type === 'fire') &&
+          !this.isInsideFluidDrainZone(cell.x, cell.z)
+        ) {
           if (belowBlock?.type === 'fire') {
             this.spawnBlockParticles(cell.x, cell.y - 0.5, cell.z, '#cbd5e1', 5);
             soundEngine.playSplash();
@@ -5480,7 +5971,8 @@ export class VoxelGameEngine {
               nx < WORLD_MIN_XZ + 1 ||
               nx > WORLD_MAX_XZ - 1 ||
               nz < WORLD_MIN_XZ + 1 ||
-              nz > WORLD_MAX_XZ - 1
+              nz > WORLD_MAX_XZ - 1 ||
+              this.isInsideFluidDrainZone(nx, nz)
             ) {
               continue;
             }
@@ -6364,6 +6856,7 @@ export class VoxelGameEngine {
         )
       ) {
         if (carried.type === 'water' || carried.type === 'lava' || carried.type === 'acid') {
+          this.clearDrainZoneAt(nx, nz);
           this.fluidFlowDist.set(`${nx},${ny},${nz}`, 0);
         }
         this.enqueueFluidNeighbors(nx, ny, nz);
@@ -6805,6 +7298,7 @@ export class VoxelGameEngine {
         )
       ) {
         if (this.selectedBlock === 'water' || this.selectedBlock === 'lava' || this.selectedBlock === 'acid') {
+          this.clearDrainZoneAt(nx, nz);
           this.fluidFlowDist.set(`${nx},${ny},${nz}`, 0);
         }
         this.enqueueFluidNeighbors(nx, ny, nz);
@@ -7796,12 +8290,38 @@ export class VoxelGameEngine {
     this.companion.update(dt, this.world, this.playerPos, elapsed);
     this.inventions.update(dt, elapsed, this.ridingInventionId);
     this.bots.update(dt, this.world, this.playerPos, elapsed, this.companion.group.position);
-    this.creatures.update(dt, this.world, this.playerPos, this.companion.group.position, {
-      timeOfDay: this.timeOfDay,
-      weather: this.weatherMode,
-      radiationZones: this.activeRadiationZones,
-      activeFuses: this.activeTntFuses,
-    });
+    this.creatures.update(
+      dt,
+      this.world,
+      this.playerPos,
+      this.companion.group.position,
+      {
+        timeOfDay: this.timeOfDay,
+        weather: this.weatherMode,
+        radiationZones: this.activeRadiationZones,
+        activeFuses: this.activeTntFuses,
+      },
+      (vx, vy, vz, vColor, vHabitat, trailOnly) => {
+        if (trailOnly) {
+          this.spawnBlockParticles(vx, vy, vz, '#475569', 1, 1.4, 0.4, 0.8, 3, 0.75, 0.32);
+        } else {
+          this.spawnBlockParticles(vx, vy, vz, vColor, 12, 6.2, 1.8, 4.5, 10, 1.0, 0.5);
+          this.spawnBlockParticles(
+            vx,
+            vy + 0.2,
+            vz,
+            vHabitat === 'water' ? '#38bdf8' : '#f97316',
+            6,
+            4.5,
+            1.4,
+            3.2,
+            8,
+            0.85,
+            0.4
+          );
+        }
+      }
+    );
     if (!this.ridingInventionId && !this.ridingContraptionId) {
       this.resolvePlayerActorCollisions(false);
     }
