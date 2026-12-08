@@ -2781,14 +2781,14 @@ export class VoxelGameEngine {
     ) {
       return this.handleTechTrigger(kind, tx, ty, tz);
     }
-    // If lever was toggled OFF while an un-detonated bomb/thruster is wired right nearby, re-pulse it ON so AI switch flip actually detonates!
+    // If lever was toggled OFF while an un-detonated bomb/thruster is wired right nearby or downrange, re-pulse it ON so AI switch flip actually detonates!
     if (kind === 'lever' && !this.world.getBlock(tx, ty, tz)?.powered) {
       const nearEntries = this.world.getRedstoneEntries();
       const wiredBomb = nearEntries.find(
         (e) =>
           (e.type === 'nuke_core' || e.type === 'tnt' || e.type === 'thruster') &&
-          Math.hypot(e.x - tx, e.z - tz) <= 18 &&
-          Math.abs(e.y - ty) <= 8
+          Math.hypot(e.x - tx, e.z - tz) <= 135 &&
+          Math.abs(e.y - ty) <= 40
       );
       if (wiredBomb) {
         this.redstone.interactAt(tx, ty, tz, this.world);
@@ -2985,13 +2985,10 @@ export class VoxelGameEngine {
     const tntPlaced = report.materials.tnt ?? 0;
     const nukePlaced = report.materials.nuke_core ?? 0;
     const thrusterPlaced = report.materials.thruster ?? 0;
-    const switchPlaced =
-      (report.materials.redstone_lever ?? 0) +
-      (report.materials.redstone_button ?? 0) +
-      (report.materials.redstone_plate ?? 0);
+    const wirePlaced = report.materials.redstone_wire ?? 0;
 
-    // Only auto-wire if AI placed a static bomb/nuke cluster without any switch or thruster
-    if (tntPlaced + nukePlaced <= 0 || thrusterPlaced > 0 || switchPlaced > 0) {
+    // Only auto-wire if AI placed static bombs/nukes (missiles use thruster pads)
+    if (tntPlaced + nukePlaced <= 0 || thrusterPlaced > 0) {
       return null;
     }
 
@@ -3022,18 +3019,24 @@ export class VoxelGameEngine {
     const cz = Math.round(sz / bombs.length);
 
     const isNuclear = nukePlaced > 0 || (report.materials.uranium ?? 0) >= 2;
-    const minSafeCheck = isNuclear ? 52 : 36;
+    const minSafeDist = isNuclear ? 28 : 18;
+    const maxSafeCheck = 120;
 
-    // Skip only if a safe far switch already exists
-    const existingSw = entries.find(
-      (e) =>
-        (e.type === 'redstone_lever' ||
-          e.type === 'redstone_button' ||
-          e.type === 'redstone_plate') &&
-        Math.hypot(e.x - cx, e.z - cz) <= minSafeCheck &&
-        Math.abs(e.y - cy) <= 14
-    );
-    if (existingSw) return null;
+    // Skip only if a well-wired safe distant switch already exists
+    const existingSafeSw = entries.find((e) => {
+      if (
+        e.type !== 'redstone_lever' &&
+        e.type !== 'redstone_button' &&
+        e.type !== 'redstone_plate'
+      ) {
+        return false;
+      }
+      const d = Math.hypot(e.x - cx, e.z - cz);
+      return d >= minSafeDist && d <= maxSafeCheck && Math.abs(e.y - cy) <= 22;
+    });
+    if (existingSafeSw && wirePlaced >= Math.floor(minSafeDist * 0.6)) {
+      return null;
+    }
 
     // Choose cardinal direction pointing roughly toward player/open terrain
     const toPlayerX = this.playerPos.x - cx;
@@ -3047,7 +3050,7 @@ export class VoxelGameEngine {
 
     // Walk outward from bomb center along chosen axis until past outer casing
     let startDist = 1;
-    while (startDist <= 8) {
+    while (startDist <= 10) {
       const px = cx + dirX * startDist;
       const pz = cz + dirZ * startDist;
       const blk = this.world.getBlock(px, cy, pz);
@@ -3057,46 +3060,65 @@ export class VoxelGameEngine {
       startDist++;
     }
 
-    // Far safe stand-off distance: 26-32 blocks for bombs, 38-46 blocks for atom bombs
+    // Far safe stand-off distance: 26-34 blocks for bombs, 40-48 blocks for atom bombs
     const lineLen = isNuclear
-      ? Math.min(46, Math.max(38, 36 + Math.round(nukePlaced * 1.5)))
-      : Math.min(32, Math.max(24, 22 + Math.round(tntPlaced * 0.8)));
+      ? Math.min(48, Math.max(40, 38 + Math.round(nukePlaced * 1.5)))
+      : Math.min(34, Math.max(26, 24 + Math.round(tntPlaced * 0.8)));
 
-    let prevY = cy;
+    let prevY = THREE.MathUtils.clamp(cy, 2, WORLD_MAX_Y - 3);
     let endX = cx + dirX * (startDist + lineLen);
     let endZ = cz + dirZ * (startDist + lineLen);
-    let endY = cy;
+    let endY = prevY;
     let placedWireCount = 0;
 
     for (let step = 0; step < lineLen; step++) {
-      const wx = THREE.MathUtils.clamp(cx + dirX * (startDist + step), WORLD_MIN_XZ + 1, WORLD_MAX_XZ - 1);
-      const wz = THREE.MathUtils.clamp(cz + dirZ * (startDist + step), WORLD_MIN_XZ + 1, WORLD_MAX_XZ - 1);
+      const wx = THREE.MathUtils.clamp(cx + dirX * (startDist + step), WORLD_MIN_XZ + 2, WORLD_MAX_XZ - 2);
+      const wz = THREE.MathUtils.clamp(cz + dirZ * (startDist + step), WORLD_MIN_XZ + 2, WORLD_MAX_XZ - 2);
       const surfY = this.world.getSurfaceY(wx, wz);
 
-      // Keep signal repeaters (and their immediate input/output cells) on a level Y height so back/front link stays unbroken
-      const isRepeaterStep = step >= 10 && step <= lineLen - 4 && step % 12 === 0;
+      // Keep signal repeaters (and immediate neighbor cells) on flat Y for clean boosting; boost every 22 blocks
+      const isRepeaterStep = step >= 16 && step <= lineLen - 4 && step % 22 === 0;
       const nearRepeater =
         isRepeaterStep ||
-        (step >= 9 && step <= lineLen - 3 && ((step + 1) % 12 === 0 || (step - 1) % 12 === 0));
+        (step >= 15 && step <= lineLen - 3 && ((step + 1) % 22 === 0 || (step - 1) % 22 === 0));
 
-      const targetY = nearRepeater
-        ? prevY
-        : Math.abs(surfY + 1 - prevY) <= 1
-        ? surfY + 1
-        : prevY + Math.sign(surfY + 1 - prevY);
-      const wy = THREE.MathUtils.clamp(targetY, 2, WORLD_MAX_Y - 2);
+      let targetY = step === 0 ? prevY : surfY + 1;
+      if (nearRepeater) {
+        targetY = prevY;
+      }
+      const wy = THREE.MathUtils.clamp(targetY, 2, WORLD_MAX_Y - 3);
 
-      // Clear low leaves/wood blocking the wire path and ensure solid slate support underneath
+      // Build vertical wire riser on steep cliffs/steps so signal never breaks across >1 Y jumps
+      if (step > 0 && Math.abs(wy - prevY) > 1) {
+        const yStep = wy > prevY ? 1 : -1;
+        for (let ry = prevY + yStep; ry !== wy; ry += yStep) {
+          const rBlk = this.world.getBlock(wx, ry, wz);
+          if (rBlk && !BOMB_EXPLOSIVE_TYPES.has(rBlk.type)) {
+            this.world.removeBlock(wx, ry, wz);
+          }
+          if (!this.world.isSolidAt(wx, ry - 1, wz)) {
+            this.world.setBlock(wx, ry - 1, wz, 'slate', true);
+          }
+          this.world.setBlock(wx, ry, wz, 'redstone_wire', true);
+          placedWireCount++;
+        }
+      }
+
+      // Clear any obstructing non-bomb block along wire path and ensure solid slate support underneath
       const existingAt = this.world.getBlock(wx, wy, wz);
-      if (existingAt && (existingAt.type === 'leaves' || existingAt.type === 'fire')) {
+      if (existingAt && !BOMB_EXPLOSIVE_TYPES.has(existingAt.type)) {
         this.world.removeBlock(wx, wy, wz);
+      }
+      const existingAbove = this.world.getBlock(wx, wy + 1, wz);
+      if (existingAbove && existingAbove.type === 'leaves') {
+        this.world.removeBlock(wx, wy + 1, wz);
       }
       if (!this.world.isSolidAt(wx, wy - 1, wz)) {
         this.world.setBlock(wx, wy - 1, wz, 'slate', true);
       }
 
       const curBlk = this.world.getBlock(wx, wy, wz);
-      if (!curBlk || !BLOCK_CATALOG[curBlk.type].solid) {
+      if (!curBlk || !BOMB_EXPLOSIVE_TYPES.has(curBlk.type)) {
         if (isRepeaterStep) {
           this.world.setBlock(wx, wy, wz, 'redstone_repeater', true, undefined, 'cube', repeaterFacing);
         } else {
@@ -3119,6 +3141,13 @@ export class VoxelGameEngine {
     this.world.setBlock(swX, pedY - 1, swZ, 'slate', true);
     this.world.setBlock(swX, pedY, swZ, 'slate', true);
     this.world.setBlock(swX, pedY + 1, swZ, 'redstone_button', true);
+    const sideX = THREE.MathUtils.clamp(swX + (dirZ !== 0 ? 1 : 0), WORLD_MIN_XZ + 1, WORLD_MAX_XZ - 1);
+    const sideZ = THREE.MathUtils.clamp(swZ + (dirX !== 0 ? 1 : 0), WORLD_MIN_XZ + 1, WORLD_MAX_XZ - 1);
+    if (!this.world.isSolidAt(sideX, pedY, sideZ)) {
+      this.world.setBlock(sideX, pedY, sideZ, 'slate', true);
+    }
+    this.world.setBlock(sideX, pedY + 1, sideZ, 'lantern', true);
+
     this.world.syncMeshes();
     this.redstone.markDirty();
     this.spawnBlockParticles(swX, pedY + 1.4, swZ, '#38bdf8', 12);

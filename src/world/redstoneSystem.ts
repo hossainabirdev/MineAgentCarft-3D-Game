@@ -35,6 +35,21 @@ const NEIGHBORS_6: Array<[number, number, number]> = [
   [0, 0, -1],
 ];
 
+const WIRE_MAX_SIGNAL = 128;
+
+const CASING_CONDUCTOR_TYPES = new Set<string>([
+  'iron',
+  'copper',
+  'slate',
+  'obsidian',
+  'black_concrete',
+  'gray_concrete',
+  'light_gray_concrete',
+  'uranium',
+  'tnt',
+  'nuke_core',
+]);
+
 export class RedstoneSystem {
   private readonly activeLevers = new Set<string>();
   private readonly buttonTimers = new Map<string, number>();
@@ -146,14 +161,14 @@ export class RedstoneSystem {
     }
 
     if (entry.type === 'redstone_button') {
-      this.buttonTimers.set(key, 1.25);
+      this.buttonTimers.set(key, 1.8);
       soundEngine.playClick(true);
       this.dirty = true;
       return 'button';
     }
 
     if (entry.type === 'redstone_plate') {
-      this.manualPlateTimers.set(key, 1.1);
+      this.manualPlateTimers.set(key, 1.4);
       soundEngine.playClick(true);
       this.dirty = true;
       return 'plate';
@@ -243,7 +258,7 @@ export class RedstoneSystem {
     }
 
     this.tickAccum += dt;
-    if (!this.dirty && this.tickAccum < 0.1) {
+    if (!this.dirty && this.tickAccum < 0.06) {
       return;
     }
     this.tickAccum = 0;
@@ -288,6 +303,79 @@ export class RedstoneSystem {
       }
     };
 
+    const conductCasingAndPayloads = (ox: number, oy: number, oz: number) => {
+      const seen = new Set<string>([coordKey(ox, oy, oz)]);
+      const cq: Array<{ x: number; y: number; z: number; depth: number }> = [];
+      for (const [dx, dy, dz] of NEIGHBORS_6) {
+        const ax = ox + dx;
+        const ay = oy + dy;
+        const az = oz + dz;
+        if (ay < 1 || ay > WORLD_MAX_Y) continue;
+        const ak = coordKey(ax, ay, az);
+        weakPower.add(ak);
+        const ab = world.getBlock(ax, ay, az);
+        if (!ab) continue;
+        if (CASING_CONDUCTOR_TYPES.has(ab.type)) {
+          seen.add(ak);
+          cq.push({ x: ax, y: ay, z: az, depth: 1 });
+        } else if (
+          BLOCK_CATALOG[ab.type].solid &&
+          ab.type !== 'glass' &&
+          ab.type !== 'tinted_glass' &&
+          ab.type !== 'redstone_lamp' &&
+          ab.type !== 'redstone_piston'
+        ) {
+          // Standard 1-hop solid block conduction into adjacent warheads/devices
+          for (const [cx, cy, cz] of NEIGHBORS_6) {
+            const tx = ax + cx;
+            const ty = ay + cy;
+            const tz = az + cz;
+            const inner = world.getBlock(tx, ty, tz);
+            if (
+              inner &&
+              (inner.type === 'tnt' ||
+                inner.type === 'nuke_core' ||
+                inner.type === 'uranium' ||
+                inner.type === 'thruster')
+            ) {
+              weakPower.add(coordKey(tx, ty, tz));
+              if (inner.type === 'uranium') {
+                seen.add(coordKey(tx, ty, tz));
+                cq.push({ x: tx, y: ty, z: tz, depth: 1 });
+              }
+            }
+          }
+        }
+      }
+
+      // Penetrate up to 3 layers of bomb casing / uranium so outer-shell wires always reach enclosed warheads
+      while (cq.length > 0 && seen.size < 48) {
+        const curC = cq.shift()!;
+        if (curC.depth >= 3) continue;
+        for (const [cx, cy, cz] of NEIGHBORS_6) {
+          const nx = curC.x + cx;
+          const ny = curC.y + cy;
+          const nz = curC.z + cz;
+          if (ny < 1 || ny > WORLD_MAX_Y) continue;
+          const nk = coordKey(nx, ny, nz);
+          if (seen.has(nk)) continue;
+          const nb = world.getBlock(nx, ny, nz);
+          if (!nb) continue;
+          if (
+            nb.type === 'tnt' ||
+            nb.type === 'nuke_core' ||
+            nb.type === 'uranium' ||
+            nb.type === 'thruster' ||
+            CASING_CONDUCTOR_TYPES.has(nb.type)
+          ) {
+            seen.add(nk);
+            weakPower.add(nk);
+            cq.push({ x: nx, y: ny, z: nz, depth: curC.depth + 1 });
+          }
+        }
+      }
+    };
+
     const energizeFromSource = (sx: number, sy: number, sz: number) => {
       const sKey = coordKey(sx, sy, sz);
       strongPower.add(sKey);
@@ -299,7 +387,7 @@ export class RedstoneSystem {
         strongPower.add(nk);
         const nb = world.getBlock(nx, ny, nz);
         if (nb?.type === 'redstone_wire') {
-          addWirePower(nx, ny, nz, 15);
+          addWirePower(nx, ny, nz, WIRE_MAX_SIGNAL);
         }
       }
     };
@@ -337,11 +425,19 @@ export class RedstoneSystem {
         const { dx, dz } = facingToVec(b.facing);
         const fx = b.x + dx;
         const fz = b.z + dz;
-        const fk = coordKey(fx, b.y, fz);
-        strongPower.add(fk);
-        const target = world.getBlock(fx, b.y, fz);
-        if (target?.type === 'redstone_wire') {
-          addWirePower(fx, b.y, fz, 15);
+        for (const dy of [0, 1, -1]) {
+          const fy = b.y + dy;
+          if (fy < 1 || fy > WORLD_MAX_Y) continue;
+          const fk = coordKey(fx, fy, fz);
+          if (dy === 0) {
+            strongPower.add(fk);
+          }
+          const target = world.getBlock(fx, fy, fz);
+          if (target?.type === 'redstone_wire') {
+            addWirePower(fx, fy, fz, WIRE_MAX_SIGNAL);
+          } else if (dy !== 0 && target) {
+            strongPower.add(fk);
+          }
         }
       }
     }
@@ -371,7 +467,7 @@ export class RedstoneSystem {
               }
               weakPower.add(coordKey(nx, ny, nz));
               if (nb.type === 'redstone_wire') {
-                addWirePower(nx, ny, nz, 15);
+                addWirePower(nx, ny, nz, WIRE_MAX_SIGNAL);
               }
             }
           }
@@ -393,48 +489,19 @@ export class RedstoneSystem {
         weakPower.add(nk);
         const nb = world.getBlock(nx, ny, nz);
         if (nb?.type === 'redstone_wire') {
-          addWirePower(nx, ny, nz, 15);
+          addWirePower(nx, ny, nz, WIRE_MAX_SIGNAL);
         }
       }
+      conductCasingAndPayloads(sx, sy, sz);
     }
 
-    // 2. Propagate Redstone Wire signal (strength 1..15, steps +-1 Y onto stairs/hills)
+    // 2. Propagate Redstone Wire signal (strength 1..128, steps +-1 Y onto stairs/hills & vertical wire risers)
     let head = 0;
     while (head < bfsQueue.length) {
       const cur = bfsQueue[head++];
       weakPower.add(coordKey(cur.x, cur.y, cur.z));
-      for (const [dx, dy, dz] of NEIGHBORS_6) {
-        const ax = cur.x + dx;
-        const ay = cur.y + dy;
-        const az = cur.z + dz;
-        weakPower.add(coordKey(ax, ay, az));
-        const adjBlk = world.getBlock(ax, ay, az);
-        // Conduct wire trigger pulse through metal/stone bomb casings & thruster pads directly into enclosed warheads/engines
-        if (
-          adjBlk &&
-          BLOCK_CATALOG[adjBlk.type].solid &&
-          adjBlk.type !== 'glass' &&
-          adjBlk.type !== 'tinted_glass' &&
-          adjBlk.type !== 'redstone_lamp' &&
-          adjBlk.type !== 'redstone_piston'
-        ) {
-          for (const [cx, cy, cz] of NEIGHBORS_6) {
-            const tx = ax + cx;
-            const ty = ay + cy;
-            const tz = az + cz;
-            const inner = world.getBlock(tx, ty, tz);
-            if (
-              inner &&
-              (inner.type === 'tnt' ||
-                inner.type === 'nuke_core' ||
-                inner.type === 'uranium' ||
-                inner.type === 'thruster')
-            ) {
-              weakPower.add(coordKey(tx, ty, tz));
-            }
-          }
-        }
-      }
+      conductCasingAndPayloads(cur.x, cur.y, cur.z);
+
       if (cur.power <= 1) continue;
       const nextP = cur.power - 1;
 
@@ -448,6 +515,16 @@ export class RedstoneSystem {
           if (nb?.type === 'redstone_wire') {
             addWirePower(nx, ny, nz, nextP);
           }
+        }
+      }
+
+      // Vertical wire-to-wire continuity for shafts & steep pedestals
+      for (const vdy of [-1, 1]) {
+        const vy = cur.y + vdy;
+        if (vy < 1 || vy > WORLD_MAX_Y) continue;
+        const vb = world.getBlock(cur.x, vy, cur.z);
+        if (vb?.type === 'redstone_wire') {
+          addWirePower(cur.x, vy, cur.z, nextP);
         }
       }
     }
@@ -475,9 +552,20 @@ export class RedstoneSystem {
         isPowered = plateActiveKeys.has(k);
       } else if (b.type === 'redstone_repeater') {
         const { dx, dz } = facingToVec(b.facing);
-        const backK = coordKey(b.x - dx, b.y, b.z - dz);
-        const receivingBack =
-          strongPower.has(backK) || (wirePower.get(backK) ?? 0) > 0 || this.repeaterPrevPowered.has(backK);
+        let receivingBack = false;
+        for (const dy of [0, -1, 1]) {
+          const by = b.y + dy;
+          if (by < 1 || by > WORLD_MAX_Y) continue;
+          const backK = coordKey(b.x - dx, by, b.z - dz);
+          if (
+            strongPower.has(backK) ||
+            (wirePower.get(backK) ?? 0) > 0 ||
+            this.repeaterPrevPowered.has(backK)
+          ) {
+            receivingBack = true;
+            break;
+          }
+        }
         isPowered = receivingBack;
         if (isPowered) {
           nextRepeaterPowered.add(k);
