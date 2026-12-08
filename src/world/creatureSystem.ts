@@ -1437,6 +1437,14 @@ export class CreatureManager {
     return `${this.creatures.length} living [${tally}] — ${named.slice(0, 8).join('; ')}`;
   }
 
+  public getRadarMarkers(): Array<{ x: number; z: number; habitat: 'sky' | 'land' | 'water' }> {
+    return this.creatures.map((c) => ({
+      x: Math.round(c.position.x),
+      z: Math.round(c.position.z),
+      habitat: c.habitat,
+    }));
+  }
+
   public exportAll(): SerializedCreatureRecord[] {
     return this.creatures.map((c) => ({
       id: c.id,

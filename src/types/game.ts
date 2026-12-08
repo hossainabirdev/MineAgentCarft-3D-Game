@@ -782,6 +782,7 @@ export interface AimTargetContext {
 
 export interface WorldRadarSnapshot {
   player: { x: number; y: number; z: number; yaw: number };
+  playerBiome?: string;
   companion: { x: number; z: number; busy: boolean };
   bots: Array<{ name: string; role: BotRole; x: number; z: number }>;
   inventions: Array<{
@@ -806,7 +807,24 @@ export interface WorldRadarSnapshot {
     x: number;
     z: number;
   }>;
+  explosives?: Array<{
+    kind: 'tnt' | 'nuke' | 'missile';
+    x: number;
+    z: number;
+    armed?: boolean;
+  }>;
+  radiationZones?: Array<{
+    x: number;
+    z: number;
+    radius: number;
+  }>;
+  creatures?: Array<{
+    x: number;
+    z: number;
+    habitat: 'sky' | 'land' | 'water';
+  }>;
   timeOfDay: 'day' | 'sunset' | 'night';
+  weather?: WeatherMode;
 }
 
 export interface WorldContextSnapshot {

@@ -379,10 +379,22 @@ export class VoxelGameEngine {
   private readonly cloudsGroup = new THREE.Group();
   private readonly starsPoints: THREE.Points;
   private readonly starsMat: THREE.PointsMaterial;
+  private readonly sunDisc: THREE.Mesh;
+  private readonly moonDisc: THREE.Mesh;
   private readonly sunLight: THREE.DirectionalLight;
   private readonly hemiLight: THREE.HemisphereLight;
   private readonly hearthLight: THREE.PointLight;
   private readonly skyColor = new THREE.Color('#8bc6ec');
+  private isCameraSubmerged = false;
+  private mapRasterCache: {
+    width: number;
+    height: number;
+    step: number;
+    rgba: Uint8ClampedArray;
+    heights: Uint8Array;
+    capturedAt: number;
+    modCount: number;
+  } | null = null;
   private readonly clock = new THREE.Clock();
   private readonly raycaster = new THREE.Raycaster();
 
@@ -692,6 +704,34 @@ export class VoxelGameEngine {
     });
     this.starsPoints = new THREE.Points(starsGeo, this.starsMat);
     this.scene.add(this.starsPoints);
+
+    // Celestial Sun & Moon discs (high-altitude sky landmarks, fog-immune)
+    const sunGeo = new THREE.CircleGeometry(22, 24);
+    const sunMat = new THREE.MeshBasicMaterial({
+      color: '#fef08a',
+      fog: false,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.95,
+    });
+    this.sunDisc = new THREE.Mesh(sunGeo, sunMat);
+    this.sunDisc.position.set(170, 260, 125);
+    this.sunDisc.lookAt(0, WORLD_BASE_SURFACE_Y, 0);
+    this.scene.add(this.sunDisc);
+
+    const moonGeo = new THREE.CircleGeometry(16, 20);
+    const moonMat = new THREE.MeshBasicMaterial({
+      color: '#dbeafe',
+      fog: false,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.92,
+    });
+    this.moonDisc = new THREE.Mesh(moonGeo, moonMat);
+    this.moonDisc.position.set(-150, 235, 165);
+    this.moonDisc.lookAt(0, WORLD_BASE_SURFACE_Y, 0);
+    this.moonDisc.visible = false;
+    this.scene.add(this.moonDisc);
 
     // Block materials & voxel world
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
@@ -1874,11 +1914,51 @@ export class VoxelGameEngine {
       this.hearthLight.intensity = 5.5;
       this.cloudsGroup.visible = false;
     }
+
+    // Sync Sun & Moon sky discs with time-of-day & weather
+    const sunMat = this.sunDisc.material as THREE.MeshBasicMaterial;
+    const moonMat = this.moonDisc.material as THREE.MeshBasicMaterial;
+    if (tod === 'day') {
+      this.sunDisc.visible = wx !== 'storm';
+      this.sunDisc.position.set(this.playerPos.x + 170, 255, this.playerPos.z + 125);
+      this.sunDisc.lookAt(this.playerPos);
+      sunMat.color.set(wx === 'clear' ? '#fef08a' : '#e2e8f0');
+      sunMat.opacity = wx === 'clear' ? 0.96 : 0.35;
+      this.moonDisc.visible = false;
+    } else if (tod === 'sunset') {
+      this.sunDisc.visible = wx !== 'storm';
+      this.sunDisc.position.set(this.playerPos.x - 245, 76, this.playerPos.z - 130);
+      this.sunDisc.lookAt(this.playerPos);
+      sunMat.color.set('#fb923c');
+      sunMat.opacity = wx === 'clear' ? 0.95 : 0.4;
+      this.moonDisc.visible = wx === 'clear';
+      this.moonDisc.position.set(this.playerPos.x + 210, 145, this.playerPos.z + 140);
+      this.moonDisc.lookAt(this.playerPos);
+      moonMat.opacity = 0.35;
+    } else {
+      this.sunDisc.visible = false;
+      this.moonDisc.visible = wx !== 'storm';
+      this.moonDisc.position.set(this.playerPos.x - 150, 235, this.playerPos.z + 165);
+      this.moonDisc.lookAt(this.playerPos);
+      moonMat.opacity = wx === 'clear' ? 0.94 : 0.35;
+    }
+
     this.syncSunShadowPosition();
 
     if (this.lightningFlash > 0.01) {
       this.sunLight.intensity += this.lightningFlash * 2.2;
       this.skyColor.lerp(_pColor.set('#dbeafe'), Math.min(0.65, this.lightningFlash * 0.55));
+    }
+
+    if (this.isCameraSubmerged) {
+      this.skyColor.set(tod === 'night' ? '#072238' : '#0d4a70');
+      this.scene.background = this.skyColor;
+      if (this.scene.fog instanceof THREE.Fog) {
+        this.scene.fog.color.copy(this.skyColor);
+        this.scene.fog.near = 1.5;
+        this.scene.fog.far = 26;
+      }
+      return;
     }
 
     this.scene.background = this.skyColor;
@@ -2388,15 +2468,84 @@ export class VoxelGameEngine {
     }
   }
 
+  public getWorldMapRaster(force = false): {
+    width: number;
+    height: number;
+    step: number;
+    rgba: Uint8ClampedArray;
+    heights: Uint8Array;
+  } {
+    const now = performance.now();
+    const modCount = this.world.getModifiedBlockCount();
+    if (
+      !force &&
+      this.mapRasterCache &&
+      this.mapRasterCache.modCount === modCount &&
+      now - this.mapRasterCache.capturedAt < 1400
+    ) {
+      return this.mapRasterCache;
+    }
+    const sampled = this.world.sampleTopDownMapRaster(2);
+    this.mapRasterCache = {
+      ...sampled,
+      capturedAt: now,
+      modCount,
+    };
+    return this.mapRasterCache;
+  }
+
+  public getTerrainColumnSummary(x: number, z: number): {
+    x: number;
+    y: number;
+    z: number;
+    biome: string;
+  } {
+    const cx = THREE.MathUtils.clamp(Math.round(x), WORLD_MIN_XZ, WORLD_MAX_XZ);
+    const cz = THREE.MathUtils.clamp(Math.round(z), WORLD_MIN_XZ, WORLD_MAX_XZ);
+    return {
+      x: cx,
+      y: this.world.getSurfaceY(cx, cz),
+      z: cz,
+      biome: this.world.getBiomeLabelAt(cx, cz),
+    };
+  }
+
   public getRadarSnapshot(): WorldRadarSnapshot {
     const queue = this.companion.getQueueSummary();
+    const px = Math.round(this.playerPos.x);
+    const pz = Math.round(this.playerPos.z);
+
+    // Group placed & armed explosives cleanly for radar plotting
+    const explosives: NonNullable<WorldRadarSnapshot['explosives']> = [];
+    for (const f of this.activeTntFuses) {
+      explosives.push({
+        kind: f.isNuclear ? 'nuke' : 'tnt',
+        x: Math.round(f.x),
+        z: Math.round(f.z),
+        armed: true,
+      });
+    }
+    for (const e of this.world.getRedstoneEntries()) {
+      if (e.type !== 'tnt' && e.type !== 'nuke_core' && e.type !== 'thruster') continue;
+      const kind: 'tnt' | 'nuke' | 'missile' =
+        e.type === 'nuke_core' ? 'nuke' : e.type === 'thruster' ? 'missile' : 'tnt';
+      const dup = explosives.some(
+        (ex) => Math.abs(ex.x - e.x) <= 3 && Math.abs(ex.z - e.z) <= 3 && ex.kind === kind
+      );
+      if (!dup) {
+        explosives.push({ kind, x: e.x, z: e.z, armed: false });
+      }
+      if (explosives.length >= 48) break;
+    }
+
     return {
       player: {
-        x: Math.round(this.playerPos.x),
+        x: px,
         y: Math.round(this.playerPos.y),
-        z: Math.round(this.playerPos.z),
+        z: pz,
         yaw: this.yaw,
       },
+      playerBiome: this.world.getBiomeLabelAt(px, pz),
       companion: {
         x: Math.round(this.companion.group.position.x),
         z: Math.round(this.companion.group.position.z),
@@ -2430,7 +2579,15 @@ export class VoxelGameEngine {
         x2: Math.max(s.x1, s.x2),
         z2: Math.max(s.z1, s.z2),
       })),
+      explosives,
+      radiationZones: this.activeRadiationZones.map((rz) => ({
+        x: Math.round(rz.x),
+        z: Math.round(rz.z),
+        radius: Math.round(rz.radius),
+      })),
+      creatures: this.creatures.getRadarMarkers(),
       timeOfDay: this.timeOfDay,
+      weather: this.weatherMode,
     };
   }
 
@@ -7669,6 +7826,32 @@ export class VoxelGameEngine {
 
     if (!renderScene) return;
 
+    const camSubmergedNow =
+      this.world.getBlock(
+        Math.round(this.camera.position.x),
+        Math.round(this.camera.position.y),
+        Math.round(this.camera.position.z)
+      )?.type === 'water';
+    if (camSubmergedNow !== this.isCameraSubmerged) {
+      this.isCameraSubmerged = camSubmergedNow;
+      this.applyEnvironmentMood();
+    }
+    if (camSubmergedNow && Math.random() < 0.35) {
+      this.spawnBlockParticles(
+        this.playerPos.x + (Math.random() - 0.5) * 1.6,
+        this.playerPos.y + 0.6 + Math.random() * 0.9,
+        this.playerPos.z + (Math.random() - 0.5) * 1.6,
+        '#bae6fd',
+        1,
+        0.5,
+        1.8,
+        0.6,
+        -1.2,
+        0.75,
+        0.24
+      );
+    }
+
     const headBlock = this.world.getBlock(
       Math.round(this.playerPos.x),
       Math.round(this.playerPos.y + 1.45),
@@ -7955,6 +8138,10 @@ export class VoxelGameEngine {
     (this.placeGhostBox.material as THREE.Material).dispose();
     this.starsPoints.geometry.dispose();
     this.starsMat.dispose();
+    this.sunDisc.geometry.dispose();
+    (this.sunDisc.material as THREE.Material).dispose();
+    this.moonDisc.geometry.dispose();
+    (this.moonDisc.material as THREE.Material).dispose();
     this.particleMesh.geometry.dispose();
     (this.particleMesh.material as THREE.Material).dispose();
     this.carriedInvPreviewMat.dispose();

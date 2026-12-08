@@ -641,6 +641,144 @@ export class VoxelWorld {
     return 0;
   }
 
+  public getBiomeLabelAt(x: number, z: number): string {
+    if (this.currentPreset === 'flat') return 'Flat Builder Plain';
+    const distCenter = Math.hypot(x, z);
+    const edgeDist = Math.max(Math.abs(x), Math.abs(z));
+    if (edgeDist > 128) {
+      if (x <= 0 && z <= 0) return 'NW Glacier Peaks';
+      if (x > 0 && z <= 0) return 'NE Redwood Canyon';
+      if (x > 0 && z > 0) return 'SE Volcanic Caldera';
+      return 'SW Coral Archipelago';
+    }
+    const riverCenterX = -42 + Math.sin(z * 0.055) * 6.5;
+    if (Math.abs(x - riverCenterX) < 5 && z > -76 && z < 110 && !(x < -42 && z < -36)) {
+      return 'West River Valley';
+    }
+    if (this.currentPreset === 'alpine' && distCenter > 26) return 'Alpine Peaks';
+    if (this.currentPreset === 'desert' && distCenter > 22) return 'Desert Oasis';
+    if (x < -42 && z < -36) return 'NW Alpine Foothills';
+    if (x > 40 && z > 30) return 'Desert Oasis';
+    if (x > 36 && z < -32) return 'East Woodland';
+    if (x < -42 && z > 38) return 'SW Harbor Cove';
+    if (distCenter <= 34) return 'Central Spawn Plain';
+    if (z < -30) return 'North Meadow';
+    if (z > 30) return 'South Valley';
+    return 'Central Grasslands';
+  }
+
+  public sampleTopDownMapRaster(step = 2): {
+    width: number;
+    height: number;
+    step: number;
+    rgba: Uint8ClampedArray;
+    heights: Uint8Array;
+  } {
+    const dim = Math.floor((WORLD_MAX_XZ - WORLD_MIN_XZ) / step) + 1;
+    const rgba = new Uint8ClampedArray(dim * dim * 4);
+    const heights = new Uint8Array(dim * dim);
+
+    // Pre-cache RGB lookup per BlockType for instant rasterization
+    const colorCache = new Map<BlockType, [number, number, number]>();
+    for (const t of BLOCK_TYPES) {
+      const hex = BLOCK_CATALOG[t]?.color ?? '#64748b';
+      const clean = hex.startsWith('#') ? hex.slice(1) : hex;
+      const num = parseInt(clean.length === 3 ? clean.replace(/(.)/g, '$1$1') : clean, 16);
+      colorCache.set(t, [(num >> 16) & 255, (num >> 8) & 255, num & 255]);
+    }
+
+    for (let pz = 0; pz < dim; pz++) {
+      const wz = Math.min(WORLD_MAX_XZ, WORLD_MIN_XZ + pz * step);
+      for (let px = 0; px < dim; px++) {
+        const wx = Math.min(WORLD_MAX_XZ, WORLD_MIN_XZ + px * step);
+        const base = ((wx - WORLD_MIN_XZ) * GRID_SPAN_XZ + (wz - WORLD_MIN_XZ)) * GRID_SPAN_Y;
+
+        let solidY = 0;
+        for (let y = WORLD_MAX_Y; y >= 0; y--) {
+          if (this.solidGrid[base + y] === 1) {
+            solidY = y;
+            break;
+          }
+        }
+
+        let topType: BlockType | null = null;
+        let topY = solidY;
+        let isAi = false;
+
+        // Check non-solid surface fluid (water / lava / acid) above solid floor
+        if (solidY < WORLD_WATER_Y) {
+          const wEntry = this.blocks.get(base + WORLD_WATER_Y);
+          if (wEntry && (wEntry.type === 'water' || wEntry.type === 'lava' || wEntry.type === 'acid')) {
+            topType = wEntry.type;
+            topY = WORLD_WATER_Y;
+            isAi = Boolean(wEntry.byAI);
+          }
+        }
+        if (!topType) {
+          // Check just above solidY for flowing fluid or lava crater
+          const aboveEntry = solidY + 1 <= WORLD_MAX_Y ? this.blocks.get(base + solidY + 1) : undefined;
+          if (
+            aboveEntry &&
+            (aboveEntry.type === 'lava' || aboveEntry.type === 'water' || aboveEntry.type === 'acid' || aboveEntry.type === 'fire')
+          ) {
+            topType = aboveEntry.type;
+            topY = solidY + 1;
+            isAi = Boolean(aboveEntry.byAI);
+          } else {
+            const sEntry = this.blocks.get(base + solidY);
+            if (sEntry) {
+              topType = sEntry.type;
+              isAi = Boolean(sEntry.byAI);
+            } else if (this.isVirtualUndergroundAt(wx, solidY, wz)) {
+              topType = this.computeUndergroundType(wx, solidY, wz);
+            }
+          }
+        }
+
+        const outIdx = pz * dim + px;
+        heights[outIdx] = topY;
+
+        const rgb = topType ? colorCache.get(topType) ?? [100, 116, 139] : [15, 23, 42];
+        let r = rgb[0];
+        let g = rgb[1];
+        let b = rgb[2];
+
+        // Water depth tinting & glowing hazard boost
+        if (topType === 'water') {
+          const depth = Math.max(0, WORLD_WATER_Y - solidY);
+          const shade = Math.max(0.68, 1.0 - depth * 0.08);
+          r = Math.round(r * shade);
+          g = Math.round(g * shade);
+          b = Math.round(Math.min(255, b * (0.95 + (1 - shade) * 0.25)));
+        } else {
+          // NW directional relief hillshading from cached height neighbors
+          const hLeft = px > 0 ? heights[outIdx - 1] : topY;
+          const hUp = pz > 0 ? heights[outIdx - dim] : topY;
+          const slope = (topY - hLeft) * 0.5 + (topY - hUp) * 0.5;
+          const shade = Math.max(0.72, Math.min(1.24, 1.0 + slope * 0.095));
+          r = Math.min(255, Math.round(r * shade));
+          g = Math.min(255, Math.round(g * shade));
+          b = Math.min(255, Math.round(b * shade));
+        }
+
+        // Player / AI placed architecture tint so built bases pop cleanly
+        if (isAi && topType !== 'water') {
+          r = Math.min(255, Math.round(r * 1.06 + 10));
+          g = Math.min(255, Math.round(g * 1.08 + 12));
+          b = Math.min(255, Math.round(b * 1.04 + 6));
+        }
+
+        const rgbaOff = outIdx * 4;
+        rgba[rgbaOff] = r;
+        rgba[rgbaOff + 1] = g;
+        rgba[rgbaOff + 2] = b;
+        rgba[rgbaOff + 3] = 255;
+      }
+    }
+
+    return { width: dim, height: dim, step, rgba, heights };
+  }
+
   private markNeighborBucketsDirty(x: number, y: number, z: number) {
     if (x < WORLD_MAX_XZ) {
       const nb = this.blocks.get(gridIndex(x + 1, y, z));
@@ -2738,10 +2876,132 @@ export class VoxelWorld {
       }
     }
 
+    this.carveNaturalCaverns(preset);
+
     for (const key of this.meshes.keys()) {
       this.dirtyBuckets.add(key);
     }
     this.isGenerating = false;
+  }
+
+  private carveNaturalCaverns(preset: WorldPreset) {
+    // 5 curated subterranean grottoes safely beneath thick rock roofs (y=3..11)
+    const pockets: Array<{
+      name: string;
+      cx: number;
+      cy: number;
+      cz: number;
+      rx: number;
+      ry: number;
+      rz: number;
+      floorFluid: 'water' | 'lava' | null;
+      crystalType: BlockType;
+    }> = [
+      {
+        name: 'Alpine Crystal Cavern',
+        cx: -66,
+        cy: 7,
+        cz: -60,
+        rx: 10,
+        ry: 4,
+        rz: 9,
+        floorFluid: 'water',
+        crystalType: 'glowstone',
+      },
+      {
+        name: 'Woodland Moss Grotto',
+        cx: 68,
+        cy: 6,
+        cz: -64,
+        rx: 9,
+        ry: 4,
+        rz: 9,
+        floorFluid: 'water',
+        crystalType: 'emerald',
+      },
+      {
+        name: 'Oasis Sinkhole Cavern',
+        cx: 74,
+        cy: 6,
+        cz: 74,
+        rx: 9,
+        ry: 4,
+        rz: 8,
+        floorFluid: 'water',
+        crystalType: 'gold',
+      },
+      {
+        name: 'Volcanic Magma Chamber',
+        cx: preset === 'classic' ? 148 : 88,
+        cy: 5,
+        cz: preset === 'classic' ? 148 : 88,
+        rx: 11,
+        ry: 4,
+        rz: 11,
+        floorFluid: 'lava',
+        crystalType: 'glowstone',
+      },
+      {
+        name: 'Glacier Diamond Vault',
+        cx: preset === 'classic' ? -148 : -84,
+        cy: 6,
+        cz: preset === 'classic' ? -148 : -84,
+        rx: 10,
+        ry: 4,
+        rz: 10,
+        floorFluid: null,
+        crystalType: 'diamond',
+      },
+    ];
+
+    const boundaryCoords: Array<[number, number, number]> = [];
+    for (const p of pockets) {
+      let carvedCount = 0;
+      for (let x = p.cx - p.rx; x <= p.cx + p.rx; x++) {
+        for (let z = p.cz - p.rz; z <= p.cz + p.rz; z++) {
+          if (x <= WORLD_MIN_XZ + 4 || x >= WORLD_MAX_XZ - 4 || z <= WORLD_MIN_XZ + 4 || z >= WORLD_MAX_XZ - 4) {
+            continue;
+          }
+          const roofTop = this.undergroundTopY[colIndex(x, z)] || WORLD_BASE_SURFACE_Y - 2;
+          const maxSafeY = Math.min(11, roofTop - 6);
+          for (let y = 3; y <= maxSafeY; y++) {
+            const nx = (x - p.cx) / p.rx;
+            const ny = (y - p.cy) / p.ry;
+            const nz = (z - p.cz) / p.rz;
+            const warp = Math.sin(x * 0.42 + z * 0.31) * 0.16 + Math.cos(y * 0.65 - x * 0.25) * 0.12;
+            if (nx * nx + ny * ny + nz * nz + warp <= 0.85) {
+              const idx = gridIndex(x, y, z);
+              if (y === 3 && p.floorFluid) {
+                this.setBlock(x, y, z, p.floorFluid, false, undefined, 'cube', 'n', false);
+              } else {
+                this.carvedUnderground.add(idx);
+                this.solidGrid[idx] = 0;
+                this.opaqueGrid[idx] = 0;
+                boundaryCoords.push([x, y, z]);
+              }
+              carvedCount++;
+            }
+          }
+        }
+      }
+      if (carvedCount > 0) {
+        // Place crystal / glowstone accent cluster in cavern ceiling
+        const ceilY = Math.min(11, p.cy + p.ry - 1);
+        this.setBlock(p.cx, ceilY, p.cz, 'glowstone', false, undefined, 'cube', 'n', false);
+        this.setBlock(p.cx + 2, ceilY - 1, p.cz - 1, p.crystalType, false, undefined, 'cube', 'n', false);
+        this.landmarks.push({
+          name: p.name,
+          x: p.cx,
+          y: p.cy,
+          z: p.cz,
+          summary: `Subterranean cavern at y=${p.cy}`,
+        });
+      }
+    }
+
+    for (const [bx, by, bz] of boundaryCoords) {
+      this.revealUndergroundNeighbors(bx, by, bz);
+    }
   }
 
   public dispose() {

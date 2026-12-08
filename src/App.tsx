@@ -4,6 +4,7 @@ import {
   ArrowDown,
   ArrowUp,
   Camera,
+  Compass,
   Crosshair,
   Eye,
   Feather,
@@ -220,6 +221,7 @@ export default function App() {
   const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>('quick');
   const [showWorlds, setShowWorlds] = useState(false);
   const [showRadar, setShowRadar] = useState(false);
+  const [mapExpanded, setMapExpanded] = useState(false);
   const [worldSlots, setWorldSlots] = useState<WorldSaveSlotMeta[]>(() => loadWorldSlots());
   const [activeWorldId, setActiveWorldId] = useState<string>(() => `world-${Date.now()}`);
   const [activeWorldName, setActiveWorldName] = useState<string>('Classic World');
@@ -943,10 +945,25 @@ export default function App() {
         setTimeout(() => chatInputRef.current?.focus(), 20);
       } else if (e.code === 'KeyM') {
         e.preventDefault();
-        setChatMinimized((prev) => {
-          if (prev) setUnreadCount(0);
-          return !prev;
-        });
+        if (e.shiftKey) {
+          if (!showRadar || !mapExpanded) {
+            engineRef.current?.unlockPointer();
+            setShowControls(false);
+            setShowSettings(false);
+            setShowWorlds(false);
+            setActiveDevice(null);
+            setShowRadar(true);
+            setMapExpanded(true);
+          } else {
+            setShowRadar(false);
+            setMapExpanded(false);
+          }
+        } else {
+          setChatMinimized((prev) => {
+            if (prev) setUnreadCount(0);
+            return !prev;
+          });
+        }
       } else if (e.code === 'KeyH') {
         e.preventDefault();
         setShowSettings(false);
@@ -1010,18 +1027,36 @@ export default function App() {
         pushToast(`Time of day: ${nextTod}`);
       } else if (e.code === 'KeyU') {
         e.preventDefault();
-        setShowRadar((prev) => !prev);
+        if (e.shiftKey) {
+          if (!showRadar || !mapExpanded) {
+            engineRef.current?.unlockPointer();
+            setShowControls(false);
+            setShowSettings(false);
+            setShowWorlds(false);
+            setActiveDevice(null);
+            setShowRadar(true);
+            setMapExpanded(true);
+          } else {
+            setShowRadar(false);
+            setMapExpanded(false);
+          }
+        } else if (showRadar && mapExpanded) {
+          setMapExpanded(false);
+        } else {
+          setShowRadar((prev) => !prev);
+        }
       } else if (e.key === 'Escape') {
         setShowControls(false);
         setShowSettings(false);
         setShowWorlds(false);
         setShowRadar(false);
+        setMapExpanded(false);
         setActiveDevice(null);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [behaviorMode, handleStopCompanionTask, pushToast, timeOfDay]);
+  }, [behaviorMode, handleStopCompanionTask, mapExpanded, pushToast, showRadar, timeOfDay]);
 
   const handleSelectBlock = useCallback((block: BlockType) => {
     setSelectedBlock(block);
@@ -1571,7 +1606,7 @@ export default function App() {
         }`}
       >
         <div
-          className={`relative flex flex-nowrap items-center gap-1 rounded-xl border bg-slate-950/88 px-2 py-1 backdrop-blur-md shadow-xl max-w-full overflow-hidden ${
+          className={`relative flex flex-nowrap items-center gap-1 rounded-xl border bg-slate-950/94 px-2 py-1 shadow-xl max-w-full overflow-hidden ${
             hudLayout.width ? 'w-full pr-3' : 'w-fit pr-2.5'
           } ${hudDragging || hudResizing ? 'border-emerald-400/70' : 'border-white/10'}`}
         >
@@ -1686,16 +1721,49 @@ export default function App() {
 
               <button
                 type="button"
-                onClick={() => setShowRadar((prev) => !prev)}
+                onClick={() => {
+                  if (showRadar && mapExpanded) {
+                    setMapExpanded(false);
+                  } else {
+                    setShowRadar((prev) => !prev);
+                  }
+                }}
                 className={`flex h-8 items-center gap-1.5 rounded-lg border px-2 sm:px-2.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                  showRadar
+                  showRadar && !mapExpanded
                     ? 'border-emerald-500/60 bg-emerald-950/90 text-emerald-200'
                     : 'border-slate-800 bg-slate-900/90 text-slate-200 hover:border-slate-600'
                 }`}
-                title="Toggle World Radar & Teleport Map (U)"
+                title="Toggle Mini Radar (U)"
               >
                 <MapIcon className="h-3.5 w-3.5" />
                 <span className="hidden lg:inline">Radar</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  if (showRadar && mapExpanded) {
+                    setShowRadar(false);
+                    setMapExpanded(false);
+                  } else {
+                    engineRef.current?.unlockPointer();
+                    setShowControls(false);
+                    setShowSettings(false);
+                    setShowWorlds(false);
+                    setActiveDevice(null);
+                    setShowRadar(true);
+                    setMapExpanded(true);
+                  }
+                }}
+                className={`flex h-8 items-center gap-1.5 rounded-lg border px-2 sm:px-2.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                  showRadar && mapExpanded
+                    ? 'border-sky-500/60 bg-sky-950/90 text-sky-200'
+                    : 'border-slate-800 bg-slate-900/90 text-slate-200 hover:border-slate-600'
+                }`}
+                title="Open Full World Atlas Map (Shift+M)"
+              >
+                <Compass className="h-3.5 w-3.5" />
+                <span className="hidden lg:inline">Atlas</span>
               </button>
 
               {(companionStatus.busy || isSending) && (
@@ -1748,7 +1816,7 @@ export default function App() {
         </div>
 
         {activeVehicle && (
-          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-sky-500/60 bg-slate-950/92 px-2.5 py-1.5 text-xs text-sky-100 backdrop-blur-md shadow-lg w-fit">
+          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-sky-500/60 bg-slate-950/95 px-2.5 py-1.5 text-xs text-sky-100 shadow-lg w-fit">
             {activeVehicle.type === 'plane' ||
             activeVehicle.type === 'helicopter' ||
             activeVehicle.type === 'jet' ? (
@@ -1812,7 +1880,7 @@ export default function App() {
           </div>
         )}
         {activeContraption && (
-          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-teal-500/60 bg-slate-950/92 px-2.5 py-1.5 text-xs text-teal-100 backdrop-blur-md shadow-lg w-fit">
+          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-teal-500/60 bg-slate-950/95 px-2.5 py-1.5 text-xs text-teal-100 shadow-lg w-fit">
             <Anchor className="h-3.5 w-3.5 text-teal-400 shrink-0" />
             <span className="rounded bg-teal-900/70 px-1.5 py-0.5 font-mono-tabular text-[10px] font-bold uppercase text-teal-200">
               {activeContraption.kind}
@@ -1878,7 +1946,7 @@ export default function App() {
           </div>
         )}
         {behaviorMode === 'pilot' && (
-          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-500/50 bg-amber-950/90 px-2.5 py-1 text-xs text-amber-200 backdrop-blur-md shadow-lg w-fit">
+          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-500/50 bg-amber-950/95 px-2.5 py-1 text-xs text-amber-200 shadow-lg w-fit">
             <span className="truncate max-w-[220px] sm:max-w-none">
               Piloting Companion
               {companionCarrying ? ` · Holding ${formatCarriedLabel(companionCarrying)}` : ''}
@@ -1895,7 +1963,7 @@ export default function App() {
       </header>
 
       {/* Top-Right Corner Bar (Pinned Directly Above Companion Chat) */}
-      <div className="pointer-events-auto fixed right-3 top-3 z-30 flex items-center gap-1 rounded-xl border border-white/10 bg-slate-950/88 p-1 backdrop-blur-md shadow-xl">
+      <div className="pointer-events-auto fixed right-3 top-3 z-30 flex items-center gap-1 rounded-xl border border-white/10 bg-slate-950/94 p-1 shadow-xl">
         <PWAInstallButton />
         <button
           type="button"
@@ -2106,8 +2174,12 @@ export default function App() {
                 <kbd className="font-mono-tabular text-slate-100">Z / X</kbd>
               </div>
               <div className="flex justify-between gap-2">
-                <span className="text-slate-300">World Radar / Controls</span>
-                <kbd className="font-mono-tabular text-slate-100">U / H</kbd>
+                <span className="text-slate-300">Radar / Full World Atlas</span>
+                <kbd className="font-mono-tabular text-slate-100">U / Shift+M</kbd>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-300">Controls Help</span>
+                <kbd className="font-mono-tabular text-slate-100">H</kbd>
               </div>
             </div>
           </div>
@@ -2178,15 +2250,35 @@ export default function App() {
 
       {showRadar && (
         <WorldRadar
+          expanded={mapExpanded}
+          onToggleExpanded={(next) => {
+            if (next) engineRef.current?.unlockPointer();
+            setMapExpanded(next);
+          }}
           getRadarSnapshot={() => engineRef.current?.getRadarSnapshot() ?? null}
+          getMapRaster={(force) => engineRef.current?.getWorldMapRaster(force) ?? null}
+          getTerrainAt={(x, z) => engineRef.current?.getTerrainColumnSummary(x, z) ?? null}
           onTeleport={(x, z, label) => engineRef.current?.teleportTo(x, z, label)}
-          onClose={() => setShowRadar(false)}
+          onSendAiToCoords={(x, y, z, label) => {
+            setShowRadar(false);
+            setMapExpanded(false);
+            setChatMinimized(false);
+            setUnreadCount(0);
+            const locLabel = label ? ` near ${label}` : '';
+            void sendPromptToCompanion(
+              `Go to world coordinates (${x}, ${y}, ${z})${locLabel} and stand ready for my next build or task.`
+            );
+          }}
+          onClose={() => {
+            setShowRadar(false);
+            setMapExpanded(false);
+          }}
         />
       )}
 
       {(feedbackToast || targetHint) && (
         <div
-          className={`pointer-events-auto fixed left-1/2 z-20 -translate-x-1/2 flex items-center gap-2 rounded-lg border border-white/15 bg-slate-950/92 px-3 py-1.5 text-xs font-medium text-slate-100 shadow-lg backdrop-blur-md whitespace-nowrap max-w-[calc(100vw-24px)] truncate ${
+          className={`pointer-events-auto fixed left-1/2 z-20 -translate-x-1/2 flex items-center gap-2 rounded-lg border border-white/15 bg-slate-950/95 px-3 py-1.5 text-xs font-medium text-slate-100 shadow-lg whitespace-nowrap max-w-[calc(100vw-24px)] truncate ${
             settings.touchControls === 'on' || (settings.touchControls === 'auto' && isTouchViewport)
               ? 'top-[62px] sm:top-auto sm:bottom-24'
               : 'bottom-24'

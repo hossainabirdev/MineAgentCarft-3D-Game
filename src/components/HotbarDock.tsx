@@ -338,7 +338,7 @@ export const HotbarDock: React.FC<HotbarDockProps> = ({
         style={{
           width: layout.width ? `${layout.width}px` : undefined,
         }}
-        className={`relative flex flex-nowrap items-center gap-1.5 rounded-xl border bg-slate-950/92 backdrop-blur-md px-2 sm:px-2.5 py-1.5 sm:py-2 shadow-2xl select-none max-w-[calc(100vw-16px)] overflow-visible ${
+        className={`relative flex flex-nowrap items-center gap-1.5 rounded-xl border bg-slate-950/95 px-2 sm:px-2.5 py-1.5 sm:py-2 shadow-2xl select-none max-w-[calc(100vw-16px)] overflow-visible ${
           dragging || resizing ? 'border-emerald-400/70' : 'border-white/10'
         }`}
       >

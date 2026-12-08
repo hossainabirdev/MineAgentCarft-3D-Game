@@ -478,7 +478,7 @@ export const CompanionChatDrawer: React.FC<CompanionChatDrawerProps> = ({
           panelRef.current = el;
         }}
         style={{ transform: `translate3d(${floatPos.x}px, ${floatPos.y}px, 0)` }}
-        className="pointer-events-auto fixed left-0 top-0 z-30 flex items-center gap-1.5 rounded-xl border border-white/10 bg-slate-950/90 p-1 backdrop-blur-md shadow-2xl"
+        className="pointer-events-auto fixed left-0 top-0 z-30 flex items-center gap-1.5 rounded-xl border border-white/10 bg-slate-950/94 p-1 shadow-2xl"
       >
         <div
           onPointerDown={startDrag}
@@ -539,7 +539,7 @@ export const CompanionChatDrawer: React.FC<CompanionChatDrawerProps> = ({
         if (dragOverImage) setDragOverImage(false);
       }}
       onDrop={handleDropImage}
-      className={`pointer-events-auto fixed left-0 top-0 z-30 flex flex-col rounded-xl border bg-slate-950/90 backdrop-blur-md shadow-2xl overflow-hidden ${
+      className={`pointer-events-auto fixed left-0 top-0 z-30 flex flex-col rounded-xl border bg-slate-950/94 shadow-2xl overflow-hidden ${
         dragOverImage ? 'border-emerald-400' : 'border-white/10'
       }`}
       aria-label="Floating Companion Chat"
