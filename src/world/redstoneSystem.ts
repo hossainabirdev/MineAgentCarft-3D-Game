@@ -35,16 +35,39 @@ const NEIGHBORS_6: Array<[number, number, number]> = [
   [0, 0, -1],
 ];
 
+function vecToFacing(dx: number, dz: number): BlockFacing {
+  if (Math.abs(dx) >= Math.abs(dz)) {
+    return dx >= 0 ? 'e' : 'w';
+  }
+  return dz >= 0 ? 's' : 'n';
+}
+
+function isRedstoneCarrierType(type: string): boolean {
+  return (
+    type === 'redstone_wire' ||
+    type === 'redstone_repeater' ||
+    type === 'redstone_lever' ||
+    type === 'redstone_button' ||
+    type === 'redstone_plate' ||
+    type === 'redstone_torch'
+  );
+}
+
 const WIRE_MAX_SIGNAL = 128;
 
 const CASING_CONDUCTOR_TYPES = new Set<string>([
   'iron',
+  'gold',
   'copper',
   'slate',
   'obsidian',
   'black_concrete',
   'gray_concrete',
   'light_gray_concrete',
+  'white_concrete',
+  'yellow_concrete',
+  'orange_concrete',
+  'marble',
   'uranium',
   'tnt',
   'nuke_core',
@@ -56,6 +79,7 @@ export class RedstoneSystem {
   private readonly manualPlateTimers = new Map<string, number>();
   private readonly manualOpenDoors = new Set<string>();
   private repeaterPrevPowered = new Set<string>();
+  private repeaterInputFrom = new Map<string, 'horiz_back' | 'below' | 'above'>();
   private readonly extendedPistons = new Map<
     string,
     { armX: number; armY: number; armZ: number; fx: number; fz: number }
@@ -74,6 +98,7 @@ export class RedstoneSystem {
     this.manualPlateTimers.clear();
     this.manualOpenDoors.clear();
     this.repeaterPrevPowered.clear();
+    this.repeaterInputFrom.clear();
     this.extendedPistons.clear();
     this.pistonArms.clear();
     this.tickAccum = 0;
@@ -393,6 +418,91 @@ export class RedstoneSystem {
     };
 
     const plateActiveKeys = new Set<string>();
+    let visualChanged = false;
+
+    // 0. Auto-orient any unaligned repeaters whose back input has no wire/switch so AI/sky circuits always route
+    for (const b of redstoneBlocks) {
+      if (b.type !== 'redstone_repeater') continue;
+      const { dx, dz } = facingToVec(b.facing);
+      let hasExplicitBack = false;
+      for (const dy of [0, -1, 1]) {
+        const by = b.y + dy;
+        if (by < 1 || by > WORLD_MAX_Y) continue;
+        const backBlk = world.getBlock(b.x - dx, by, b.z - dz);
+        if (backBlk && isRedstoneCarrierType(backBlk.type)) {
+          hasExplicitBack = true;
+          break;
+        }
+      }
+      if (hasExplicitBack) continue;
+
+      let bestScore = 0;
+      let bestDx = 0;
+      let bestDz = 0;
+      for (const [cdx, cdz] of CARDINAL_4) {
+        let sideCarrier = false;
+        let sidePowered = false;
+        for (const dy of [0, -1, 1]) {
+          const sy = b.y + dy;
+          if (sy < 1 || sy > WORLD_MAX_Y) continue;
+          const nb = world.getBlock(b.x + cdx, sy, b.z + cdz);
+          if (nb && isRedstoneCarrierType(nb.type)) {
+            sideCarrier = true;
+            const nk = coordKey(b.x + cdx, sy, b.z + cdz);
+            if (
+              nb.powered ||
+              this.activeLevers.has(nk) ||
+              this.buttonTimers.has(nk) ||
+              nb.type === 'redstone_torch' ||
+              this.repeaterPrevPowered.has(nk)
+            ) {
+              sidePowered = true;
+            }
+          }
+        }
+        if (!sideCarrier) continue;
+        let score = 10 + (sidePowered ? 20 : 0);
+        // Prefer aligning away from this side if opposite horizontal or vertical sky column has wire/payload
+        for (const dy of [0, -1, 1]) {
+          const oy = b.y + dy;
+          if (oy < 1 || oy > WORLD_MAX_Y) continue;
+          const opp = world.getBlock(b.x - cdx, oy, b.z - cdz);
+          if (
+            opp &&
+            (isRedstoneCarrierType(opp.type) ||
+              opp.type === 'tnt' ||
+              opp.type === 'nuke_core' ||
+              opp.type === 'uranium' ||
+              opp.type === 'redstone_lamp')
+          ) {
+            score += 30;
+            break;
+          }
+        }
+        const above = b.y < WORLD_MAX_Y ? world.getBlock(b.x, b.y + 1, b.z) : undefined;
+        if (
+          above &&
+          (isRedstoneCarrierType(above.type) ||
+            above.type === 'tnt' ||
+            above.type === 'nuke_core' ||
+            above.type === 'uranium')
+        ) {
+          score += 18;
+        }
+        if (score > bestScore) {
+          bestScore = score;
+          bestDx = cdx;
+          bestDz = cdz;
+        }
+      }
+      if (bestScore > 0) {
+        const autoFacing = vecToFacing(-bestDx, -bestDz);
+        if (world.setBlockFacing(b.x, b.y, b.z, autoFacing)) {
+          b.facing = autoFacing;
+          visualChanged = true;
+        }
+      }
+    }
 
     // 1. Gather active emitters (torch, toggled lever, pressed button, stepped plate, repeater output)
     for (const b of redstoneBlocks) {
@@ -423,6 +533,7 @@ export class RedstoneSystem {
         }
       } else if (b.type === 'redstone_repeater' && this.repeaterPrevPowered.has(k)) {
         const { dx, dz } = facingToVec(b.facing);
+        const inFrom = this.repeaterInputFrom.get(k) ?? 'horiz_back';
         const fx = b.x + dx;
         const fz = b.z + dz;
         for (const dy of [0, 1, -1]) {
@@ -439,6 +550,26 @@ export class RedstoneSystem {
             strongPower.add(fk);
           }
         }
+        // Vertical sky-column output (climb UP or drop DOWN without feeding back into input side)
+        if (inFrom !== 'above' && b.y < WORLD_MAX_Y) {
+          const above = world.getBlock(b.x, b.y + 1, b.z);
+          if (above) {
+            strongPower.add(coordKey(b.x, b.y + 1, b.z));
+            if (above.type === 'redstone_wire') {
+              addWirePower(b.x, b.y + 1, b.z, WIRE_MAX_SIGNAL);
+            }
+          }
+        }
+        if (inFrom !== 'below' && b.y > 1) {
+          const below = world.getBlock(b.x, b.y - 1, b.z);
+          if (below) {
+            strongPower.add(coordKey(b.x, b.y - 1, b.z));
+            if (below.type === 'redstone_wire') {
+              addWirePower(b.x, b.y - 1, b.z, WIRE_MAX_SIGNAL);
+            }
+          }
+        }
+        conductCasingAndPayloads(b.x, b.y, b.z);
       }
     }
 
@@ -531,10 +662,10 @@ export class RedstoneSystem {
 
     // 3. Apply power to lamps, doors, repeaters, pistons, and technology blocks
     const nextRepeaterPowered = new Set<string>();
+    const nextRepeaterInputFrom = new Map<string, 'horiz_back' | 'below' | 'above'>();
     const poweredPistons: VoxelEntry[] = [];
     const activePistonKeys = new Set<string>();
     const techTriggers: Array<{ kind: TechTriggerKind; x: number; y: number; z: number }> = [];
-    let visualChanged = false;
 
     for (const b of redstoneBlocks) {
       const k = coordKey(b.x, b.y, b.z);
@@ -553,6 +684,7 @@ export class RedstoneSystem {
       } else if (b.type === 'redstone_repeater') {
         const { dx, dz } = facingToVec(b.facing);
         let receivingBack = false;
+        let inFrom: 'horiz_back' | 'below' | 'above' = 'horiz_back';
         for (const dy of [0, -1, 1]) {
           const by = b.y + dy;
           if (by < 1 || by > WORLD_MAX_Y) continue;
@@ -563,12 +695,43 @@ export class RedstoneSystem {
             this.repeaterPrevPowered.has(backK)
           ) {
             receivingBack = true;
+            inFrom = 'horiz_back';
             break;
+          }
+        }
+        // Vertical sky-column input (below -> up OR above -> down, never self-latching)
+        if (!receivingBack && b.y > 1) {
+          const belowK = coordKey(b.x, b.y - 1, b.z);
+          const belowBlk = world.getBlock(b.x, b.y - 1, b.z);
+          if (
+            belowBlk &&
+            isRedstoneCarrierType(belowBlk.type) &&
+            (strongPower.has(belowK) ||
+              (wirePower.get(belowK) ?? 0) > 0 ||
+              (this.repeaterPrevPowered.has(belowK) && this.repeaterInputFrom.get(belowK) !== 'above'))
+          ) {
+            receivingBack = true;
+            inFrom = 'below';
+          }
+        }
+        if (!receivingBack && b.y < WORLD_MAX_Y) {
+          const aboveK = coordKey(b.x, b.y + 1, b.z);
+          const aboveBlk = world.getBlock(b.x, b.y + 1, b.z);
+          if (
+            aboveBlk &&
+            isRedstoneCarrierType(aboveBlk.type) &&
+            (strongPower.has(aboveK) ||
+              (wirePower.get(aboveK) ?? 0) > 0 ||
+              (this.repeaterPrevPowered.has(aboveK) && this.repeaterInputFrom.get(aboveK) !== 'below'))
+          ) {
+            receivingBack = true;
+            inFrom = 'above';
           }
         }
         isPowered = receivingBack;
         if (isPowered) {
           nextRepeaterPowered.add(k);
+          nextRepeaterInputFrom.set(k, inFrom);
         }
       } else if (
         b.type === 'redstone_lamp' ||
@@ -646,6 +809,7 @@ export class RedstoneSystem {
       }
     }
     this.repeaterPrevPowered = nextRepeaterPowered;
+    this.repeaterInputFrom = nextRepeaterInputFrom;
     if (repeaterChanged) {
       this.dirty = true;
     }

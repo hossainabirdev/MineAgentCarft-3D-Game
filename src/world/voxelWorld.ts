@@ -623,6 +623,32 @@ export class VoxelWorld {
     return true;
   }
 
+  public setBlockFacing(x: number, y: number, z: number, facing: BlockFacing): boolean {
+    if (!inWorldBounds(x, y, z)) return false;
+    const idx = gridIndex(x, y, z);
+    const entry = this.blocks.get(idx);
+    if (!entry || (entry.facing ?? 'n') === facing) return false;
+    entry.facing = facing;
+    this.dirtyBuckets.add(this.bucketKey(entry.type, entry.shape, entry.powered));
+    return true;
+  }
+
+  private hasRedstoneLinkAt(x: number, y: number, z: number): boolean {
+    const b = this.getBlock(x, y, z);
+    if (!b) return false;
+    return (
+      b.type === 'redstone_wire' ||
+      b.type === 'redstone_repeater' ||
+      b.type === 'redstone_lever' ||
+      b.type === 'redstone_button' ||
+      b.type === 'redstone_plate' ||
+      b.type === 'redstone_torch' ||
+      b.type === 'tnt' ||
+      b.type === 'nuke_core' ||
+      b.type === 'uranium'
+    );
+  }
+
   public isSolidAt(x: number, y: number, z: number): boolean {
     if (!inWorldBounds(x, y, z)) return false;
     return this.solidGrid[gridIndex(x, y, z)] === 1;
@@ -922,7 +948,7 @@ export class VoxelWorld {
     const newBucket = this.bucketKey(type, shape, defaultPowered);
     this.getBucketMap(newBucket).set(idx, entry);
     this.dirtyBuckets.add(newBucket);
-    if (markNeighbors && prevOpaque !== nextOpaque) {
+    if (markNeighbors && (prevOpaque !== nextOpaque || meta.redstone)) {
       this.markNeighborBucketsDirty(x, y, z);
     }
     if (!this.isGenerating && nextOpaque === 0 && y <= this.undergroundTopY[colIndex(x, z)]) {
@@ -995,7 +1021,7 @@ export class VoxelWorld {
     }
     this.redstoneKeys.delete(idx);
     this.lightSourceKeys.delete(idx);
-    if (prevOpaque === 1) {
+    if (prevOpaque === 1 || BLOCK_CATALOG[existing.type].redstone) {
       this.markNeighborBucketsDirty(x, y, z);
     }
     this.revealUndergroundNeighbors(x, y, z);
@@ -1201,19 +1227,81 @@ export class VoxelWorld {
           let offX = 0;
           let offY = 0;
           let offZ = 0;
+          let tiltX = 0;
           let yaw = facingToYaw(e.facing);
           this.dummyScale.set(1, 1, 1);
 
           if (e.shape === 'cube') {
             if (e.type === 'redstone_wire') {
-              this.dummyScale.set(1, 0.08, 1);
-              offY = -0.46;
+              const above = e.y < WORLD_MAX_Y ? this.getBlock(e.x, e.y + 1, e.z) : undefined;
+              const below = e.y > 0 ? this.getBlock(e.x, e.y - 1, e.z) : undefined;
+              const upVert =
+                above?.type === 'redstone_wire' ||
+                above?.type === 'redstone_repeater' ||
+                above?.type === 'tnt' ||
+                above?.type === 'nuke_core' ||
+                above?.type === 'uranium';
+              const downVert =
+                below?.type === 'redstone_wire' || below?.type === 'redstone_repeater';
+              const solidBelow = this.isSolidAt(e.x, e.y - 1, e.z);
+              const isVerticalRiser = upVert || downVert;
+
+              if (isVerticalRiser) {
+                const hasEW =
+                  this.hasRedstoneLinkAt(e.x + 1, e.y, e.z) ||
+                  this.hasRedstoneLinkAt(e.x - 1, e.y, e.z) ||
+                  this.hasRedstoneLinkAt(e.x + 1, e.y - 1, e.z) ||
+                  this.hasRedstoneLinkAt(e.x - 1, e.y - 1, e.z);
+                const hasNS =
+                  this.hasRedstoneLinkAt(e.x, e.y, e.z + 1) ||
+                  this.hasRedstoneLinkAt(e.x, e.y, e.z - 1) ||
+                  this.hasRedstoneLinkAt(e.x, e.y - 1, e.z + 1) ||
+                  this.hasRedstoneLinkAt(e.x, e.y - 1, e.z - 1);
+                if (hasEW && !hasNS) {
+                  this.dummyScale.set(1.0, 1.0, 0.34);
+                } else if (hasNS && !hasEW) {
+                  this.dummyScale.set(0.34, 1.0, 1.0);
+                } else if (hasEW && hasNS) {
+                  this.dummyScale.set(0.92, 1.0, 0.92);
+                } else {
+                  this.dummyScale.set(0.32, 1.0, 0.32);
+                }
+                offY = 0;
+              } else if (!solidBelow) {
+                // Suspended horizontal wire bridge in sky (connects nicely with zero float illusion)
+                this.dummyScale.set(1.0, 0.16, 1.0);
+                offY = -0.42;
+              } else {
+                this.dummyScale.set(1, 0.08, 1);
+                offY = -0.46;
+              }
             } else if (e.type === 'redstone_plate') {
               this.dummyScale.set(0.76, e.powered ? 0.07 : 0.14, 0.76);
               offY = e.powered ? -0.465 : -0.43;
             } else if (e.type === 'redstone_repeater') {
-              this.dummyScale.set(0.92, 0.24, 0.92);
-              offY = -0.38;
+              const above = e.y < WORLD_MAX_Y ? this.getBlock(e.x, e.y + 1, e.z) : undefined;
+              const below = e.y > 0 ? this.getBlock(e.x, e.y - 1, e.z) : undefined;
+              const solidBelow = this.isSolidAt(e.x, e.y - 1, e.z);
+              const upVert = Boolean(
+                above &&
+                  (above.type === 'redstone_wire' ||
+                    above.type === 'redstone_repeater' ||
+                    above.type === 'tnt' ||
+                    above.type === 'nuke_core' ||
+                    above.type === 'uranium')
+              );
+              const downVert = Boolean(
+                below && (below.type === 'redstone_wire' || below.type === 'redstone_repeater')
+              );
+              if (!solidBelow && (upVert || downVert)) {
+                // Rotate sky repeater upright along the vertical wire shaft
+                this.dummyScale.set(0.84, 0.26, 1.0);
+                offY = 0;
+                tiltX = upVert ? Math.PI / 2 : -Math.PI / 2;
+              } else {
+                this.dummyScale.set(0.92, 0.24, 0.92);
+                offY = -0.38;
+              }
             } else if (e.type === 'redstone_torch') {
               this.dummyScale.set(0.24, 0.72, 0.24);
               offY = -0.14;
@@ -1239,7 +1327,7 @@ export class VoxelWorld {
           }
 
           this.dummyPos.set(e.x + offX, e.y + offY, e.z + offZ);
-          this.dummyEuler.set(0, yaw, 0);
+          this.dummyEuler.set(tiltX, yaw, 0);
           this.dummyQuat.setFromEuler(this.dummyEuler);
           this.dummyMatrix.compose(this.dummyPos, this.dummyQuat, this.dummyScale);
           mesh.setMatrixAt(count, this.dummyMatrix);
