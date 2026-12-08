@@ -2688,7 +2688,7 @@ export class VoxelGameEngine {
     const refX = action.x ?? this.companion.group.position.x;
     const refZ = action.z ?? this.companion.group.position.z;
 
-    // Group nearby explosives into distinct bombs / rockets
+    // Group ONLY directly touching explosives into composite bombs so serial bombs stay independent!
     const used = new Set<number>();
     const targets: Array<{
       kind: 'nuke' | 'tnt' | 'missile';
@@ -2714,9 +2714,9 @@ export class VoxelGameEngine {
           if (used.has(j)) continue;
           const other = explosives[j];
           if (
-            Math.abs(other.x - cur.x) <= 4 &&
-            Math.abs(other.y - cur.y) <= 4 &&
-            Math.abs(other.z - cur.z) <= 4
+            Math.abs(other.x - cur.x) <= 1 &&
+            Math.abs(other.y - cur.y) <= 1 &&
+            Math.abs(other.z - cur.z) <= 1
           ) {
             used.add(j);
             q.push(other);
@@ -2753,7 +2753,14 @@ export class VoxelGameEngine {
     if (filtered.length === 0) filtered = targets;
     filtered.sort((a, b) => a.dist - b.dist);
 
-    const chosen = mode === 'all' ? filtered : [filtered[0]];
+    // If user placed a serial line/battery of bombs nearby without specifying exact single coords, trigger the whole serial cluster cleanly!
+    const nearest = filtered[0];
+    const serialCluster =
+      mode !== 'all' && action.x === undefined && action.z === undefined && nearest
+        ? filtered.filter((t) => Math.hypot(t.cx - nearest.cx, t.cz - nearest.cz) <= 28)
+        : [nearest];
+
+    const chosen = mode === 'all' ? filtered : serialCluster;
     const results: string[] = [];
     let primaryDangerX: number | undefined;
     let primaryDangerZ: number | undefined;
@@ -2766,12 +2773,14 @@ export class VoxelGameEngine {
           }
         : undefined;
 
-    for (const t of chosen) {
+    for (let idx = 0; idx < chosen.length; idx++) {
+      const t = chosen[idx];
+      if (!t) continue;
       // Press/flip connected remote switch if present for satisfying visual/audio click
       const connSw = switches.find(
-        (s) => Math.hypot(s.x - t.cx, s.z - t.cz) <= 22 && Math.abs(s.y - t.cy) <= 10
+        (s) => Math.hypot(s.x - t.cx, s.z - t.cz) <= 56 && Math.abs(s.y - t.cy) <= 14
       );
-      if (connSw) {
+      if (connSw && idx === 0) {
         this.redstone.interactAt(connSw.x, connSw.y, connSw.z, this.world);
         this.spawnBlockParticles(connSw.x, connSw.y + 0.4, connSw.z, '#ef4444', 6);
       }
@@ -2780,7 +2789,8 @@ export class VoxelGameEngine {
         const msg = this.launchThrusterAt(t.seed.x, t.seed.y, t.seed.z, guidedTarget);
         if (msg) results.push(msg);
       } else if (t.kind === 'nuke') {
-        if (this.igniteNukeAt(t.seed.x, t.seed.y, t.seed.z)) {
+        const delay = 2.1 + idx * 0.48;
+        if (this.igniteNukeAt(t.seed.x, t.seed.y, t.seed.z, delay)) {
           results.push(`Armed Atom Bomb @(${t.cx},${t.cy},${t.cz})`);
           if (primaryDangerX === undefined) {
             primaryDangerX = t.cx;
@@ -2788,7 +2798,8 @@ export class VoxelGameEngine {
           }
         }
       } else {
-        if (this.igniteTntAt(t.seed.x, t.seed.y, t.seed.z)) {
+        const delay = 1.65 + idx * 0.3;
+        if (this.igniteTntAt(t.seed.x, t.seed.y, t.seed.z, delay)) {
           results.push(`Ignited Bomb @(${t.cx},${t.cy},${t.cz})`);
           if (primaryDangerX === undefined) {
             primaryDangerX = t.cx;
@@ -2853,14 +2864,17 @@ export class VoxelGameEngine {
     const cy = Math.round(sy / bombs.length);
     const cz = Math.round(sz / bombs.length);
 
-    // Skip if a switch already exists within 20 blocks
+    const isNuclear = nukePlaced > 0 || (report.materials.uranium ?? 0) >= 2;
+    const minSafeCheck = isNuclear ? 52 : 36;
+
+    // Skip only if a safe far switch already exists
     const existingSw = entries.find(
       (e) =>
         (e.type === 'redstone_lever' ||
           e.type === 'redstone_button' ||
           e.type === 'redstone_plate') &&
-        Math.hypot(e.x - cx, e.z - cz) <= 20 &&
-        Math.abs(e.y - cy) <= 10
+        Math.hypot(e.x - cx, e.z - cz) <= minSafeCheck &&
+        Math.abs(e.y - cy) <= 14
     );
     if (existingSw) return null;
 
@@ -2869,6 +2883,10 @@ export class VoxelGameEngine {
     const toPlayerZ = this.playerPos.z - cz;
     const dirX = Math.abs(toPlayerX) >= Math.abs(toPlayerZ) ? Math.sign(toPlayerX) || 1 : 0;
     const dirZ = Math.abs(toPlayerX) >= Math.abs(toPlayerZ) ? 0 : Math.sign(toPlayerZ) || 1;
+
+    // Repeater must face FROM the distant switch BACK TOWARD the bomb: (-dirX, -dirZ)
+    const repeaterFacing: BlockFacing =
+      dirX > 0 ? 'w' : dirX < 0 ? 'e' : dirZ > 0 ? 'n' : 's';
 
     // Walk outward from bomb center along chosen axis until past outer casing
     let startDist = 1;
@@ -2882,7 +2900,11 @@ export class VoxelGameEngine {
       startDist++;
     }
 
-    const lineLen = 10;
+    // Far safe stand-off distance: 26-32 blocks for bombs, 38-46 blocks for atom bombs
+    const lineLen = isNuclear
+      ? Math.min(46, Math.max(38, 36 + Math.round(nukePlaced * 1.5)))
+      : Math.min(32, Math.max(24, 22 + Math.round(tntPlaced * 0.8)));
+
     let prevY = cy;
     let endX = cx + dirX * (startDist + lineLen);
     let endZ = cz + dirZ * (startDist + lineLen);
@@ -2893,17 +2915,36 @@ export class VoxelGameEngine {
       const wx = THREE.MathUtils.clamp(cx + dirX * (startDist + step), WORLD_MIN_XZ + 1, WORLD_MAX_XZ - 1);
       const wz = THREE.MathUtils.clamp(cz + dirZ * (startDist + step), WORLD_MIN_XZ + 1, WORLD_MAX_XZ - 1);
       const surfY = this.world.getSurfaceY(wx, wz);
-      // Step smoothly +-1 Y per block toward surface height so Redstone signal stays unbroken
-      const targetY =
-        Math.abs(surfY + 1 - prevY) <= 1
-          ? surfY + 1
-          : prevY + Math.sign(surfY + 1 - prevY);
+
+      // Keep signal repeaters (and their immediate input/output cells) on a level Y height so back/front link stays unbroken
+      const isRepeaterStep = step >= 10 && step <= lineLen - 4 && step % 12 === 0;
+      const nearRepeater =
+        isRepeaterStep ||
+        (step >= 9 && step <= lineLen - 3 && ((step + 1) % 12 === 0 || (step - 1) % 12 === 0));
+
+      const targetY = nearRepeater
+        ? prevY
+        : Math.abs(surfY + 1 - prevY) <= 1
+        ? surfY + 1
+        : prevY + Math.sign(surfY + 1 - prevY);
       const wy = THREE.MathUtils.clamp(targetY, 2, WORLD_MAX_Y - 2);
+
+      // Clear low leaves/wood blocking the wire path and ensure solid slate support underneath
+      const existingAt = this.world.getBlock(wx, wy, wz);
+      if (existingAt && (existingAt.type === 'leaves' || existingAt.type === 'fire')) {
+        this.world.removeBlock(wx, wy, wz);
+      }
       if (!this.world.isSolidAt(wx, wy - 1, wz)) {
         this.world.setBlock(wx, wy - 1, wz, 'slate', true);
       }
-      if (!this.world.getBlock(wx, wy, wz) || !BLOCK_CATALOG[this.world.getBlock(wx, wy, wz)!.type].solid) {
-        this.world.setBlock(wx, wy, wz, 'redstone_wire', true);
+
+      const curBlk = this.world.getBlock(wx, wy, wz);
+      if (!curBlk || !BLOCK_CATALOG[curBlk.type].solid) {
+        if (isRepeaterStep) {
+          this.world.setBlock(wx, wy, wz, 'redstone_repeater', true, undefined, 'cube', repeaterFacing);
+        } else {
+          this.world.setBlock(wx, wy, wz, 'redstone_wire', true);
+        }
         placedWireCount++;
       }
       prevY = wy;
@@ -2914,7 +2955,7 @@ export class VoxelGameEngine {
 
     if (placedWireCount === 0) return null;
 
-    // Place clean remote detonator pedestal + button switch at end of wire line
+    // Place clean remote detonator pedestal + button switch + beacon lantern at far safe end
     const swX = THREE.MathUtils.clamp(endX + dirX, WORLD_MIN_XZ + 1, WORLD_MAX_XZ - 1);
     const swZ = THREE.MathUtils.clamp(endZ + dirZ, WORLD_MIN_XZ + 1, WORLD_MAX_XZ - 1);
     const pedY = THREE.MathUtils.clamp(endY, 2, WORLD_MAX_Y - 3);
@@ -2923,9 +2964,9 @@ export class VoxelGameEngine {
     this.world.setBlock(swX, pedY + 1, swZ, 'redstone_button', true);
     this.world.syncMeshes();
     this.redstone.markDirty();
-    this.spawnBlockParticles(swX, pedY + 1.4, swZ, '#38bdf8', 10);
+    this.spawnBlockParticles(swX, pedY + 1.4, swZ, '#38bdf8', 12);
     this.callbacks.onFeedbackToast?.(
-      `Remote detonator switch wired at (${swX}, ${pedY + 1}, ${swZ})`
+      `Safe remote detonator wired ${lineLen}m away at (${swX}, ${pedY + 1}, ${swZ})`
     );
     return `autoSwitch=(${swX},${pedY + 1},${swZ})`;
   }
@@ -3130,13 +3171,16 @@ export class VoxelGameEngine {
         if (BOMB_EXPLOSIVE_TYPES.has(nb.type)) {
           queue.push([nx, ny, nz]);
         } else if (
+          isExplosive &&
           BOMB_CASING_TYPES.has(nb.type) &&
-          Math.abs(nx - sx) <= 4 &&
-          Math.abs(nz - sz) <= 4 &&
-          ny >= sy - 2 &&
-          casingCount < 90
+          Math.abs(nx - sx) <= 3 &&
+          Math.abs(nz - sz) <= 3 &&
+          ny >= sy - 1 &&
+          casingCount < 48
         ) {
-          queue.push([nx, ny, nz]);
+          // Only absorb immediate shell blocks touching an explosive core — never bridge across a shared floor to swallow separate serial bombs!
+          blocks.push(nb);
+          casingCount++;
         }
       }
     }
@@ -3322,8 +3366,8 @@ export class VoxelGameEngine {
 
     const visitedGlobal = new Set<string>();
     const toCollapse: VoxelEntry[] = [];
-    const MAX_SCAN = 1400;
-    const anchorDistLimit = radius + 11.5;
+    const MAX_SCAN = 2600;
+    const anchorDistLimit = radius + 14.0;
 
     for (const [startKey, [sx, sy, sz]] of seedMap) {
       if (visitedGlobal.has(startKey)) continue;
@@ -3408,7 +3452,7 @@ export class VoxelGameEngine {
     this.cameraShakeIntensity = Math.min(1.45, this.cameraShakeIntensity + 0.36);
 
     // Spawn falling physics meshes (capped smoothly so large collapses stay 60fps)
-    const maxCollapseMeshes = 85;
+    const maxCollapseMeshes = 110;
     const stride = Math.max(1, Math.ceil(toCollapse.length / maxCollapseMeshes));
     for (let i = 0; i < toCollapse.length; i++) {
       const blk = toCollapse[i];
@@ -3706,91 +3750,213 @@ export class VoxelGameEngine {
     });
 
     const outerCeil = Math.ceil(outerRadius);
+    const canopyCeil = outerCeil + 8;
+    const scarRadius = Math.min(outerRadius * 1.32, damageRange * 0.96);
+    const scarCeil = Math.ceil(scarRadius);
     const rSq = effRadius * effRadius;
     const outerSq = outerRadius * outerRadius;
-    const chainTnts: Array<[number, number, number]> = [];
-    const chainNukes: Array<[number, number, number]> = [];
+    const scarSq = scarRadius * scarRadius;
+    const chainTnts: Array<{ x: number; y: number; z: number; dist: number }> = [];
+    const chainNukes: Array<{ x: number; y: number; z: number; dist: number }> = [];
     const removedCoords: Array<[number, number, number]> = [];
     const destroyedEntries: VoxelEntry[] = [];
-    const scorchCandidates: Array<[number, number, number]> = [];
+    const flingLogs: VoxelEntry[] = [];
+    const scorchCandidates: Array<{ x: number; y: number; z: number; dist: number }> = [];
     const fireIgniteCandidates: Array<[number, number, number]> = [];
 
-    for (let dx = -outerCeil; dx <= outerCeil; dx++) {
-      for (let dy = -outerCeil; dy <= outerCeil; dy++) {
-        for (let dz = -outerCeil; dz <= outerCeil; dz++) {
-          const distSq = dx * dx + dy * dy + dz * dz;
-          if (distSq > outerSq) continue;
-          const bx = Math.round(cx + dx);
+    for (let dx = -scarCeil; dx <= scarCeil; dx++) {
+      for (let dz = -scarCeil; dz <= scarCeil; dz++) {
+        const horizDistSq = dx * dx + dz * dz;
+        if (horizDistSq > scarSq) continue;
+
+        for (let dy = -outerCeil; dy <= canopyCeil; dy++) {
+          const distSq = horizDistSq + dy * dy;
           const by = Math.round(cy + dy);
-          const bz = Math.round(cz + dz);
           if (by < 1 || by > WORLD_MAX_Y) continue;
+          const bx = Math.round(cx + dx);
+          const bz = Math.round(cz + dz);
           const blk = this.world.getBlock(bx, by, bz);
           if (!blk) continue;
-          if (blk.type === 'obsidian' && !nuclear) continue;
-          if (blk.type === 'obsidian' && nuclear && distSq > rSq * 0.45) continue;
-          if (blk.type === 'tnt') {
-            chainTnts.push([bx, by, bz]);
-            continue;
-          }
-          if (blk.type === 'nuke_core') {
-            chainNukes.push([bx, by, bz]);
-            continue;
-          }
 
-          if (distSq > rSq) {
-            // Outer blast damage zone: shatter fragile/wood structures & scorch/ignite perimeter
-            if (
-              FRAGILE_BLAST_TYPES.has(blk.type) ||
-              (nuclear && blk.type === 'oak_log') ||
-              (OUTER_WOOD_DAMAGE_TYPES.has(blk.type) && Math.random() < (nuclear ? 0.8 : 0.48))
+          // Extended overhead canopy sweep only targets elevated tree logs/leaves & fragile building crowns above blast
+          if (distSq > outerSq) {
+            const isElevatedTreePart = dy > 0 && (blk.type === 'leaves' || blk.type === 'oak_log') && horizDistSq <= outerSq * 1.15;
+            const isShockwaveFragile =
+              distSq <= scarSq &&
+              (blk.type === 'glass' ||
+                blk.type === 'tinted_glass' ||
+                blk.type === 'lantern' ||
+                blk.type === 'ceiling_bulb' ||
+                blk.type === 'led_panel' ||
+                blk.type === 'redstone_lamp' ||
+                blk.type === 'leaves');
+            if (isElevatedTreePart || isShockwaveFragile) {
+              if (blk.type === 'leaves') {
+                this.world.removeBlock(bx, by, bz);
+                removedCoords.push([bx, by, bz]);
+                if (Math.random() < 0.25) {
+                  this.spawnBlockParticles(bx, by, bz, '#374151', 3, 5.5, 2.8, 3.8, 4, 1.0, 0.55);
+                }
+              } else if (blk.type === 'oak_log') {
+                flingLogs.push({ ...blk });
+                this.world.removeBlock(bx, by, bz);
+                removedCoords.push([bx, by, bz]);
+              } else {
+                destroyedEntries.push({ ...blk });
+                this.world.removeBlock(bx, by, bz);
+                removedCoords.push([bx, by, bz]);
+              }
+            } else if (
+              distSq <= scarSq &&
+              (blk.type === 'grass' || blk.type === 'dirt' || blk.type === 'sand')
             ) {
-              destroyedEntries.push({ ...blk });
-              this.world.removeBlock(bx, by, bz);
-              removedCoords.push([bx, by, bz]);
-            } else if (FLAMMABLE_FIRE_TYPES.has(blk.type) && Math.random() < (nuclear ? 0.45 : 0.25)) {
-              fireIgniteCandidates.push([bx, by, bz]);
-            } else if (blk.type === 'grass' || (nuclear && blk.type === 'dirt')) {
-              scorchCandidates.push([bx, by, bz]);
-            } else if (nuclear && (blk.type === 'stone' || blk.type === 'brick') && Math.random() < 0.25) {
-              this.world.setBlock(bx, by, bz, 'cobblestone', false);
+              const rayNoise = Math.abs(Math.sin(Math.atan2(dz, dx) * 5 + cx * 0.13));
+              if (Math.random() < (nuclear ? 0.58 : 0.34) + rayNoise * 0.26) {
+                scorchCandidates.push({ x: bx, y: by, z: bz, dist: Math.sqrt(distSq) });
+              }
+            } else if (
+              distSq <= scarSq &&
+              !NATURAL_GROUND_TYPES.has(blk.type) &&
+              blk.type !== 'obsidian' &&
+              (blk.type === 'oak_planks' ||
+                blk.type === 'birch_planks' ||
+                blk.type === 'brick' ||
+                blk.type === 'white_concrete' ||
+                blk.type === 'terracotta') &&
+              Math.random() < (nuclear ? 0.42 : 0.22)
+            ) {
+              if (Math.random() < 0.52) {
+                destroyedEntries.push({ ...blk });
+                this.world.removeBlock(bx, by, bz);
+                removedCoords.push([bx, by, bz]);
+              } else {
+                this.world.setBlock(bx, by, bz, 'cobblestone', false);
+              }
             }
             continue;
           }
 
-          if (distSq > rSq * 0.76 && !FRAGILE_BLAST_TYPES.has(blk.type) && Math.random() < 0.24) {
-            if (blk.type === 'grass' || nuclear) scorchCandidates.push([bx, by, bz]);
+          if (blk.type === 'obsidian' && !nuclear) continue;
+          if (blk.type === 'obsidian' && nuclear && distSq > rSq * 0.45) continue;
+          if (blk.type === 'tnt') {
+            chainTnts.push({ x: bx, y: by, z: bz, dist: Math.sqrt(distSq) });
             continue;
           }
-          destroyedEntries.push({ ...blk });
-          this.world.removeBlock(bx, by, bz);
-          removedCoords.push([bx, by, bz]);
+          if (blk.type === 'nuke_core') {
+            chainNukes.push({ x: bx, y: by, z: bz, dist: Math.sqrt(distSq) });
+            continue;
+          }
+
+          if (distSq > rSq) {
+            // Outer blast wave zone: vaporize tree foliage, fling logs, shatter glass/doors/wood & scorch ground
+            if (blk.type === 'leaves') {
+              this.world.removeBlock(bx, by, bz);
+              removedCoords.push([bx, by, bz]);
+              if (Math.random() < 0.32) {
+                this.spawnBlockParticles(bx, by, bz, '#1f2937', 4, 6.2, 3.2, 4.4, 3, 1.15, 0.65);
+              }
+            } else if (blk.type === 'oak_log') {
+              flingLogs.push({ ...blk });
+              this.world.removeBlock(bx, by, bz);
+              removedCoords.push([bx, by, bz]);
+            } else if (
+              FRAGILE_BLAST_TYPES.has(blk.type) ||
+              (OUTER_WOOD_DAMAGE_TYPES.has(blk.type) && Math.random() < (nuclear ? 0.88 : 0.58)) ||
+              (nuclear && !NATURAL_GROUND_TYPES.has(blk.type) && Math.random() < 0.52)
+            ) {
+              destroyedEntries.push({ ...blk });
+              this.world.removeBlock(bx, by, bz);
+              removedCoords.push([bx, by, bz]);
+            } else if (FLAMMABLE_FIRE_TYPES.has(blk.type) && Math.random() < (nuclear ? 0.5 : 0.28)) {
+              fireIgniteCandidates.push([bx, by, bz]);
+            } else if (blk.type === 'grass' || blk.type === 'sand' || (nuclear && blk.type === 'dirt')) {
+              scorchCandidates.push({ x: bx, y: by, z: bz, dist: Math.sqrt(distSq) });
+            } else if (
+              (blk.type === 'stone' || blk.type === 'brick' || blk.type === 'white_concrete' || blk.type === 'marble') &&
+              Math.random() < (nuclear ? 0.45 : 0.25)
+            ) {
+              this.world.setBlock(bx, by, bz, Math.random() < 0.45 ? 'slate' : 'cobblestone', false);
+            }
+            continue;
+          }
+
+          // Inner crater core
+          if (distSq > rSq * 0.78 && !FRAGILE_BLAST_TYPES.has(blk.type) && blk.type !== 'leaves' && Math.random() < 0.2) {
+            if (blk.type === 'grass' || blk.type === 'dirt' || nuclear) {
+              scorchCandidates.push({ x: bx, y: by, z: bz, dist: Math.sqrt(distSq) });
+            }
+            continue;
+          }
+
+          if (blk.type === 'leaves') {
+            this.world.removeBlock(bx, by, bz);
+            removedCoords.push([bx, by, bz]);
+            if (Math.random() < 0.35) {
+              this.spawnBlockParticles(bx, by, bz, nuclear ? '#f97316' : '#374151', 4, 7.5, 4.0, 5.2, 4, 1.2, 0.7);
+            }
+          } else if (blk.type === 'oak_log') {
+            flingLogs.push({ ...blk });
+            this.world.removeBlock(bx, by, bz);
+            removedCoords.push([bx, by, bz]);
+          } else {
+            destroyedEntries.push({ ...blk });
+            this.world.removeBlock(bx, by, bz);
+            removedCoords.push([bx, by, bz]);
+          }
         }
       }
     }
 
-    // Scorch crater rim & exposed soil into vitrified obsidian/slate/cobblestone/dirt
-    for (const [sx, sy, sz] of scorchCandidates) {
-      const above = this.world.getBlock(sx, sy + 1, sz);
+    // Concentric realistic ground blast scarring & crater charring (mati te dag)
+    for (const sc of scorchCandidates) {
+      const above = this.world.getBlock(sc.x, sc.y + 1, sc.z);
       if (!above) {
-        const scorched: BlockType = nuclear
-          ? Math.random() < 0.35
+        const rel = sc.dist / Math.max(1, scarRadius);
+        let scorched: BlockType;
+        if (nuclear) {
+          if (rel < 0.58) {
+            scorched = Math.random() < 0.55 ? 'obsidian' : 'black_concrete';
+          } else if (rel < 0.82) {
+            scorched = Math.random() < 0.5 ? 'black_concrete' : Math.random() < 0.5 ? 'slate' : 'terracotta';
+          } else {
+            scorched = Math.random() < 0.45 ? 'slate' : Math.random() < 0.55 ? 'cobblestone' : 'dirt';
+          }
+        } else {
+          if (rel < 0.65) {
+            scorched = Math.random() < 0.45 ? 'black_concrete' : 'slate';
+          } else {
+            scorched = Math.random() < 0.45 ? 'cobblestone' : 'dirt';
+          }
+        }
+        this.world.setBlock(sc.x, sc.y, sc.z, scorched, false);
+      }
+    }
+
+    // Also sear exposed crater bowl rim & floor directly under blast
+    for (const [rx, ry, rz] of removedCoords) {
+      const below = this.world.getBlock(rx, ry - 1, rz);
+      if (
+        below &&
+        (below.type === 'grass' || below.type === 'dirt' || below.type === 'sand' || below.type === 'stone')
+      ) {
+        const hd = Math.hypot(rx - cx, rz - cz);
+        const bowlChar: BlockType = nuclear
+          ? hd < effRadius * 0.45
             ? 'obsidian'
-            : Math.random() < 0.65
-            ? 'slate'
-            : 'cobblestone'
-          : Math.random() < 0.38
-          ? Math.random() < 0.5
-            ? 'slate'
-            : 'cobblestone'
-          : 'dirt';
-        this.world.setBlock(sx, sy, sz, scorched, false);
+            : hd < effRadius * 0.85
+            ? 'black_concrete'
+            : 'slate'
+          : hd < effRadius * 0.5
+          ? 'slate'
+          : 'cobblestone';
+        this.world.setBlock(rx, ry - 1, rz, bowlChar, false);
       }
     }
 
     // Ignite outer flammable trees/wood in clear weather
     if (this.weatherMode === 'clear') {
       let ignitedCount = 0;
-      const maxOuterFires = nuclear ? 24 : 10;
+      const maxOuterFires = nuclear ? 28 : 12;
       for (const [fx, fy, fz] of fireIgniteCandidates) {
         if (ignitedCount >= maxOuterFires) break;
         if (fy < WORLD_MAX_Y && !this.world.getBlock(fx, fy + 1, fz)) {
@@ -3800,7 +3966,7 @@ export class VoxelGameEngine {
       }
     }
 
-    // Nuclear vitrification & molten crater floor pool
+    // Nuclear vitrification, uranium flecks & molten crater floor pool
     if (nuclear) {
       const poolR = Math.max(3, Math.floor(effRadius * 0.36));
       for (const [rx, ry, rz] of removedCoords) {
@@ -3812,9 +3978,29 @@ export class VoxelGameEngine {
             this.world.setBlock(rx, ry, rz, Math.random() < 0.22 ? 'uranium' : 'lava', false);
           }
         } else if (Math.random() < 0.16 && !this.world.getBlock(rx, ry, rz)) {
-          this.world.setBlock(rx, ry, rz, Math.random() < 0.35 ? 'obsidian' : 'fire', true);
+          this.world.setBlock(rx, ry, rz, Math.random() < 0.4 ? 'obsidian' : 'fire', true);
         }
       }
+    }
+
+    // Fling shattered tree trunks far outward across the sky/ground!
+    const maxLogDebris = Math.min(36, flingLogs.length);
+    const logStride = Math.max(1, Math.ceil(flingLogs.length / Math.max(1, maxLogDebris)));
+    for (let i = 0; i < flingLogs.length; i += logStride) {
+      const blk = flingLogs[i];
+      const dx = blk.x - cx;
+      const dz = blk.z - cz;
+      const len = Math.hypot(dx, dz) || 1;
+      const flingSpeed = (12.5 + Math.random() * 14.0) * Math.min(2.1, powerScale);
+      this.spawnFallingDebris(
+        blk,
+        (dx / len) * flingSpeed + (Math.random() - 0.5) * 4.2,
+        7.5 + Math.random() * 10.5,
+        (dz / len) * flingSpeed + (Math.random() - 0.5) * 4.2,
+        0.82,
+        2,
+        3.8
+      );
     }
 
     // Launch flying physical 3D block debris outward from explosion
@@ -3857,18 +4043,30 @@ export class VoxelGameEngine {
     this.world.syncMeshes();
     this.redstone.markDirty();
     this.enqueueFluidNeighbors(Math.round(cx), Math.round(cy), Math.round(cz));
+    for (const [rx, ry, rz] of removedCoords) {
+      this.fluidFlowDist.delete(`${rx},${ry},${rz}`);
+      this.enqueueFluidNeighbors(rx, ry, rz);
+      if (this.fluidQueue.length >= 1650) break;
+    }
 
     // Check & collapse any unsupported floating building sections created by the blast!
     this.collapseUnsupportedStructures(cx, cy, cz, effRadius, removedCoords);
 
-    for (const [tx, ty, tz] of chainTnts) {
-      if (this.world.getBlock(tx, ty, tz)?.type === 'tnt') {
-        this.igniteTntAt(tx, ty, tz, 0.22 + Math.random() * 0.24);
+    // Trigger staggered cascading chain detonations sorted by distance!
+    chainTnts.sort((a, b) => a.dist - b.dist);
+    for (let i = 0; i < chainTnts.length; i++) {
+      const t = chainTnts[i];
+      if (this.world.getBlock(t.x, t.y, t.z)?.type === 'tnt') {
+        const stagger = 0.18 + Math.min(1.5, t.dist * 0.055) + i * 0.04;
+        this.igniteTntAt(t.x, t.y, t.z, stagger);
       }
     }
-    for (const [nx, ny, nz] of chainNukes) {
-      if (this.world.getBlock(nx, ny, nz)?.type === 'nuke_core') {
-        this.igniteNukeAt(nx, ny, nz, 0.35 + Math.random() * 0.3);
+    chainNukes.sort((a, b) => a.dist - b.dist);
+    for (let i = 0; i < chainNukes.length; i++) {
+      const n = chainNukes[i];
+      if (this.world.getBlock(n.x, n.y, n.z)?.type === 'nuke_core') {
+        const stagger = 0.28 + Math.min(1.8, n.dist * 0.06) + i * 0.08;
+        this.igniteNukeAt(n.x, n.y, n.z, stagger);
       }
     }
   }
@@ -4860,7 +5058,7 @@ export class VoxelGameEngine {
         continue;
       }
       const key = `${nx},${ny},${nz}`;
-      if (this.fluidInQueue.has(key) || this.fluidQueue.length >= 900) continue;
+      if (this.fluidInQueue.has(key) || this.fluidQueue.length >= 1800) continue;
       const blk = this.world.getBlock(nx, ny, nz);
       if (blk && (blk.type === 'water' || blk.type === 'lava' || blk.type === 'acid')) {
         this.fluidInQueue.add(key);
@@ -4935,9 +5133,9 @@ export class VoxelGameEngine {
       }
     }
 
-    // 2. Bounded fluid flow & fluid-to-fluid chemistry queue
+    // 2. Bounded fluid flow, orphan drainage, slope-seeking & fluid chemistry queue
     this.fluidAccum += dt;
-    if (this.fluidAccum >= 0.13 && this.fluidQueue.length > 0) {
+    if (this.fluidAccum >= 0.11 && this.fluidQueue.length > 0) {
       this.fluidAccum = 0;
       const dirs6: Array<[number, number, number]> = [
         [1, 0, 0],
@@ -4947,7 +5145,13 @@ export class VoxelGameEngine {
         [0, 0, 1],
         [0, 0, -1],
       ];
-      const maxOps = 44;
+      const horiz: Array<[number, number]> = [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+      ];
+      const maxOps = 72;
       let ops = 0;
       while (ops < maxOps && this.fluidQueue.length > 0) {
         const cell = this.fluidQueue.shift()!;
@@ -4956,12 +5160,43 @@ export class VoxelGameEngine {
         ops++;
 
         const b = this.world.getBlock(cell.x, cell.y, cell.z);
-        if (!b || (b.type !== 'water' && b.type !== 'lava' && b.type !== 'acid')) continue;
+        if (!b || (b.type !== 'water' && b.type !== 'lava' && b.type !== 'acid')) {
+          this.fluidFlowDist.delete(key);
+          continue;
+        }
 
+        const hasRecordedDist = this.fluidFlowDist.has(key);
         const dist = this.fluidFlowDist.get(key) ?? 0;
-        const maxSpread = b.type === 'water' ? 5 : 3;
+        const maxSpread = b.type === 'water' ? 6 : 3;
 
-        // Fluid-fluid chemistry reactions
+        // Drain orphaned flowed fluid (dist > 0) once its source / upstream column is gone
+        if (hasRecordedDist && dist > 0) {
+          const above = this.world.getBlock(cell.x, cell.y + 1, cell.z);
+          let hasFeeder = above?.type === b.type;
+          if (!hasFeeder) {
+            for (const [dx, dz] of horiz) {
+              const nx = cell.x + dx;
+              const nz = cell.z + dz;
+              const nb = this.world.getBlock(nx, cell.y, nz);
+              if (nb?.type === b.type) {
+                const nDist = this.fluidFlowDist.get(`${nx},${cell.y},${nz}`) ?? 0;
+                if (nDist < dist) {
+                  hasFeeder = true;
+                  break;
+                }
+              }
+            }
+          }
+          if (!hasFeeder) {
+            this.world.removeBlock(cell.x, cell.y, cell.z);
+            this.fluidFlowDist.delete(key);
+            this.enqueueFluidNeighbors(cell.x, cell.y, cell.z);
+            worldChanged = true;
+            continue;
+          }
+        }
+
+        // Fluid-fluid chemistry & water fire-suppression
         let reacted = false;
         for (const [dx, dy, dz] of dirs6) {
           const nx = cell.x + dx;
@@ -4970,12 +5205,21 @@ export class VoxelGameEngine {
           const nb = this.world.getBlock(nx, ny, nz);
           if (!nb) continue;
 
+          if (b.type === 'water' && nb.type === 'fire') {
+            this.world.removeBlock(nx, ny, nz);
+            this.spawnBlockParticles(nx, ny + 0.35, nz, '#cbd5e1', 5);
+            soundEngine.playSplash();
+            worldChanged = true;
+            continue;
+          }
+
           if ((b.type === 'lava' && nb.type === 'water') || (b.type === 'water' && nb.type === 'lava')) {
             const lx = b.type === 'lava' ? cell.x : nx;
             const ly = b.type === 'lava' ? cell.y : ny;
             const lz = b.type === 'lava' ? cell.z : nz;
             const lKey = `${lx},${ly},${lz}`;
             const lDist = this.fluidFlowDist.get(lKey) ?? 0;
+            this.fluidFlowDist.delete(lKey);
             this.world.setBlock(lx, ly, lz, lDist === 0 ? 'obsidian' : 'cobblestone', false);
             this.spawnBlockParticles(lx, ly + 0.6, lz, '#e2e8f0', 6);
             soundEngine.playSplash();
@@ -4987,6 +5231,7 @@ export class VoxelGameEngine {
             const ax = b.type === 'acid' ? cell.x : nx;
             const ay = b.type === 'acid' ? cell.y : ny;
             const az = b.type === 'acid' ? cell.z : nz;
+            this.fluidFlowDist.delete(`${ax},${ay},${az}`);
             this.world.removeBlock(ax, ay, az);
             this.spawnBlockParticles(ax, ay + 0.5, az, '#bae6fd', 6);
             worldChanged = true;
@@ -5016,33 +5261,78 @@ export class VoxelGameEngine {
         }
 
         // Downward gravity flow
-        if (cell.y > 1) {
-          const below = this.world.getBlock(cell.x, cell.y - 1, cell.z);
-          if (!below || below.type === 'fire') {
-            this.world.setBlock(cell.x, cell.y - 1, cell.z, b.type, false);
-            this.fluidFlowDist.set(`${cell.x},${cell.y - 1},${cell.z}`, 1);
-            this.enqueueFluidNeighbors(cell.x, cell.y - 1, cell.z);
-            worldChanged = true;
-            continue;
+        let belowBlock = cell.y > 1 ? this.world.getBlock(cell.x, cell.y - 1, cell.z) : undefined;
+        if (cell.y > 1 && (!belowBlock || belowBlock.type === 'fire')) {
+          if (belowBlock?.type === 'fire') {
+            this.spawnBlockParticles(cell.x, cell.y - 0.5, cell.z, '#cbd5e1', 5);
+            soundEngine.playSplash();
           }
+          this.world.setBlock(cell.x, cell.y - 1, cell.z, b.type, false);
+          this.fluidFlowDist.set(`${cell.x},${cell.y - 1},${cell.z}`, 1);
+          this.enqueueFluidNeighbors(cell.x, cell.y - 1, cell.z);
+          worldChanged = true;
+          continue;
         }
 
-        // Bounded horizontal spread when resting on a solid/fluid surface
+        // Do not fan horizontally out in mid-air inside a still-falling column
+        if (
+          belowBlock?.type === b.type &&
+          cell.y > 2 &&
+          !this.world.getBlock(cell.x, cell.y - 2, cell.z)
+        ) {
+          continue;
+        }
+
+        // Slope-seeking horizontal spread when resting on solid ground or a full basin
         if (dist < maxSpread) {
-          const horiz: Array<[number, number]> = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+          const openDirs: Array<{ dx: number; dz: number; dropDist: number }> = [];
+          let bestDrop = 99;
           for (const [dx, dz] of horiz) {
             const nx = cell.x + dx;
             const nz = cell.z + dz;
-            if (nx < WORLD_MIN_XZ + 1 || nx > WORLD_MAX_XZ - 1 || nz < WORLD_MIN_XZ + 1 || nz > WORLD_MAX_XZ - 1) {
+            if (
+              nx < WORLD_MIN_XZ + 1 ||
+              nx > WORLD_MAX_XZ - 1 ||
+              nz < WORLD_MIN_XZ + 1 ||
+              nz > WORLD_MAX_XZ - 1
+            ) {
               continue;
             }
             const nb = this.world.getBlock(nx, cell.y, nz);
             if (!nb || nb.type === 'fire') {
-              this.world.setBlock(nx, cell.y, nz, b.type, false);
-              this.fluidFlowDist.set(`${nx},${cell.y},${nz}`, dist + 1);
-              this.enqueueFluidNeighbors(nx, cell.y, nz);
-              worldChanged = true;
+              let dropDist = 99;
+              if (cell.y > 1) {
+                const under1 = this.world.getBlock(nx, cell.y - 1, nz);
+                if (!under1 || under1.type === 'fire') {
+                  dropDist = 1;
+                } else {
+                  const nx2 = nx + dx;
+                  const nz2 = nz + dz;
+                  const ahead2 = this.world.getBlock(nx2, cell.y, nz2);
+                  const under2 = this.world.getBlock(nx2, cell.y - 1, nz2);
+                  if ((!ahead2 || ahead2.type === 'fire') && (!under2 || under2.type === 'fire')) {
+                    dropDist = 2;
+                  }
+                }
+              }
+              if (dropDist < bestDrop) bestDrop = dropDist;
+              openDirs.push({ dx, dz, dropDist });
             }
+          }
+
+          for (const dir of openDirs) {
+            if (bestDrop <= 2 && dir.dropDist > bestDrop) continue;
+            const nx = cell.x + dir.dx;
+            const nz = cell.z + dir.dz;
+            const curAt = this.world.getBlock(nx, cell.y, nz);
+            if (curAt?.type === 'fire') {
+              this.spawnBlockParticles(nx, cell.y + 0.35, nz, '#cbd5e1', 5);
+              soundEngine.playSplash();
+            }
+            this.world.setBlock(nx, cell.y, nz, b.type, false);
+            this.fluidFlowDist.set(`${nx},${cell.y},${nz}`, dist + 1);
+            this.enqueueFluidNeighbors(nx, cell.y, nz);
+            worldChanged = true;
           }
         }
       }
@@ -5937,6 +6227,7 @@ export class VoxelGameEngine {
     }
     const { block } = target;
     if (this.world.removeBlock(block.x, block.y, block.z)) {
+      this.fluidFlowDist.delete(`${block.x},${block.y},${block.z}`);
       this.enqueueFluidNeighbors(block.x, block.y, block.z);
       this.world.syncMeshes();
       this.redstone.markDirty();
@@ -6249,6 +6540,7 @@ export class VoxelGameEngine {
     if (action === 'mine') {
       const color = BLOCK_CATALOG[block.type].color;
       if (this.world.removeBlock(block.x, block.y, block.z)) {
+        this.fluidFlowDist.delete(`${block.x},${block.y},${block.z}`);
         this.enqueueFluidNeighbors(block.x, block.y, block.z);
         this.world.syncMeshes();
         this.redstone.markDirty();
@@ -7318,7 +7610,12 @@ export class VoxelGameEngine {
     this.companion.update(dt, this.world, this.playerPos, elapsed);
     this.inventions.update(dt, elapsed, this.ridingInventionId);
     this.bots.update(dt, this.world, this.playerPos, elapsed, this.companion.group.position);
-    this.creatures.update(dt, this.world, this.playerPos, this.companion.group.position);
+    this.creatures.update(dt, this.world, this.playerPos, this.companion.group.position, {
+      timeOfDay: this.timeOfDay,
+      weather: this.weatherMode,
+      radiationZones: this.activeRadiationZones,
+      activeFuses: this.activeTntFuses,
+    });
     if (!this.ridingInventionId && !this.ridingContraptionId) {
       this.resolvePlayerActorCollisions(false);
     }

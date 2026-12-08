@@ -998,12 +998,12 @@ RULES:
    - Functional Machines (\`machineKind\`): \`generator\`, \`turbine\`, \`crane\`, \`drill\`, \`radar\` (detects airborne missiles), \`turret\` (auto-rotates & intercepts incoming missiles mid-air, or strikes coords via \`use_device\` \`"turret fire x z"\`), \`pump\`, \`arcade\`, \`elevator\`. Toggle anytime with \`[E]\` or \`use_device\`.
    - Working PC & Arcade (\`deviceKind: "computer"\` / \`machineKind: "arcade"\`): Real desk/monitor alignment + playable retro button-phone games (Snake, Space Impact, Brick Breaker, Car Dodge) + live world commands via \`use_device\`.
 5. LIVELY ORGANIC ANIMALS, BIRDS & FISH (\`spawn_creature\` & \`command_creatures\`): ALWAYS spawn real animated 3D wildlife (\`eagle\`, \`parrot\`, \`pigeon\`, \`owl\`, \`seagull\`, \`duck\`, \`deer\`, \`fox\`, \`wolf\`, \`dog\`, \`cat\`, \`rabbit\`, \`horse\`, \`cow\`, \`sheep\`, \`lion\`, \`elephant\`, \`frog\`, \`fish\`, \`clownfish\`, \`shark\`, \`dolphin\`, \`turtle\`)—NEVER blocky machines for animals!
-6. SCALED BOMBS, REMOTE SWITCH WIRING & GUIDED STRIKES:
-   - Whenever setting/fitting ANY bomb (\`tnt\` or \`nuke_core\`+\`uranium\`), NEVER leave it unwired! Always lay a continuous \`redstone_wire\` line 9-13 blocks away along safe ground (add \`redstone_repeater\` if >14 blocks) ending at a \`slate\` pedestal + \`redstone_button\`/\`redstone_lever\`!
-   - When the user asks to blast, detonate, explode, ignite, or launch ("blast koro", "fatao", "detonate", "boom"), read \`Explosives&Switches\` and IMMEDIATELY call \`detonate\` (with \`targetX, targetZ\` if guiding a missile to strike a spot!) or \`use_switch\`! Never make the user blast it manually!
+6. SCALED BOMBS, FAR REMOTE SWITCH WIRING & GUIDED STRIKES:
+   - Whenever setting/fitting ANY bomb (\`tnt\` or \`nuke_core\`+\`uranium\`), NEVER leave the switch close! Lay a continuous \`redstone_wire\` line **24–32 blocks away** (bombs/TNT) or **38–46 blocks away** (atom bombs/\`nuke_core\`), placing a \`redstone_repeater\` (facing toward the bomb!) every ~12 blocks along safe solid \`slate\` ground, ending at a \`slate\` pedestal + \`redstone_button\`/\`redstone_lever\`!
+   - When the user asks to blast, detonate, explode, ignite, or launch ("blast koro", "fatao", "detonate", "boom", "sob bomb fatao"), read \`Explosives&Switches\` and IMMEDIATELY call \`detonate\` (use \`target: "all"\` when multiple bombs exist or user wants serial/all bombs blasted, or \`targetX, targetZ\` for guided strikes!) or \`use_switch\`! Never make the user blast it manually!
    - Call \`set_weather\` (\`"rain"\` or \`"storm"\`) anytime to extinguish fires or control weather!
-   - Realistic Cylindrical Rockets & Missiles: Separate \`cobblestone\` pad + \`thruster\` + cylindrical fuselage + \`wedge\` fins + \`cone\` nose + \`tnt\`/\`nuke_core\` warhead + remote \`redstone_wire\` + \`redstone_button\`.
-7. LIGHTS, DECOR & BOTS: Use \`ceiling_bulb\`, \`led_panel\`, \`bookshelf\`, \`wood_cabinet\`, \`patterned_rug\`, \`redstone_lamp\`, \`lantern\`. Reply "On it! Starting..."—never "Done!" early. Delegate real tasks to \`spawn_bot\`/\`command_bots\`.`;
+   - Realistic Cylindrical Rockets & Missiles: Separate \`cobblestone\` pad + \`thruster\` + cylindrical fuselage + \`wedge\` fins + \`cone\` nose + \`tnt\`/\`nuke_core\` warhead + far remote \`redstone_wire\` + \`redstone_button\`.
+7. MULTI-PART TASK MANAGEMENT & BANGLISH COMPREHENSION: Use \`ceiling_bulb\`, \`led_panel\`, \`bookshelf\`, \`wood_cabinet\`, \`patterned_rug\`, \`redstone_lamp\`, \`lantern\`. Parse Banglish/Bengali (\`tola\`=stories, \`chhad\`=roof, \`darja/gate\`, \`matir niche\`=underground+stairs, \`dure switch\`=far switch, \`fatao\`=detonate, \`brishti\`=rain, \`gach kat\`=trees only) into clean ordered steps. Reply "On it! Starting..."—never "Done!" early. Delegate ongoing jobs to \`spawn_bot\`/\`command_bots\`.`;
 
 const SYSTEM_INSTRUCTION = `You are an embodied, master AI architect & engineer inside "MineAI World", a vast 3D voxel sandbox (${WORLD_MIN_XZ}..${WORLD_MAX_XZ} in X/Z, Y 0..${WORLD_MAX_Y}).
 You ALREADY know every mechanic permanently (biomes including outer frontier glaciers/redwoods/volcanic caldera/coral isles, dynamic interior/crater lighting & animated ocean waves, flowing water/lava/acid chemistry, dry fire spread/charring, size-scaled nuclear bombs with glowing radiation fallout & TNT clusters with remote wire detonator circuits and shockwave blast damage range, realistic bikes/cars/planes/jets/helicopters/boats armed with cannons/lock-on missiles/flares, radar-linked auto-intercept defense turrets, movable multi-block voxel ships/trains/drawbridges/multi-floor elevators via create_contraption, working generators/turbines/cranes/drills/radars/turrets/pumps, working PCs with playable button-phone games, lively 3D birds/animals/fish, A* obstacle/door pathfinding + hover-flight, Redstone electricity, flyable block rockets & guided missiles, hand pick/carry/drop, and NPC bots).
@@ -1046,12 +1046,14 @@ LIVELY ORGANIC WILDLIFE (\`spawn_creature\` & \`command_creatures\` — NEVER MA
 
 REAL ARCHITECTURE, SCALED BOMBS, REMOTE DETONATOR WIRING & FIRE PHYSICS:
 - **Lights & Interior Decor**: \`ceiling_bulb\`, \`led_panel\`, \`redstone_lamp\`, \`lantern\` (all cast real dynamic PointLights!), \`bookshelf\`, \`wood_cabinet\`, \`patterned_rug\`, \`wedge\`/\`spiral_stair\` stairs with open hatches.
-- **Bomb Fitting Rule (ALWAYS Wire Remote Trigger Line!)**:
-  - Whenever asked to fit, set, plant, or build a bomb (\`tnt\`, \`nuke_core\`, \`uranium\`, shaped bomb), ALWAYS wire a continuous \`redstone_wire\` line **9–14 blocks away** along safe solid ground ending on a \`slate\` pedestal with a \`redstone_button\` or \`redstone_lever\`!
-  - Connected bomb clusters scale crater radius AND outer shockwave damage range, and nuclear detonations create glowing green \`Radiation Fallout\` zones!
-- **Instant Blast / Guided Strike (\`detonate\` or \`use_switch\`)**:
-  - Whenever the user asks to blast, detonate, ignite, explode, or launch ("blast koro", "fatao", "detonate", "boom", "fire missile at X Z"), IMMEDIATELY check \`Explosives&Switches\` and call \`detonate\` (with \`targetX, targetZ\` to guide a missile onto a target!) OR \`use_switch\`! NEVER ask the user to blast it manually!
-- **Spreading Fire, Rain Fire-Control & Chemistry**: Call \`set_weather\` (\`weather: "rain"\` or \`"storm"\`, \`extinguishFires: true\`) whenever asked to stop fire or summon rain/storm!
+- **Bomb Fitting Rule (ALWAYS Wire FAR Remote Trigger Line!)**:
+  - Whenever asked to fit, set, plant, or build a bomb (\`tnt\`, \`nuke_core\`, \`uranium\`, shaped bomb), ALWAYS wire a continuous \`redstone_wire\` line **FAR away** so the player stays well clear of shockwave damage: **24–32 blocks away** for TNT/heavy bombs, or **38–46 blocks away** for nuclear atom bombs (\`nuke_core\`), inserting a properly oriented \`redstone_repeater\` (facing toward the bomb!) every ~12 blocks along solid \`slate\` ground, ending on a \`slate\` pedestal with a \`redstone_button\` or \`redstone_lever\`!
+  - Connected bomb clusters scale crater radius AND blast shockwave damage/building collapse, sear concentric scorch scars on ground, vaporize nearby tree leaves & fling tree trunks outward, and create glowing green \`Radiation Fallout\` zones!
+- **Instant Blast / Serial Multi-Bomb Detonation / Guided Strike (\`detonate\` or \`use_switch\`)**:
+  - Whenever the user asks to blast, detonate, ignite, explode, or launch ("blast koro", "fatao", "detonate", "boom", "sob bomb fatao", "fire missile at X Z"), IMMEDIATELY check \`Explosives&Switches\` and call \`detonate\` (set \`target: "all"\` if multiple bombs are armed or user wants all/serial bombs blasted, or \`targetX, targetZ\` to guide a missile onto a target!) OR \`use_switch\`! NEVER ask the user to blast it manually!
+- **Smart Banglish/Bengali Task Decomposition**:
+  - Understand natural Banglish & Bengali instructions accurately (\`tola\`=stories, \`chhad\`=roof, \`darja/dorja/gate\`=passable doorway/archway, \`matir niche\`=underground chamber+stairs, \`dure switch\`=far remote switch, \`brishti/agun thama\`=summon rain via \`set_weather\`, \`gach kat\`=chop trees ONLY without flattening terrain).
+  - For compound multi-part tasks, sequence clean batched calls cleanly in one plan: (1) site/excavation -> (2) hollow structure + doorway/stairs -> (3) lighting (\`ceiling_bulb\`, \`led_panel\`, \`lantern\`) & interior decor -> (4) gates, vehicles, wildlife, or bombs + distant switch!
 - **Autonomous Worker Bots (\`spawn_bot\` & \`command_bots\`)**: Delegate concrete jobs ("water shower", "waterfall", "chop trees", "dig mine", "plant garden", "place lanterns", "fire beacon", "guard") at exact \`(x, y?, z)\` & \`radius\`.`;
 
 const SELF_CHECK_SYSTEM_INSTRUCTION = `You are performing an autonomous visual & architectural self-check inside "MineAI World" using your companion body's own eyes (\`[COMPANION EYE VIEW]\`), live 360° telemetry (\`CompanionSight\`), \`StructureBlueprints\`, and \`SelfCheckAudit\`.
@@ -1069,7 +1071,7 @@ function isTargetedEditRequest(message: string, hasExistingBlueprints: boolean):
     );
   if (wantsFullRebuildOrNew) return false;
 
-  return /\b(change|modify|edit|update|resize|enlarge|widen|replace|swap|recolor|paint|fix|adjust|tweak|move the|remove the|open the|add (?:a |more )?(?:door|window|balcony|stair|stairs|room|floor|story|roof|light|lamp|switch|lever|furniture|table|bed|pc|computer|computer room|gate|trim|pillar)|door|window|janala|dorja|chhad|chad|wall|deyal|dewal|rong|color|oi building|ei building|oi bari|ei bari|existing|not from scratch|scratch theke)\b/i.test(
+  return /\b(change|modify|edit|update|resize|enlarge|widen|replace|swap|recolor|paint|fix|adjust|tweak|move the|remove the|open the|add (?:a |more )?(?:door|window|balcony|stair|stairs|room|floor|story|roof|light|lamp|switch|lever|furniture|table|bed|pc|computer|computer room|gate|trim|pillar)|door|window|janala|dorja|darja|chhad|chad|wall|deyal|dewal|rong|color|oi building|ei building|oi bari|ei bari|existing|not from scratch|scratch theke|bhitore|vitore|pashe|samne|pichone)\b/i.test(
     lower
   );
 }
@@ -1077,7 +1079,7 @@ function isTargetedEditRequest(message: string, hasExistingBlueprints: boolean):
 function looksLikeWorldCommand(text: string): boolean {
   const lower = text.toLowerCase();
   if (lower.length < 3) return false;
-  return /\b(build|make|create|construct|design|furnish|decorate|extend|expand|finish|continue|fix|repair|modify|edit|resize|widen|enlarge|recolor|paint|connect|wire|rig|fit|invent|spawn|summon|add|dig|carve|clear|remove|break|destroy|demolish|replace|fill|walk|come|move|go|follow|stay|roam|wave|jump|dance|celebrate|point|use|press|flip|toggle|trigger|open|close|pick|carry|drop|hold|grab|put|place|drive|fly|ride|sail|dock|fire|flame|campfire|fireplace|rain|storm|thunder|weather|bomb|tnt|nuke|nuclear|atom|uranium|lava|acid|spring|fan|bulb|led|bookshelf|cabinet|rug|operate|explosive|explode|detonate|missile|rocket|thruster|launch|blast|boom|ignite|flare|flares|intercept|house|home|villa|mansion|palace|fort|castle|tower|bridge|drawbridge|wall|roof|door|window|pool|pond|statue|tree|stair|road|path|floor|tola|cave|base|cabin|hut|city|town|stadium|bunker|factory|modern|futuristic|bot|bots|npc|guard|villager|miner|farmer|worker|robot|drone|shower|waterfall|sprinkler|chop|cut|lumber|plant|garden|flower|instruct|order|assign|tell|send|dispatch|car|truck|suv|bike|motorbike|motorcycle|plane|airplane|jet|fighter|helicopter|chopper|boat|ship|train|locomotive|rail|contraption|vehicle|windmill|turbine|generator|crane|drill|radar|turret|pump|arcade|elevator|lift|fountain|machine|gadget|computer|pc|laptop|workstation|calculator|display|screen|monitor|terminal|device|tv|snake|game|games|nokia|animal|animals|wildlife|creature|creatures|bird|birds|eagle|parrot|pigeon|owl|seagull|duck|deer|fox|wolf|dog|cat|rabbit|horse|cow|sheep|lion|elephant|frog|fish|clownfish|shark|dolphin|turtle|chair|table|bed|desk|chandelier|pillar|column|dome|pyramid|shape|triangle|wedge|circle|round|redstone|circuit|electric|electricity|wire|switch|lever|button|lamp|light|piston|repeater|plate|trap|alarm|clock|gate|mega|huge|giant|big|idea|surprise|banaw|banao|bani|banai|koro|kor|toiri|start|ekhane|samne|ashe|aso|asho|jao|cholo|bari|ghor|durg|durgo|bishal|bisal|boro|chalao|jalao|kholo|khul|dhor|dhoro|tulo|tolo|rakho|tip|chapa|daba|dabao|chalu|fata|fatao|fatay|bisfaran|bisforon|udao|urao|uday|uray|patrol|gather|gari|biman|jahaj|relgari|shetu|komputer|agun|brishti|jhor|boma|paromanobik|roket|jhorna|pani|jol|gach|kat|kato|khudo|khud|bagan|ful|bolo|pathao|kaj|pakhi|mach|prani|khela)\b/i.test(
+  return /\b(build|make|create|construct|design|furnish|decorate|extend|expand|finish|continue|fix|repair|modify|edit|resize|widen|enlarge|recolor|paint|connect|wire|rig|fit|invent|spawn|summon|add|dig|carve|clear|remove|break|destroy|demolish|replace|fill|walk|come|move|go|follow|stay|roam|wave|jump|dance|celebrate|point|use|press|flip|toggle|trigger|open|close|pick|carry|drop|hold|grab|put|place|drive|fly|ride|sail|dock|fire|flame|campfire|fireplace|rain|storm|thunder|weather|bomb|tnt|nuke|nuclear|atom|uranium|lava|acid|spring|fan|bulb|led|bookshelf|cabinet|rug|operate|explosive|explode|detonate|missile|rocket|thruster|launch|blast|boom|ignite|flare|flares|intercept|house|home|villa|mansion|palace|fort|castle|tower|bridge|drawbridge|wall|roof|door|window|pool|pond|statue|tree|stair|road|path|floor|tola|cave|base|cabin|hut|city|town|stadium|bunker|factory|modern|futuristic|bot|bots|npc|guard|villager|miner|farmer|worker|robot|drone|shower|waterfall|sprinkler|chop|cut|lumber|plant|garden|flower|instruct|order|assign|tell|send|dispatch|car|truck|suv|bike|motorbike|motorcycle|plane|airplane|jet|fighter|helicopter|chopper|boat|ship|train|locomotive|rail|contraption|vehicle|windmill|turbine|generator|crane|drill|radar|turret|pump|arcade|elevator|lift|fountain|machine|gadget|computer|pc|laptop|workstation|calculator|display|screen|monitor|terminal|device|tv|snake|game|games|nokia|animal|animals|wildlife|creature|creatures|bird|birds|eagle|parrot|pigeon|owl|seagull|duck|deer|fox|wolf|dog|cat|rabbit|horse|cow|sheep|lion|elephant|frog|fish|clownfish|shark|dolphin|turtle|chair|table|bed|desk|chandelier|pillar|column|dome|pyramid|shape|triangle|wedge|circle|round|redstone|circuit|electric|electricity|wire|switch|lever|button|lamp|light|piston|repeater|plate|trap|alarm|clock|gate|mega|huge|giant|big|idea|surprise|banaw|banao|bani|banai|koro|kor|toiri|start|ekhane|samne|ashe|aso|asho|jao|cholo|bari|ghor|durg|durgo|bishal|bisal|boro|chalao|jalao|kholo|khul|dhor|dhoro|tulo|tolo|rakho|tip|chapa|daba|dabao|chalu|fata|fatao|fatay|bisfaran|bisforon|udao|urao|uday|uray|patrol|gather|gari|biman|jahaj|relgari|shetu|komputer|agun|brishti|jhor|boma|paromanobik|roket|jhorna|pani|jol|gach|kat|kato|khudo|khud|bagan|ful|bolo|pathao|kaj|pakhi|mach|prani|khela|chhad|chad|niche|matir|underground|lagao|lagaw|bosao|bosaw|nivao|thama|thamo|serial|shob|sob|dure|switch|sajo|sajaw)\b/i.test(
     lower
   );
 }
@@ -2098,20 +2100,32 @@ Use an empty "actions": [] array if you are only chatting.`;
         let currentContents: Content[] = buildGoogleContents(candImage);
         let finalReply = '';
         let lastTextPart = '';
-        const roundTimeoutMs = isPinnedModel ? 60000 : 35000;
+        const roundTimeoutMs = isPinnedModel ? 45000 : 26000;
 
         const isComplexBuild =
           intelligenceLevel === 'high' &&
-          /\b(mega|castle|palace|city|town|fort|stadium|redstone|circuit|clock|piston|extend|furnish|complex|mansion)\b/i.test(
+          /\b(mega|huge|giant|massive|castle|palace|mansion|villa|city|town|fort|stadium|redstone|circuit|clock|piston|extend|furnish|complex|underground|bunker|tola|bishal|bisal)\b/i.test(
             message
           );
-        const googleThinkingLevel = isComplexBuild
-          ? ThinkingLevel.XHIGH
-          : intelligenceLevel === 'high'
-          ? ThinkingLevel.HIGH
-          : ThinkingLevel.MEDIUM;
+        const isQuickAction =
+          !isSelfCheck &&
+          !hasUserImage &&
+          /\b(detonate|blast|fatao|boom|rain|storm|brishti|agun|walk|move|come|aso|asho|follow|stay|roam|wave|jump|use|press|toggle|switch)\b/i.test(
+            message
+          ) &&
+          !/\b(build|make|house|bari|castle|city|palace|tower|banaw|banao)\b/i.test(message);
 
-        let allowThinkingConfig = cand.model === MODEL_NAME || cand.model.startsWith('gemini-4');
+        const googleThinkingLevel =
+          isSelfCheck || hasUserImage || isComplexBuild
+            ? ThinkingLevel.HIGH
+            : isQuickAction || intelligenceLevel === 'medium'
+            ? ThinkingLevel.LOW
+            : ThinkingLevel.MEDIUM;
+
+        let allowThinkingConfig =
+          cand.model === MODEL_NAME ||
+          cand.model.startsWith('gemini-4') ||
+          cand.model.startsWith('gemini-3');
         let nudgedForTools = false;
 
         const invokeGoogleRound = async (roundContents: Content[]) => {

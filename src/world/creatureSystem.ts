@@ -8,6 +8,13 @@ import {
 } from '../types/game';
 import type { VoxelWorld } from './voxelWorld';
 
+export interface CreatureEnvironmentContext {
+  timeOfDay: 'day' | 'sunset' | 'night';
+  weather: 'clear' | 'rain' | 'storm';
+  radiationZones: Array<{ x: number; z: number; radius: number }>;
+  activeFuses: Array<{ x: number; y: number; z: number; isNuclear?: boolean }>;
+}
+
 export interface SerializedCreatureRecord {
   id: string;
   name: string;
@@ -914,13 +921,41 @@ export class CreatureManager {
     dt: number,
     world: VoxelWorld,
     playerPos: THREE.Vector3,
-    companionPos: THREE.Vector3
+    companionPos: THREE.Vector3,
+    env?: CreatureEnvironmentContext
   ) {
     const step = Math.min(dt, 0.05);
     for (const c of this.creatures) {
       if (c.panicTimer > 0) {
         c.panicTimer = Math.max(0, c.panicTimer - step);
       }
+
+      // React to nearby armed bombs/nukes and radioactive fallout zones
+      if (env) {
+        for (const fuse of env.activeFuses) {
+          const detectR = fuse.isNuclear ? 34 : 20;
+          const dx = c.position.x - fuse.x;
+          const dz = c.position.z - fuse.z;
+          const dSq = dx * dx + dz * dz;
+          if (dSq < detectR * detectR && dSq > 0.01) {
+            c.panicTimer = Math.max(c.panicTimer, 3.2);
+            c.targetYaw = Math.atan2(dx, dz);
+            break;
+          }
+        }
+        for (const rz of env.radiationZones) {
+          const avoidR = rz.radius + 6;
+          const dx = c.position.x - rz.x;
+          const dz = c.position.z - rz.z;
+          const dSq = dx * dx + dz * dz;
+          if (dSq < avoidR * avoidR && dSq > 0.01) {
+            c.panicTimer = Math.max(c.panicTimer, 2.6);
+            c.targetYaw = Math.atan2(dx, dz);
+            break;
+          }
+        }
+      }
+
       const panicRateMul = c.panicTimer > 0 ? 2.25 : 1.0;
       c.phase += step * (c.habitat === 'sky' ? 8.5 : c.habitat === 'water' ? 6.5 : 7.5) * panicRateMul;
       c.decisionTimer -= step;
@@ -989,11 +1024,11 @@ export class CreatureManager {
       }
 
       if (c.habitat === 'sky') {
-        this.updateSkyCreature(c, step, world, playerPos, inBlastFlight);
+        this.updateSkyCreature(c, step, world, playerPos, inBlastFlight, env);
       } else if (c.habitat === 'water') {
-        this.updateWaterCreature(c, step, world, playerPos, inBlastFlight);
+        this.updateWaterCreature(c, step, world, playerPos, inBlastFlight, env);
       } else {
-        this.updateLandCreature(c, step, world, playerPos, companionPos, inBlastFlight);
+        this.updateLandCreature(c, step, world, playerPos, companionPos, inBlastFlight, env);
       }
 
       c.rig.root.position.copy(c.position);
@@ -1006,7 +1041,8 @@ export class CreatureManager {
     dt: number,
     world: VoxelWorld,
     playerPos: THREE.Vector3,
-    inBlastFlight = false
+    inBlastFlight = false,
+    env?: CreatureEnvironmentContext
   ) {
     const panicking = c.panicTimer > 0;
     if (c.behavior === 'stay' && !panicking && !inBlastFlight) {
@@ -1055,7 +1091,11 @@ export class CreatureManager {
 
     if (!inBlastFlight) {
       const groundBelow = world.getSurfaceY(Math.round(c.position.x), Math.round(c.position.z));
-      const minAlt = Math.max(c.cruiseAlt + (panicking ? 5 : 0), groundBelow + (panicking ? 11 : 6));
+      const weatherDrop = !panicking && env && env.weather !== 'clear' ? 4.5 : 0;
+      const minAlt = Math.max(
+        c.cruiseAlt - weatherDrop + (panicking ? 5 : 0),
+        groundBelow + (panicking ? 11 : env?.weather === 'storm' ? 3.5 : 6)
+      );
       const targetY =
         (c.behavior === 'follow' && !panicking ? Math.max(playerPos.y + 8, groundBelow + 6) : minAlt) +
         Math.sin(c.phase * 0.18) * 1.6;
@@ -1063,7 +1103,18 @@ export class CreatureManager {
       c.position.y += dy * dt * (panicking ? 2.4 : 1.6);
       c.rig.body.rotation.x = THREE.MathUtils.lerp(c.rig.body.rotation.x, -dy * 0.08, dt * 4);
 
-      const moveSpeed = c.speed * (panicking ? 2.15 : 1.0);
+      let envSpeedMul = 1.0;
+      if (!panicking && env) {
+        if (c.species === 'owl') {
+          envSpeedMul *= env.timeOfDay === 'night' ? 1.35 : env.timeOfDay === 'sunset' ? 1.15 : 0.65;
+        } else if (env.timeOfDay === 'night') {
+          envSpeedMul *= 0.68;
+        }
+        if (env.weather === 'rain') envSpeedMul *= 0.82;
+        else if (env.weather === 'storm') envSpeedMul *= 0.68;
+      }
+
+      const moveSpeed = c.speed * (panicking ? 2.15 : envSpeedMul);
       const nx = Math.sin(c.yaw) * moveSpeed * dt;
       const nz = Math.cos(c.yaw) * moveSpeed * dt;
       c.position.x = THREE.MathUtils.clamp(c.position.x + nx, WORLD_MIN_XZ + 4, WORLD_MAX_XZ - 4);
@@ -1092,7 +1143,8 @@ export class CreatureManager {
     dt: number,
     world: VoxelWorld,
     playerPos: THREE.Vector3,
-    inBlastFlight = false
+    inBlastFlight = false,
+    env?: CreatureEnvironmentContext
   ) {
     const panicking = c.panicTimer > 0;
     if (c.behavior === 'stay' && !panicking && !inBlastFlight) return;
@@ -1131,7 +1183,11 @@ export class CreatureManager {
     c.yaw += THREE.MathUtils.clamp(yawDiff, -(panicking ? 4.5 : 2.5) * dt, (panicking ? 4.5 : 2.5) * dt);
 
     if (!inBlastFlight) {
-      const swimSpeed = c.speed * (panicking ? 2.25 : 1.0);
+      const sharkProwl =
+        !panicking && c.species === 'shark' && env && (env.timeOfDay === 'night' || env.weather === 'storm')
+          ? 1.24
+          : 1.0;
+      const swimSpeed = c.speed * (panicking ? 2.25 : sharkProwl);
       const nx = c.position.x + Math.sin(c.yaw) * swimSpeed * dt;
       const nz = c.position.z + Math.cos(c.yaw) * swimSpeed * dt;
       const nextIsWater =
@@ -1145,10 +1201,10 @@ export class CreatureManager {
         c.targetYaw = c.yaw + Math.PI * 0.85;
       }
 
-      // Dolphins leap periodically out of water
+      // Dolphins leap periodically out of water (calm down during storms)
       if (c.species === 'dolphin') {
         c.leapTimer -= dt;
-        if (c.leapTimer <= 0 && c.leapVy === 0 && nextIsWater) {
+        if (c.leapTimer <= 0 && c.leapVy === 0 && nextIsWater && env?.weather !== 'storm') {
           c.leapVy = 6.2;
           c.leapTimer = 6 + Math.random() * 8;
         }
@@ -1200,22 +1256,41 @@ export class CreatureManager {
     world: VoxelWorld,
     playerPos: THREE.Vector3,
     companionPos: THREE.Vector3,
-    inBlastFlight = false
+    inBlastFlight = false,
+    env?: CreatureEnvironmentContext
   ) {
     const panicking = c.panicTimer > 0;
     let moving = panicking || c.behavior !== 'stay';
 
-    // Flee automatically if standing beside open fire or molten lava
+    // Flee automatically if near fire, lava, or acid (wider 2-block sense)
     const cxRound = Math.round(c.position.x);
     const cyRound = Math.round(c.position.y);
     const czRound = Math.round(c.position.z);
-    for (let hdx = -1; hdx <= 1; hdx++) {
-      for (let hdz = -1; hdz <= 1; hdz++) {
+    let foundFireHazard = false;
+    for (let hdx = -2; hdx <= 2 && !foundFireHazard; hdx++) {
+      for (let hdz = -2; hdz <= 2; hdz++) {
         const hb = world.getBlock(cxRound + hdx, cyRound, czRound + hdz) ?? world.getBlock(cxRound + hdx, cyRound - 1, czRound + hdz);
         if (hb && (hb.type === 'fire' || hb.type === 'lava' || hb.type === 'acid')) {
-          c.panicTimer = Math.max(c.panicTimer, 2.8);
+          c.panicTimer = Math.max(c.panicTimer, 3.0);
           c.targetYaw = Math.atan2(-hdx || (Math.random() - 0.5), -hdz || (Math.random() - 0.5));
           moving = true;
+          foundFireHazard = true;
+          break;
+        }
+      }
+    }
+
+    const isRainLover = c.species === 'frog' || c.species === 'duck';
+    const isNocturnal = c.species === 'cat' || c.species === 'frog';
+    const isRaining = env ? env.weather !== 'clear' : false;
+    const isStorm = env?.weather === 'storm';
+
+    // Check overhead shelter (tree canopy / roof) when raining
+    let sheltered = false;
+    if (isRaining && !isRainLover) {
+      for (let oy = 1; oy <= 6; oy++) {
+        if (world.getBlock(cxRound, cyRound + oy, czRound)) {
+          sheltered = true;
           break;
         }
       }
@@ -1242,8 +1317,16 @@ export class CreatureManager {
     } else if (c.behavior === 'wander' || c.behavior === 'wild') {
       if (c.decisionTimer <= 0) {
         c.decisionTimer = 1.8 + Math.random() * 3.5;
-        if (Math.random() < 0.25) {
-          c.velocity.x = 0; // brief grazing pause
+        const restChance =
+          sheltered && isRaining
+            ? 0.75
+            : env?.timeOfDay === 'night' && !isNocturnal
+              ? 0.55
+              : isRainLover && isRaining
+                ? 0.08
+                : 0.25;
+        if (Math.random() < restChance) {
+          c.velocity.x = 0; // grazing, sleeping at night, or sheltering under trees
         } else {
           c.velocity.x = 1;
           const distHome = Math.hypot(c.home.x - c.position.x, c.home.z - c.position.z);
@@ -1270,7 +1353,16 @@ export class CreatureManager {
 
     if (!inBlastFlight) {
       if (moving) {
-        const moveSpeed = c.speed * (panicking ? 2.65 : 1.0);
+        let envSpeedMul = 1.0;
+        if (!panicking && env) {
+          if (isRainLover && isRaining) envSpeedMul *= 1.28;
+          else if (isStorm) envSpeedMul *= 0.76;
+          else if (isRaining) envSpeedMul *= 0.88;
+          if (env.timeOfDay === 'night') {
+            envSpeedMul *= isNocturnal ? 1.22 : 0.65;
+          }
+        }
+        const moveSpeed = c.speed * (panicking ? 2.65 : envSpeedMul);
         const nx = c.position.x + Math.sin(c.yaw) * moveSpeed * dt;
         const nz = c.position.z + Math.cos(c.yaw) * moveSpeed * dt;
         const rx = Math.round(nx);
@@ -1297,7 +1389,8 @@ export class CreatureManager {
         }
 
         if (c.species === 'rabbit' || c.species === 'frog' || panicking) {
-          hopOffset = Math.abs(Math.sin(c.phase * 1.4)) * (panicking ? 0.32 : 0.42);
+          const frogRainHop = c.species === 'frog' && isRaining ? 1.4 : 1.0;
+          hopOffset = Math.abs(Math.sin(c.phase * 1.4)) * (panicking ? 0.32 : 0.42 * frogRainHop);
         }
       }
 

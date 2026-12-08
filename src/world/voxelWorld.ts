@@ -481,40 +481,32 @@ export class VoxelWorld {
   private computeUndergroundType(x: number, y: number, z: number): BlockType {
     if (y <= 0) return 'obsidian';
     const colTop = this.undergroundTopY[colIndex(x, z)] || WORLD_BASE_SURFACE_Y - 2;
-    const h = hash3D(x, y, z);
-    const veinA = Math.sin(x * 0.42 + y * 0.54) * Math.cos(z * 0.42 - y * 0.36);
-    const veinB = Math.cos(x * 0.29 - z * 0.34) * Math.sin(y * 0.47 + x * 0.19);
     const isDesert = this.currentPreset === 'desert' || (this.currentPreset === 'classic' && x > 40 && z > 30);
 
-    // Upper subsoil & root stratum (right below surface crust)
+    // Clean upper subsoil directly beneath grass/sand surface (zero messy scattered ores)
     if (y >= colTop - 5) {
-      if (veinA > 0.78 && h > 0.55) return 'copper';
-      if (h > 0.89) return isDesert ? 'terracotta' : 'cobblestone';
-      if (h > 0.82 && !isDesert) return 'mossy_stone';
       return isDesert ? 'sand' : 'dirt';
     }
 
-    // Mid-depth sedimentary rock & copper/iron/gold mine veins
-    if (y >= 14) {
-      if (veinA > 0.83 && h > 0.72 && y <= 21) return 'glowstone';
-      if (veinB > 0.77 && h > 0.52 && y <= 23) return 'gold';
-      if (veinA > 0.69 && h > 0.45) return 'iron';
-      if (veinB < -0.7 && h > 0.48) return 'copper';
-      if (h > 0.84) return 'cobblestone';
-      if (h > 0.74) return 'slate';
-      if (h > 0.69 && isDesert) return 'terracotta';
+    // Clean uniform mid-depth rock strata (stone upper -> deep slate lower)
+    if (y >= 11) {
+      if (y <= 16) return 'slate';
       return 'stone';
     }
 
-    // Deep slate & precious mineral strata (y = 1..13)
-    if (y <= 4 && (h > 0.88 || veinA < -0.78)) return 'obsidian';
-    if (y <= 11 && veinA > 0.79 && h > 0.58) return 'diamond';
-    if (veinB > 0.76 && h > 0.55) return 'emerald';
-    if (veinA < -0.74 && h > 0.62) return 'glowstone';
-    if (veinB < -0.71 && h > 0.48) return 'gold';
-    if (veinA > 0.64 && h > 0.5) return 'iron';
-    if (h > 0.78) return 'cobblestone';
-    return h > 0.35 ? 'slate' : 'stone';
+    // Deepest bottom mineral & ore strata (strictly y = 1..10)
+    const h = hash3D(x, y, z);
+    const veinA = Math.sin(x * 0.36 + y * 0.52) * Math.cos(z * 0.36 - y * 0.34);
+    const veinB = Math.cos(x * 0.27 - z * 0.31) * Math.sin(y * 0.45 + x * 0.18);
+
+    if (y <= 3 && (h > 0.86 || veinA < -0.78)) return 'obsidian';
+    if (y <= 6 && veinA > 0.8 && h > 0.58) return 'diamond';
+    if (y <= 7 && veinB > 0.78 && h > 0.56) return 'emerald';
+    if (y <= 6 && veinA < -0.76 && h > 0.64) return 'glowstone';
+    if (y <= 8 && veinB < -0.72 && h > 0.52) return 'gold';
+    if (veinA > 0.68 && h > 0.54) return 'iron';
+    if (veinB < -0.66 && h > 0.52) return 'copper';
+    return 'slate';
   }
 
   private isVirtualUndergroundAt(x: number, y: number, z: number): boolean {

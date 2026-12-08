@@ -1,4 +1,4 @@
-import { type GoogleGenAI } from '@google/genai';
+import { ThinkingLevel, type GoogleGenAI } from '@google/genai';
 import {
   MODEL_OPTIONS,
   type ModelOption,
@@ -406,7 +406,7 @@ async function probeOpenAiSingleModel(params: {
           ...tokenPayload,
         }),
       },
-      9000
+      4800
     );
     const raw = await res.text();
     let msg = raw.slice(0, 220);
@@ -433,12 +433,30 @@ async function probeGoogleSingleModel(
   ai: GoogleGenAI,
   modelId: string
 ): Promise<{ ok: boolean; status: number; errMsg: string }> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    await ai.models.generateContent({
+    const isGemini4 = modelId.startsWith('gemini-4');
+    const isGemini31 = modelId.startsWith('gemini-3');
+    const probeCall = ai.models.generateContent({
       model: modelId,
       contents: [{ role: 'user', parts: [{ text: 'ok' }] }],
-      config: { maxOutputTokens: 12 },
+      config: {
+        maxOutputTokens: isGemini4 ? 96 : 16,
+        ...(isGemini4
+          ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+          : isGemini31
+          ? { thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL } }
+          : {}),
+      },
     });
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        const err = new Error('Google AI probe timed out') as Error & { status?: number };
+        err.status = 504;
+        reject(err);
+      }, 6500);
+    });
+    await Promise.race([probeCall, timeoutPromise]);
     return { ok: true, status: 200, errMsg: '' };
   } catch (err: unknown) {
     const e = err as { status?: number; message?: string };
@@ -451,6 +469,8 @@ async function probeGoogleSingleModel(
       // plain string
     }
     return { ok: false, status, errMsg: msg };
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 }
 
@@ -654,50 +674,45 @@ export async function discoverAndFilterModels(
       discoveredGroqModels = rawGroqSlugs;
       groqDiscovered = rawGroqSlugs.length;
 
-      const toProbe = rawGroqSlugs.slice(0, 8);
+      const toProbe = rawGroqSlugs.slice(0, 6);
       const groqFilteredNotes: string[] = [];
 
-      for (const slug of toProbe) {
-        const keyId = `groq:${slug}`;
-        if (!forceRefresh && permanentlyUnsupportedModels.has(keyId)) {
-          groqFilteredNotes.push(`${slug.split('/').pop()} (404)`);
-          continue;
-        }
-        const cached = modelHealthMap.get(keyId);
-        let ok = false;
-        let status = 200;
-        let errMsg = '';
-
-        if (
-          !forceRefresh &&
-          cached &&
-          cached.status === 'working' &&
-          Date.now() - cached.checkedAt < CACHE_TTL_MS
-        ) {
-          ok = true;
-        } else {
+      const groqResults = await Promise.all(
+        toProbe.map(async (slug) => {
+          const keyId = `groq:${slug}`;
+          if (!forceRefresh && permanentlyUnsupportedModels.has(keyId)) {
+            return { slug, ok: false, status: 404, errMsg: 'Unsupported' };
+          }
+          const cached = modelHealthMap.get(keyId);
+          if (
+            !forceRefresh &&
+            cached &&
+            cached.status === 'working' &&
+            Date.now() - cached.checkedAt < CACHE_TTL_MS
+          ) {
+            return { slug, ok: true, status: 200, errMsg: '' };
+          }
           const probe = await probeOpenAiSingleModel({
             url: GROQ_URL,
             apiKey: groqKey,
             modelId: slug,
             provider: 'groq',
           });
-          ok = probe.ok;
-          status = probe.status;
-          errMsg = probe.errMsg;
-          if (ok) {
+          if (probe.ok) {
             recordModelSuccess(keyId);
           } else {
-            recordModelFailure(keyId, errMsg, status);
+            recordModelFailure(keyId, probe.errMsg, probe.status);
           }
-          await sleep(100);
-        }
+          return { slug, ...probe };
+        })
+      );
 
-        if (ok) {
+      for (const res of groqResults) {
+        if (res.ok) {
           groqWorking++;
-          const meta = formatGroqDisplayName(slug);
+          const meta = formatGroqDisplayName(res.slug);
           addUniqueModel({
-            id: `groq:${slug}` as ModelPreference,
+            id: `groq:${res.slug}` as ModelPreference,
             label: meta.label,
             shortLabel: meta.shortLabel,
             tier: meta.tier,
@@ -706,10 +721,9 @@ export async function discoverAndFilterModels(
             status: 'working',
           });
         } else {
-          groqFilteredNotes.push(`${slug.split('/').pop()} (${status})`);
-          if (status === 401 || status === 403) {
+          groqFilteredNotes.push(`${res.slug.split('/').pop()} (${res.status})`);
+          if (res.status === 401 || res.status === 403) {
             groqNote = 'GROQ_API_KEY rejected (401/403)';
-            break;
           }
         }
       }

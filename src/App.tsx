@@ -102,7 +102,6 @@ import {
   extractAutoLearnedFacts,
   getMemoryPromptSnapshot,
   loadCompanionMemory,
-  resetConversationDigestOnly,
   updateDigestFromMessages,
 } from './ai/companionMemory';
 
@@ -361,7 +360,8 @@ export default function App() {
     setIsSending(false);
     setSendingLabel('Thinking & planning...');
     engineRef.current?.companion.setThinking(false);
-    resetConversationDigestOnly();
+    clearLearnedMemory();
+    setLearnedMemoryCount(0);
     setPendingScreenshot((prev) => {
       if (prev) URL.revokeObjectURL(prev.previewUrl);
       return null;
@@ -371,7 +371,7 @@ export default function App() {
       {
         id: `welcome-${Date.now()}`,
         role: 'assistant',
-        text: 'Started a fresh conversation! Your 3D world and everything I learned are still right here—tell me what to build or discuss next.',
+        text: 'Started a fresh conversation with clean memory! Your 3D world is intact—tell me what to build or explore next.',
         timestamp: formatNow(),
       },
     ]);
