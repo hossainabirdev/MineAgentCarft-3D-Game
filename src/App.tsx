@@ -1,3 +1,10 @@
+/**
+ * MineAgentCarft — Copyright (c) 2026 Md. Abir Hossain. All Rights Reserved.
+ * Proprietary software. No copying, modification, porting (including with AI),
+ * rebranding, hosting or commercial use without prior written permission of
+ * Md. Abir Hossain. See LICENSE in the repository root.
+ * Ownership fingerprint: MAC-AH-2026-0FE938B72DACA833
+ */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Anchor,

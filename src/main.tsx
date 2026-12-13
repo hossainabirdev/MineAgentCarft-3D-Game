@@ -1,8 +1,18 @@
+/**
+ * MineAgentCarft — Copyright (c) 2026 Md. Abir Hossain. All Rights Reserved.
+ * Proprietary software. No copying, modification, porting (including with AI),
+ * rebranding, hosting or commercial use without prior written permission of
+ * Md. Abir Hossain. See LICENSE in the repository root.
+ * Ownership fingerprint: MAC-AH-2026-0FE938B72DACA833
+ */
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { registerSW } from 'virtual:pwa-register';
 import App from './App.tsx';
 import './index.css';
+
+import { installOwnershipMarker } from './lib/copyright';
+installOwnershipMarker();
 
 async function clearAppCachesAndReload() {
   try {

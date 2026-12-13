@@ -1,8 +1,8 @@
 {
   "name": "mineai-world",
   "description": "An interactive 3D voxel sandbox world where an embodied AI companion talks with you and builds anything out of blocks in real time.",
-  "author": "Md Abir Hossain",
-  "license": "(PolyForm-Noncommercial-1.0.0 AND CC-BY-NC-SA-4.0)",
+  "author": "Md. Abir Hossain",
+  "license": "UNLICENSED",
   "private": true,
   "version": "1.0.0",
   "type": "module",
