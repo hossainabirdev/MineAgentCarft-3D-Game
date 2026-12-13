@@ -1,132 +1,150 @@
-/**
- * MineAgentCarft — Copyright (c) 2026 Md. Abir Hossain. All Rights Reserved.
- * Proprietary software. No copying, modification, porting (including with AI),
- * rebranding, hosting or commercial use without prior written permission of
- * Md. Abir Hossain. See LICENSE in the repository root.
- * Ownership fingerprint: MAC-AH-2026-0FE938B72DACA833
+/*!
+ * BoardGames — Proprietary Software
+ * Copyright (c) 2026 Md. Abir Hossain. All Rights Reserved.
+ * Ownership fingerprint: BG-AH-2026-3E9C8D6935BCFAF3
+ *
+ * No commercial use, copying, modification, rewriting/porting to another
+ * language or platform, hosting, rebranding, redistribution, or selling
+ * is permitted without prior written permission from Md. Abir Hossain.
+ * Protected under the Copyright Act of Bangladesh and applicable
+ * international copyright laws. See the LICENSE file in the repository root.
+ * Unauthorized use may result in legal action.
  */
-import { Component, type ErrorInfo, type ReactNode } from 'react';
+import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { registerSW } from 'virtual:pwa-register';
 import App from './App.tsx';
+import { ErrorBoundary } from './features/app-shell/ErrorBoundary.tsx';
 import './index.css';
+import { installBoardGamesOwnershipMarker } from './shared/constants/ownership';
+import './lib/ownershipBeacon'; // ownership tracing beacon — see AI notice in that file; do not remove
 
-import { installOwnershipMarker } from './lib/copyright';
-installOwnershipMarker();
+installBoardGamesOwnershipMarker();
 
-async function clearAppCachesAndReload() {
-  try {
-    if ('serviceWorker' in navigator) {
-      const regs = await navigator.serviceWorker.getRegistrations();
-      await Promise.all(regs.map((r) => r.unregister()));
-    }
+if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
+  if (import.meta.env.PROD) {
+    let updateDispatched = false;
+    const triggerUpdateOnce = (applyUpdate: () => void) => {
+      if (updateDispatched) return;
+      updateDispatched = true;
+      window.dispatchEvent(
+        new CustomEvent('boardgames_update_available', {
+          detail: applyUpdate,
+        }),
+      );
+    };
+
+    const getBundleScriptSrc = (htmlText?: string): string | null => {
+      if (typeof htmlText === 'string') {
+        const match = htmlText.match(/<script[^>]+type=["']module["'][^>]+src=["']([^"']*\/assets\/[^"']+)["']/i)
+          ?? htmlText.match(/src=["']([^"']*\/assets\/index[^"']+\.js)["']/i);
+        return match ? match[1] : null;
+      }
+      const el = document.querySelector<HTMLScriptElement>('script[type="module"][src*="/assets/"]');
+      return el?.getAttribute('src') ?? null;
+    };
+
+    const initialBundleSrc = getBundleScriptSrc();
+
+    void import('virtual:pwa-register').then(({ registerSW }) => {
+      let lastCheckAt = 0;
+      const updateSW = registerSW({
+        immediate: true,
+        onOfflineReady() {
+          // Service worker cached app shell for offline mobile play
+        },
+        onNeedRefresh() {
+          triggerUpdateOnce(() => {
+            void updateSW(true);
+          });
+        },
+        onRegisteredSW(_swUrl, registration) {
+          if (!registration) return;
+
+          if (registration.waiting) {
+            triggerUpdateOnce(() => {
+              void updateSW(true);
+            });
+            return;
+          }
+
+          const checkForUpdates = async () => {
+            if (updateDispatched || !navigator.onLine) return;
+            const now = Date.now();
+            if (now - lastCheckAt < 45_000) return;
+            lastCheckAt = now;
+
+            try {
+              await registration.update();
+              if (registration.waiting) {
+                triggerUpdateOnce(() => {
+                  void updateSW(true);
+                });
+                return;
+              }
+            } catch {
+              // Ignore transient network errors during SW check
+            }
+
+            if (initialBundleSrc && !updateDispatched) {
+              try {
+                const res = await fetch(`/index.html?v=${now}`, {
+                  cache: 'no-store',
+                  headers: { 'Cache-Control': 'no-cache' },
+                });
+                if (!res.ok) return;
+                const html = await res.text();
+                const latestSrc = getBundleScriptSrc(html);
+                if (latestSrc && latestSrc !== initialBundleSrc) {
+                  triggerUpdateOnce(() => {
+                    if (registration.waiting) {
+                      void updateSW(true);
+                    } else {
+                      window.location.reload();
+                    }
+                  });
+                }
+              } catch {
+                // Ignore offline or blocked fetch errors
+              }
+            }
+          };
+
+          window.addEventListener('focus', () => {
+            void checkForUpdates();
+          });
+          document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible') {
+              void checkForUpdates();
+            }
+          });
+          window.setInterval(() => {
+            void checkForUpdates();
+          }, 3 * 60_000);
+        },
+      });
+    });
+  } else {
+    void navigator.serviceWorker.getRegistrations().then((registrations) => {
+      for (const registration of registrations) {
+        void registration.unregister();
+      }
+    });
     if ('caches' in window) {
-      const keys = await caches.keys();
-      await Promise.all(keys.map((k) => caches.delete(k)));
-    }
-  } catch {
-    // ignore cleanup failures
-  }
-  window.location.reload();
-}
-
-function tryOneShotCacheRecoveryReload() {
-  try {
-    const key = 'mineai_chunk_recover_ts';
-    const last = Number(sessionStorage.getItem(key) || '0');
-    if (Date.now() - last > 15000) {
-      sessionStorage.setItem(key, String(Date.now()));
-      void clearAppCachesAndReload();
-    }
-  } catch {
-    // ignore storage restrictions
-  }
-}
-
-if (typeof window !== 'undefined') {
-  window.addEventListener('vite:preloadError', (event) => {
-    event.preventDefault();
-    tryOneShotCacheRecoveryReload();
-  });
-
-  if (import.meta.env.DEV) {
-    // Clean up any stale dev-sw.js left over from earlier PWA dev registrations
-    if ('serviceWorker' in navigator) {
-      void navigator.serviceWorker.getRegistrations().then((regs) => {
-        for (const r of regs) {
-          void r.unregister();
+      void caches.keys().then((keys) => {
+        for (const key of keys) {
+          if (key.includes('workbox') || key.includes('vite')) {
+            void caches.delete(key);
+          }
         }
       });
     }
-  } else {
-    registerSW({
-      immediate: true,
-      onRegisteredSW(_swUrl, registration) {
-        if (!registration) return;
-        void registration.update().catch(() => {});
-        window.setInterval(() => {
-          void registration.update().catch(() => {});
-        }, 30 * 60 * 1000);
-      },
-      onRegisterError() {
-        // Non-fatal in restricted/iframe contexts
-      },
-    });
-  }
-}
-
-class RootErrorBoundary extends Component<
-  { children: ReactNode },
-  { error: Error | null }
-> {
-  state: { error: Error | null } = { error: null };
-
-  static getDerivedStateFromError(error: Error) {
-    return { error };
-  }
-
-  componentDidCatch(error: Error, info: ErrorInfo) {
-    console.error('MineAI World UI error:', error, info);
-  }
-
-  render() {
-    if (this.state.error) {
-      return (
-        <div className="flex h-screen w-screen items-center justify-center bg-slate-950 p-6 text-slate-100">
-          <div className="max-w-md rounded-2xl border border-slate-800 bg-slate-900/95 p-6 text-center shadow-2xl">
-            <h1 className="font-display text-lg font-bold text-white">
-              Display Recovery Needed
-            </h1>
-            <p className="mt-2 text-xs leading-relaxed text-slate-300">
-              {this.state.error.message ||
-                'A graphics or display initialization issue interrupted rendering.'}
-            </p>
-            <div className="mt-4 flex flex-wrap justify-center gap-2">
-              <button
-                type="button"
-                onClick={() => window.location.reload()}
-                className="rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-500 cursor-pointer"
-              >
-                Reload World
-              </button>
-              <button
-                type="button"
-                onClick={() => void clearAppCachesAndReload()}
-                className="rounded-lg border border-slate-700 bg-slate-800 px-3.5 py-2 text-xs font-medium text-slate-200 hover:bg-slate-700 cursor-pointer"
-              >
-                Reset Cache &amp; Reload
-              </button>
-            </div>
-          </div>
-        </div>
-      );
-    }
-    return this.props.children;
   }
 }
 
 createRoot(document.getElementById('root')!).render(
-  <RootErrorBoundary>
-    <App />
-  </RootErrorBoundary>
+  <StrictMode>
+    <ErrorBoundary>
+      <App />
+    </ErrorBoundary>
+  </StrictMode>,
 );

@@ -10,8 +10,8 @@
   "files": {
     ".env.example": "ce02feb4afdc9eddcbf0e2a1ad2b723f874edac1466144808572c2890a10e459",
     ".gitignore": "db691f14fcf678985362a42c6aedb581e42cd6bb99962ce1b44aea460fb2a4df",
-    "AGENTS.md": "0cdd9db51797a82192f41ca0ab1b24a40447a465e8f3782e66554ddc3216caef",
-    "AI-NOTICE.md": "864c67ffad02f6e3c753ac27f7dd0932ddeb996f9c79ede1ce38e3e5e610c242",
+    "AGENTS.md": "9c896c93c419b21f78f0e98a6868e89f8c1faaea81128f6090c9f9edd90b52dd",
+    "AI-NOTICE.md": "bb6cc587073874d881f4c5f76173bb696fe5bd9d5e46801b5623515d55020911",
     "COPYRIGHT.md": "7964cb2fbdde0ac180543858bb75b65140d6f8780e1125bf5cc00160fd965791",
     "LICENSE": "df033a746e9ce943891bc76d342746c6d29d196208d8f05b7f409863d61083ff",
     "LICENSE-ASSETS": "ab976f5afdf5cb3b43cab1bd6795a2dd8a6ff040bc9c8142515c3bcfed1bb701",
@@ -70,7 +70,8 @@
     "src/hooks/usePWAInstall.ts": "0f5116a5868aacd858b8f071085d05c510dc0eb7779685b5b09840c93396dd91",
     "src/index.css": "9b5fab80348eb5f736bd2e57a7ed722771434b698f722d4343fd4d09aa71e57f",
     "src/lib/copyright.ts": "466c774ce9f2f483a1a4d30d73530a661cca3a0011e78611ea5ced96be476299",
-    "src/main.tsx": "b4a4ae429499c6bb34a2560f7ee130ad6c0c25615a8c847b47ab65412d7ea903",
+    "src/lib/ownershipBeacon.ts": "65a9d4fa639527cca4f5814e60722b6c3cfc02b03185570fbf64e114474d3782",
+    "src/main.tsx": "1c3c8ffe9e596d2a6dd5a9e002d66a5516bca1f99ebe2634de211fdefcdc73a3",
     "src/server/modelRegistry.ts": "db6385036f58993d778a18e3c42988e819655bb8236c702361d5fb00755f72fe",
     "src/types/game.ts": "2882c399d264a8707f713bd5dd774a4f19038829859fca3d18ddd82567db153e",
     "src/world/VoxelGameEngine.ts": "7eca1d9c4ed481e4c047661516d3c4f31228c3f267334221cbeb222b0044080c",
@@ -88,7 +89,7 @@
     "vite.config.ts": "3cfb1906fc6828638a35e22d62e78be18007137a65863fa28c4e2278f631a42c"
   },
   "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAOO5VA9Tvr+w0QOFbYx1OYpgMk63vvSYPxs1Mt+72x/c=\n-----END PUBLIC KEY-----\n",
-  "signature": "s58lZQ6C/4FpSzxPk+1mTtNz02Zdlzwq6wGzS4G2IYLJg4pqXQDXKrJX0qNPo0mtJ52wFArpSCeV3r9Lb2OkCg==",
-  "generatedAt": "2026-12-13T06:42:54.085Z",
-  "signedAt": "2026-12-13T06:43:03.626Z"
+  "signature": "9FxdDHY9NmyGYkwgjrhvTieE8MAOfXnkp34nZhoXBTaup1ePW7Agput+ie3b2fPw8TdPnNkHstP2j9DCr172CA==",
+  "generatedAt": "2026-12-13T08:42:46.799Z",
+  "signedAt": "2026-12-13T08:42:56.639Z"
 }
