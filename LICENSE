@@ -6,7 +6,7 @@ Ownership fingerprint: MAC-AH-2026-0FE938B72DACA833
 This software, including source code, designs, assets, documentation and
 associated files, is the exclusive intellectual property of Md. Abir Hossain
 (GitHub: hossainabirdev). It is protected under the Copyright Act, 2023 of
-Bangladesh (Act No. 34 of 2023, which replaced the Copyright Act, 2000), the
+Bangladesh (Act No. 34 of 2023), the
 Berne Convention, the WIPO Copyright Treaty, the USA Copyright Act and DMCA
 (17 U.S.C. § 512), the GitHub DMCA Takedown Policy, Google Play Developer
 Program Policies on intellectual property, and applicable laws in other
@@ -27,6 +27,8 @@ rewriting or porting to another language, framework or platform, including
 with AI assistance; hosting or deploying for others; rebranding or presenting
 this work as your own; selling, sublicensing, renting or leasing; removing
 or altering copyright, license, fingerprint or attribution notices.
+
+License history: Earlier versions of this project were made available under the PolyForm Noncommercial License 1.0.0 (code) and CC BY-NC-SA 4.0 (assets). This licensing change does not revoke rights already granted: anyone who obtained a copy under those licenses retains the rights granted under them for that copy, subject to those licenses' terms. Current and future versions are proprietary under this LICENSE.
 
 Third-party libraries remain under their own licenses. This software is
 provided "as is", without warranty of any kind.

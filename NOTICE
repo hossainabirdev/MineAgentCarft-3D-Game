@@ -1,20 +1,29 @@
-Required Notice: Copyright (c) 2026 Md Abir Hossain (https://github.com/hossainabirdev)
+Required Notice: Copyright (c) 2026 Md. Abir Hossain (https://github.com/hossainabirdev)
 
-MineAI World — Non-Commercial Dual Licensing Notice
-====================================================
+MineAgentCarft / MineAI World — Proprietary License Notice
+============================================================
 
-1. Software & Source Code (`src/`, `server.ts`, build & configuration files)
-   Licensed under the PolyForm Noncommercial License 1.0.0.
-   Full license text: see `LICENSE`
-   Official URL: https://polyformproject.org/licenses/noncommercial/1.0.0
+Copyright (c) 2026 Md. Abir Hossain. All Rights Reserved.
+Ownership fingerprint: MAC-AH-2026-0FE938B72DACA833
+Original repository: https://github.com/hossainabirdev/MineAgentCarft-3D-Game
 
-2. Creative, Visual & Media Assets (`public/`, icons, textures, 3D designs, documentation)
-   Licensed under the Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International (CC BY-NC-SA 4.0).
-   Full license text: see `LICENSE-ASSETS`
-   Official URL: https://creativecommons.org/licenses/by-nc-sa/4.0/
+Current versions of this project — source code (`src/`, `server.ts`,
+scripts, build/configuration files) and creative, visual and media assets
+(`public/`, icons, textures, 3D designs, documentation) — are proprietary
+software/assets of Md. Abir Hossain, licensed only under the proprietary
+terms in `LICENSE`. This is NOT open source. You may view the source for
+learning and personal, non-commercial use only. Commercial use, copying or
+redistribution, modification or derivative works, rewriting/porting
+(including with AI assistance), hosting/deploying for others, rebranding,
+selling/sublicensing, and removing copyright/fingerprint notices are
+strictly prohibited without prior written permission from Md. Abir Hossain.
 
-Key Conditions:
-- You MUST retain this Required Notice and attribute Md Abir Hossain.
-- Commercial use, sale, or paid monetization of any part of the software or assets
-  is strictly prohibited without prior written permission from Md Abir Hossain.
-- Modified versions of creative assets must be shared under the same CC BY-NC-SA 4.0 terms.
+License history / prior releases: Earlier versions of this project were made available under the PolyForm Noncommercial License 1.0.0 (code) and CC BY-NC-SA 4.0 (assets). This licensing change does not revoke rights already granted: anyone who obtained a copy under those licenses retains the rights granted under them for that copy, subject to those licenses' terms. Current and future versions are proprietary under `LICENSE`.
+The CC BY-NC-SA 4.0 text retained in `LICENSE-ASSETS` is kept for those
+prior copies; it does not license current versions.
+
+Protected under the Copyright Act, 2023 of Bangladesh (Act No. 34 of 2023),
+the Berne Convention, the WIPO Copyright Treaty, the USA Copyright Act and
+DMCA (17 U.S.C. § 512), the GitHub DMCA Takedown Policy, and Google Play
+Developer Program Policies on intellectual property.
+Third-party libraries remain under their own licenses.

@@ -33,5 +33,6 @@ const payload = JSON.stringify({ project: m.project, owner: m.owner,
   fingerprint: m.fingerprint, files: m.files });
 m.signature = sign(null, Buffer.from(payload), priv).toString('base64');
 m.signedAt = new Date().toISOString();
+delete m.note; // remove stale 'unsigned' note once signed
 writeFileSync(MANIFEST, JSON.stringify(m, null, 2) + '\n');
 console.log('Manifest signed. Commit OWNERSHIP-MANIFEST.json (public key + signature only).');

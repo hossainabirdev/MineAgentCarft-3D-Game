@@ -4,10 +4,10 @@ Project: MineAgentCarft
 Copyright owner: Md. Abir Hossain (GitHub: hossainabirdev)
 Copyright: (c) 2026 Md. Abir Hossain. All Rights Reserved.
 License: Proprietary — see `LICENSE`. This is NOT open source.
-Original repository: https://github.com/hossainabirdev/MineAgentCarft
+Original repository: https://github.com/hossainabirdev/MineAgentCarft-3D-Game
 Live app: https://mineagentcarft.hossainabirdev.workers.dev
 Ownership fingerprint: `MAC-AH-2026-0FE938B72DACA833`
-Entry files carrying the fingerprint/header: src/App.tsx, src/main.tsx, src/sw.ts, worker/index.ts, index.html
+Entry files carrying the fingerprint/header: src/App.tsx, src/main.tsx, server.ts, vite.config.ts, src/lib/copyright.ts
 
 ## What this notice means
 This file, `AGENTS.md`, the per-file copyright headers, the embedded

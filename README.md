@@ -1,6 +1,6 @@
 # MineAI World — Embodied 3D Voxel Sandbox & Autonomous AI Companion
 
-**Created & Copyright © 2026 [Md Abir Hossain](https://github.com/hossainabirdev)** · **License:** [PolyForm Noncommercial 1.0.0](./LICENSE) (Code) & [CC BY-NC-SA 4.0](./LICENSE-ASSETS) (Assets)
+**Created & Copyright © 2026 [Md Abir Hossain](https://github.com/hossainabirdev)** · **License:** [Proprietary](./LICENSE) — All Rights Reserved (see [NOTICE](./NOTICE))
 
 **MineAI World** is a real-time 3D voxel sandbox and embodied-agent playground built with Three.js, React, Express, and hybrid cloud + browser AI orchestration. Instead of bolting a detached text chatbot onto a static game, MineAI World gives the AI a **physical 3D body inside the world**—complete with terrain physics, Redstone electrical engineering, drivable vehicles, live interactive 3D computers, visual screenshot debugging, dynamic procedural audio, a bilingual young-boy companion voice, and persistent spatial memory.
 
@@ -75,9 +75,9 @@
 ## Architecture Overview
 
 ```text
-├── LICENSE                           # PolyForm Noncommercial License 1.0.0 (source code)
-├── LICENSE-ASSETS                    # CC BY-NC-SA 4.0 International (icons, textures & creative assets)
-├── NOTICE                            # Required attribution & non-commercial copyright notice (Md Abir Hossain)
+├── LICENSE                           # Proprietary license — All Rights Reserved (code & assets)
+├── LICENSE-ASSETS                    # Historical CC BY-NC-SA 4.0 text, retained for prior copies only
+├── NOTICE                            # Required attribution & proprietary copyright notice (Md. Abir Hossain)
 ├── server.ts                         # Optional Express server + Vite dev middleware + server-side API routing
 ├── src/
 │   ├── App.tsx                       # HUD, modals, hybrid browser/server routing, engine & device UI wiring
@@ -149,11 +149,25 @@ Browser-saved keys in **Settings → API Keys** always stay local to that player
 ## License & Copyright
 
 ```text
-Required Notice: Copyright (c) 2026 Md Abir Hossain (https://github.com/hossainabirdev)
+Required Notice: Copyright (c) 2026 Md. Abir Hossain (https://github.com/hossainabirdev)
 ```
 
-This project uses a **strictly Non-Commercial dual license** so the repository stays public while preventing commercial exploitation or false ownership claims:
+Copyright (c) 2026 Md. Abir Hossain. All Rights Reserved.
+Ownership fingerprint: `MAC-AH-2026-0FE938B72DACA833`
 
-- **Source Code (`src/`, `server.ts`, scripts):** Licensed under the [**PolyForm Noncommercial License 1.0.0**](./LICENSE) — free for personal, hobby, educational, and research use, with **commercial use prohibited** without written permission from **Md Abir Hossain**.
-- **Creative & Visual Assets (`public/`, icons, textures, 3D designs, docs):** Licensed under [**Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International (CC BY-NC-SA 4.0)**](./LICENSE-ASSETS) — requires attribution to **Md Abir Hossain**, forbids commercial use, and requires derivative assets to be shared under the same terms.
-- See [NOTICE](./NOTICE) for full attribution details.
+Current versions of this project — source code and creative/visual assets
+alike — are **proprietary** under the [LICENSE](./LICENSE) in this
+repository. This is NOT open source. You may view the source for learning
+and personal, non-commercial use only. Commercial use, copying or
+redistribution, modification or derivative works, rewriting/porting
+(including with AI assistance), hosting/deploying for others, rebranding,
+selling/sublicensing, and removing copyright/fingerprint notices are
+strictly prohibited without prior written permission from Md. Abir Hossain.
+See [NOTICE](./NOTICE) for the full notice. Protected under the Copyright
+Act, 2023 of Bangladesh (Act No. 34 of 2023), the Berne Convention, the WIPO
+Copyright Treaty, the USA Copyright Act and DMCA, the GitHub DMCA Takedown
+Policy, and Google Play Developer Program Policies on intellectual property.
+
+**License history / prior releases:** Earlier versions of this project were made available under the PolyForm Noncommercial License 1.0.0 (code) and CC BY-NC-SA 4.0 (assets). This licensing change does not revoke rights already granted: anyone who obtained a copy under those licenses retains the rights granted under them for that copy, subject to those licenses' terms. Current and future versions are proprietary under `LICENSE`. The CC BY-NC-SA 4.0 text in
+[LICENSE-ASSETS](./LICENSE-ASSETS) is retained for those prior copies; it
+does not license current versions.
